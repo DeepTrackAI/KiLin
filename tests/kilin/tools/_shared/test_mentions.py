@@ -389,6 +389,38 @@ class TestCollection(unittest.TestCase):
         self.assertEqual(found.scan.terms, ("MRI",))
         self.assertEqual(self.context.ask_router.call_count, 2)
 
+    def test_capitals_count_if_the_question_says_so(self) -> None:
+        self.context.chunks = [chunk("a", "The Ebb and the ebb")]
+        bind_sources(self.context)
+        both = ["Ebb", "ebb"]
+        for question, found in (
+            ('Where is "Ebb" mentioned?', both),
+            ('List every exact occurrence of "Ebb".', ["Ebb"]),
+            ('Show me "Ebb" exactly as I typed it.', ["Ebb"]),
+            ('Where does "Ebb" stand in capital letters?', ["Ebb"]),
+            # This is about the number, not about the letters.
+            ('How often exactly is "Ebb" mentioned?', both),
+            # A sentence can begin with a name that has no capitals.
+            ('List every exact occurrence of "ebb".', both),
+            ('Where is "ebb" mentioned, case-sensitive?', ["ebb"]),
+            ('Every exact mention of "ebb", case-sensitive.', ["ebb"]),
+            ('Where is "ebb" mentioned, not case-sensitive?', both),
+            ('Where is "Ebb" mentioned, case-insensitive?', both),
+        ):
+            with self.subTest(question=question):
+                scan = self._collect(question).scan
+                self.assertEqual([m.text for m in scan.mentions], found)
+                self.assertEqual(scan.case_sensitive, len(found) == 1)
+
+    def test_exact_in_an_earlier_question(self) -> None:
+        self.context.chunks = [chunk("a", "MRI and mri")]
+        bind_sources(self.context)
+        found = self._collect(
+            "Where are they?",
+            "Where are they?\nCount every exact mention of MRI.",
+        )
+        self.assertEqual([m.text for m in found.scan.mentions], ["MRI"])
+
     def test_nothing_to_scan_for(self) -> None:
         for reply in ({"terms": ["CT"]}, {"terms": []}, "no JSON"):
             self.reply = reply

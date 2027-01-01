@@ -44,7 +44,7 @@ See also
 
 | Setting | Default | Range | Meaning |
 | --- | --- | --- | --- |
-| `CASE_SENSITIVE` | `false` | `true`, `false` | Whether upper and lower case must match. |
+| `CASE_SENSITIVE` | `false` | `true`, `false` | Whether upper and lower case must always match, also if the question does not say so. |
 | `WHOLE_WORDS` | `true` | `true`, `false` | Whether a term has to be a whole word. |
 | `CONTEXT_LINES` | 2 | 0–5 | Lines before and after a mention that the model reads. |
 | `MAX_LISTED` | 100 | 1–1000 | Most mentions listed with a citation. The counts include all. |

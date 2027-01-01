@@ -495,7 +495,8 @@ def collect_mentions(
         scan = scan_mentions(
             sources.chunks,
             terms,
-            case_sensitive=settings.case_sensitive,
+            case_sensitive=(
+                settings.case_sensitive or _as_written(words, terms)),
             whole_words=settings.whole_words,
             context_lines=settings.context_lines,
             paths=scope or None,
@@ -845,6 +846,30 @@ def _ask_terms(context: ToolContext, text: str, categories: bool) -> str:
         return context.ask_router(system, prompt, tokens)
     except Exception as error:  # Explain instead of failing.
         return f"failed: {error}"
+
+
+def _as_written(text: str, terms: Sequence[str]) -> bool:
+    """Return whether the capitals of the terms count for the user.
+
+    Parameters
+    ----------
+    text: str
+        The user's words with the terms.
+    terms: Sequence[str]
+        The terms.
+
+    Returns
+    -------
+    bool
+        True for "every exact occurrence of Ebb". With "ebb" it is False,
+        because a sentence can begin with it, unless the user says that the
+        search is case-sensitive.
+
+    """
+
+    capitals = any(term != term.lower() for term in terms)
+    return any(asked["always"] or capitals
+               for asked in _NAMES.AS_WRITTEN.finditer(text))
 
 
 def _names_file(term: str, path: Path) -> bool:
