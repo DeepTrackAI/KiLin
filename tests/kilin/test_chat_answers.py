@@ -300,6 +300,23 @@ class TestQuotes(ChatAnswerFixture):
         self.assertEqual(answer.numbers, (1, 2))
         self.assertEqual(answer.text.count("> We use the 532"), 1)
 
+    def test_words_of_an_incomplete_answer(self) -> None:
+        """Do not quote a question for what stands only there."""
+        report = _turn(5, "Write a report on the plan.", "The laser and the "
+                       "tea kitchen", "The", completion={"status": "partial"})
+        self._save("Laser", [*self.laser, report])
+        self.assertEqual(
+            self._answer("Which laser did we choose?", "Laser").numbers,
+            (1, 2))
+        self.assertTrue(self._answer(
+            "What did we say about the tea kitchen?", "Laser",
+        ).text.startswith("\u201ctea kitchen\u201d only came up in messages "
+                          "that are not quoted here"))
+        # The question itself counts.
+        self.assertEqual(
+            self._answer("What did we say about a report?", "Laser").numbers,
+            (5,))
+
     def test_numbers_and_names_of_code(self) -> None:
         """Find them as they are written; nobody must hear they are not."""
         self._save("Code", [

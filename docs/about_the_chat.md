@@ -134,7 +134,7 @@ documents say. `ask()` answers them with the saved turns, before the routing:
   that was saved with it is shown, and below a statement of the user only what a file
   says about it. `choose_turns()` in `kilin/topic_turns.py` finds the turns by the words
   of the topic, by the relations that the routing saved, and by values that the user went
-  on with.
+  on with. The words of an incomplete answer do not count.
 - **What the user told later** follows as a list if something that the user
   [only told](answering_pipeline.md#what-the-user-only-tells) is quoted: "No, we take the
   big one after all." changes it without naming the topic. These are all later statements
@@ -144,8 +144,8 @@ documents say. `ask()` answers them with the saved turns, before the routing:
   stand in the chat as the question has them ("black and white paint") are one topic.
 - **A topic that nobody has mentioned** is named: "“camera” did not come up in the chats
   of this project." Nothing else is done about it: no model answers, and the documents
-  are not searched. If it stands only in turns that are not quoted, such as disliked
-  ones, the answer says this.
+  are not searched. If it stands only in what is not quoted, such as disliked turns and
+  incomplete answers, the answer says this.
 - **"What have we discussed?"** lists the topics of the outline by their questions, and
   below them what the user
   [only told](answering_pipeline.md#what-the-user-only-tells). **"What is still open?"**

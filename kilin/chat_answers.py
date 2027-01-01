@@ -352,10 +352,11 @@ def _saved_chat(
     return SavedChat(
         conversation_id, name,
         tuple(sorted(quotable, key=lambda turn: turn.number)),
-        tuple(f"{turn['question']}\n{turn['answer']}"
-              for number, turn in enumerate(saved, 1)
-              if number not in numbers
-              and not _is_about_the_chat(turn["question"])))
+        (*(f"{turn['question']}\n{turn['answer']}"
+           for number, turn in enumerate(saved, 1)
+           if number not in numbers
+           and not _is_about_the_chat(turn["question"])),
+         *(turn.answer for turn in quotable if not turn.complete)))
 
 
 def _other_chats(

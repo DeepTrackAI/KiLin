@@ -139,8 +139,8 @@ class SavedChat:
     turns: tuple[SavedTurn, ...]
         Turns that can be quoted, in their order.
     left_out: tuple[str, ...]
-        Messages and answers of the others, such as those that the user
-        rejected.
+        What else was said: messages and answers of the others, such as those
+        that the user rejected, and incomplete answers.
 
     """
 
@@ -327,12 +327,14 @@ def _score(turn: SavedTurn, stems: Sequence[str]) -> float:
     -------
     float
         Three times the share of the topic's words in the user's message plus
-        the share in KíLín's answer. Zero if both have too few of them.
+        the share in KíLín's answer, if it is complete. Zero if both have too
+        few of them.
 
     """
 
     asked = _share(stems, _words(turn.question))
-    answered = _share(stems, _words(turn.answer) | _words(turn.result))
+    answered = _share(stems, _words(turn.answer) | _words(turn.result)
+                      if turn.complete else frozenset())
     return (3 * asked + answered
             if max(asked, answered) >= _enough(stems) else 0.0)
 
