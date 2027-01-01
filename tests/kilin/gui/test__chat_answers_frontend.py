@@ -12,7 +12,6 @@ documents instead. The layout is covered only by manual checks.
 # pylint: disable=C0103:invalid-name
 
 from pathlib import Path
-import re
 import shutil
 import unittest
 
@@ -21,6 +20,7 @@ from tests.kilin.gui._frontend_support import (
     extract_function,
     run_node,
 )
+from tests.kilin.gui._markdown_support import markdown_renderer
 from tests.kilin.gui._page_support import PageFixture
 
 _WEB = Path(__file__).resolve().parents[3] / "kilin/gui/web"
@@ -87,11 +87,7 @@ class TestAnswersFromTheChat(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
         cls.source = (_WEB / "app.js").read_text(encoding="utf-8")
-        patterns = re.findall(r"(?m)^const MARKDOWN_\w+ = .+;$", cls.source)
-        cls.markdown = "\n".join(patterns) + "".join(
-            extract_function(cls.source, name) for name in (
-                "isMarkdownTableStart", "isMarkdownBlockStart",
-                "renderMarkdown", "appendInlineMarkdown"))
+        cls.markdown = markdown_renderer()
         cls.module = (_WEB / "chat_answers.js").read_text(encoding="utf-8")
 
     def _run(self, script: str) -> None:

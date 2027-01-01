@@ -17,20 +17,11 @@ import re
 import shutil
 import unittest
 
-from tests.kilin.gui._frontend_support import (
-    extract_function as _function,
-    run_node,
-)
+from tests.kilin.gui._frontend_support import run_node
+from tests.kilin.gui._markdown_support import markdown_renderer
 
 _ROOT = Path(__file__).resolve().parents[3]
 _WEB = _ROOT / "kilin/gui/web"
-
-
-def _constant(source: str, name: str) -> str:
-    """Return one top-level constant's source line."""
-
-    start = source.index(f"const {name} =")
-    return source[start : source.index("\n", start) + 1]
 
 
 class TestMathFrontend(unittest.TestCase):
@@ -76,7 +67,6 @@ class TestMathFrontend(unittest.TestCase):
     def test_maths_render_as_mathml(self):
         """Inline and display maths; prices, code, and errors stay text."""
 
-        source = (_WEB / "app.js").read_text(encoding="utf-8")
         script = r"""
 const assert = require("node:assert/strict");
 const bundled = require(%r);
@@ -109,28 +99,7 @@ const render = (text) => {
 };
 const inline = (text) => nodes(render(text).children[0]);
 """ % str(_WEB / "katex/katex.min.js")
-        for name in (
-            "MARKDOWN_FENCE",
-            "MARKDOWN_MATH",
-            "MARKDOWN_HEADING",
-            "MARKDOWN_RULE",
-            "MARKDOWN_QUOTE",
-            "MARKDOWN_BULLET",
-            "MARKDOWN_NUMBER",
-            "MARKDOWN_TABLE_DIVIDER",
-            "MARKDOWN_INLINE",
-        ):
-            script += _constant(source, name)
-        for name in (
-            "markdownTableCells",
-            "isMarkdownTableStart",
-            "isMarkdownBlockStart",
-            "mathNode",
-            "renderMarkdown",
-            "appendInlineMarkdown",
-        ):
-            script += _function(source, name)
-        script += r"""
+        script += markdown_renderer() + r"""
 // Inline maths, both delimiters; underscores inside are not italics.
 let [math] = inline("Energy $E = mc^2$ here.");
 assert.equal(math.className, "answer-math");

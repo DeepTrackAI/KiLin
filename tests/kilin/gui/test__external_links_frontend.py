@@ -11,16 +11,11 @@ attributes. Only clicking calls the native bridge to open a browser.
 
 from __future__ import annotations
 
-from pathlib import Path
 import shutil
 import unittest
 
-from tests.kilin.gui._frontend_support import (
-    extract_function,
-    run_node,
-)
-
-_ROOT = Path(__file__).resolve().parents[3]
+from tests.kilin.gui._frontend_support import run_node
+from tests.kilin.gui._markdown_support import markdown_renderer
 
 
 @unittest.skipUnless(shutil.which("node"), "Node.js is not available")
@@ -28,12 +23,6 @@ class TestExternalLinksFrontend(unittest.TestCase):
     """Run the actual inline renderer with a minimal DOM adapter."""
 
     def test_external_links_are_click_only(self) -> None:
-        source = (_ROOT / "kilin/gui/web/app.js").read_text(
-            encoding="utf-8"
-        )
-        start = source.index("const MARKDOWN_INLINE = ")
-        expression = source[start:source.index("\n", start)]
-        function = extract_function(source, "appendInlineMarkdown")
         script = r"""
 const assert = require("node:assert/strict");
 const opened = [];
@@ -47,8 +36,7 @@ class Element {
 }
 const document = { createElement: (tag) => new Element(tag) };
 """
-        script += expression + "\n" + function
-        script += r"""
+        script += markdown_renderer() + r"""
 const host = new Element("p");
 appendInlineMarkdown(host,
   "[Search Google Scholar]"

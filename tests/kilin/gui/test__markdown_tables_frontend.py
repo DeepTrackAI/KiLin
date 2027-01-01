@@ -12,30 +12,17 @@ Qt/WebEngine smoke test and manual checks.
 # pylint: disable=C0116:missing-function-docstring
 # pylint: disable=C0103:invalid-name
 
-from pathlib import Path
 import shutil
 import unittest
 
-from tests.kilin.gui._frontend_support import (
-    extract_function as _function,
-    run_node,
-)
-
-_APP = Path(__file__).resolve().parents[3] / "kilin/gui/web/app.js"
-
-
-def _constant(source: str, name: str) -> str:
-    """Return one top-level constant's source line."""
-
-    start = source.index(f"const {name} =")
-    return source[start : source.index("\n", start) + 1]
+from tests.kilin.gui._frontend_support import run_node
+from tests.kilin.gui._markdown_support import markdown_renderer
 
 
 def _renderer_script() -> str:
     """Build the shared Node harness from the production renderer."""
 
-    source = _APP.read_text(encoding="utf-8")
-    script = r"""
+    return r"""
 const assert = require("node:assert/strict");
 // A minimal DOM: elements with tag names, children and text.
 function element(tag) {
@@ -52,28 +39,7 @@ function element(tag) {
 const document = { createElement: element };
 const find = (node, tag) => node.children.filter(
   (child) => typeof child !== "string" && child.tag === tag);
-"""
-    for name in (
-        "MARKDOWN_FENCE",
-        "MARKDOWN_MATH",
-        "MARKDOWN_HEADING",
-        "MARKDOWN_RULE",
-        "MARKDOWN_QUOTE",
-        "MARKDOWN_BULLET",
-        "MARKDOWN_NUMBER",
-        "MARKDOWN_TABLE_DIVIDER",
-        "MARKDOWN_INLINE",
-    ):
-        script += _constant(source, name)
-    for name in (
-        "markdownTableCells",
-        "isMarkdownTableStart",
-        "isMarkdownBlockStart",
-        "renderMarkdown",
-        "appendInlineMarkdown",
-    ):
-        script += _function(source, name)
-    return script
+""" + markdown_renderer()
 
 
 class TestMarkdownTablesFrontend(unittest.TestCase):
