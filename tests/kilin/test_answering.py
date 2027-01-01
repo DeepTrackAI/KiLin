@@ -1325,11 +1325,12 @@ class TestStatements(unittest.TestCase):
             ("fact_finding", "none", True),
         ):
             with self.subTest(name=name, mode=mode):
-                self.assertIs(answering._may_be_statement(replace(
-                    project, default_intent=name, intents={
-                        **project.intents, name: replace(
-                            project.intents[name], retrieval_mode=mode)},
-                ), "We take the night train."), asked)
+                changed = replace(project, default_intent=name, intents={
+                    **project.intents, name: replace(
+                        project.intents[name], retrieval_mode=mode)})
+                self.assertIs(answering.takes_notes(changed), asked)
+                self.assertIs(answering._may_be_statement(
+                    changed, "We take the night train."), asked)
 
     def test_only_if_the_caller_and_a_model_allow_it(self) -> None:
         for options in ({"statement": None}, {"judge": None}):

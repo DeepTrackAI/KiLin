@@ -277,6 +277,21 @@ class ConversationOutline:
         ))
 
     @property
+    def told(self) -> tuple[OutlineEntry, ...]:
+        """List what the user told without asking for anything.
+
+        Returns
+        -------
+        tuple[OutlineEntry, ...]
+            These messages of all topics in their order.
+
+        """
+
+        return tuple(sorted(
+            (entry for topic in self.topics for entry in topic.entries
+             if entry.told), key=lambda entry: entry.number))
+
+    @property
     def questions(self) -> int:
         """Count the questions of all topics.
 

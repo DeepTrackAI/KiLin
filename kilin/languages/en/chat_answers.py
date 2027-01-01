@@ -31,11 +31,12 @@ __all__ = [
     "FROM_THIS_OUTLINE", "LIST_BEGINS", "MORE_CHATS", "MORE_NOT_LISTED",
     "MORE_QUESTIONS", "NEITHER_SEARCHED", "NEVER_CAME_UP", "NOTED",
     "NOTHING_YET", "NOT_COMPLETE", "NOT_QUOTED", "NOT_REMEMBERED",
-    "NOT_SEARCHED", "OUTCOMES", "PLACES", "QUESTION", "QUESTIONS",
-    "QUOTED_FROM", "QUOTED_INSTEAD", "REMEMBERED_ABOUT",
+    "NOT_SEARCHED", "NO_DECISION", "OUTCOMES", "PLACES", "QUESTION",
+    "QUESTIONS", "QUOTED_FROM", "QUOTED_INSTEAD", "REMEMBERED_ABOUT",
     "REMEMBERED_FOR_CHAT", "REMEMBERED_FOR_PROJECT", "SAID_ABOUT",
     "SEVERAL_TOPICS", "THIS_CHAT", "TITLES", "TOLD_LATER", "TOO_MANY",
     "TOPIC", "TOPICS", "UNCLEAR", "WHOLE_PROJECT", "WITHOUT_CHATS",
+    "YOUR_WORDS",
 ]
 
 # Which turns an answer is about: this chat, others, or the whole project.
@@ -44,13 +45,14 @@ PLACES: Final[dict[str, str]] = {
     "other_chats": "the other chats",
     "project": "this project",
 }
-# The title of an answer, by the kind of the question.
+# The title of an answer, by the kind of the question. The last one is for a
+# list of what the user told without asking for anything.
 TITLES: Final[dict[str, str]] = {
     "covered": "Topics in {place}",
     "open": "Not answered in {place}",
     "summary": "Outline of {place}",
-    "decided": "Always remembered in {place}",
     "remembered": "Always remembered in {place}",
+    "told": "What you told me in {place}",
 }
 # Two parts of an outline.
 ALWAYS_REMEMBERED: Final[str] = "Always remembered"
@@ -109,6 +111,9 @@ NEITHER_SEARCHED: Final[str] = (
     "Neither the documents nor {chats} that you keep out of the overview were "
     "searched.")
 ASKED_TO_REMEMBER: Final[str] = "This is what you asked KíLín to remember."
+YOUR_WORDS: Final[str] = (
+    "These are your words, not remembered as decisions. If two of them "
+    "disagree, the later one counts.")
 QUOTED_FROM: Final[dict[str, str]] = {
     "chat": "These are quotes from this chat.",
     "project": "These are quotes from the chats of this project.",
@@ -128,6 +133,8 @@ FROM_OUTLINES: Final[dict[str, str]] = {
 }
 WITHOUT_CHATS: Final[str] = ", without {chats} that you keep out of it"
 
+# "What have we decided?" without anything.
+NO_DECISION: Final[str] = "I have not noted a decision in {place} yet."
 # "What did I ask you to remember?" without anything.
 NOTHING_YET: Final[str] = (
     "You have not asked me to remember anything in {place} yet.\n\n"

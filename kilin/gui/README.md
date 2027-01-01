@@ -617,11 +617,12 @@ that follows as a list, because it can change what was quoted. Click a quote or
 a line to go to that question. If the chat does not mention the topic, or if you
 ask about the project, the other chats are quoted too. If nobody has mentioned
 it, KíLín says so, and does not search the documents by itself. *"What have we
-decided?"* lists what you asked KíLín to remember, and *"What do you remember
-about the laser?"* gives this for one topic, together with the quotes. **Answer
-from the documents instead**, below such an answer, asks the same question as an
-ordinary one. The [core](../../docs/about_the_chat.md#questions-about-the-chat)
-tells which questions it recognizes.
+decided?"* lists what you asked KíLín to remember, then all that you only told
+it. *"What do you remember about the laser?"* gives what it remembers about one
+topic, together with the quotes. **Answer from the documents instead**, below
+such an answer, asks the same question as an ordinary one. The
+[core](../../docs/about_the_chat.md#questions-about-the-chat) tells which
+questions it recognizes.
 
 The list icon next to **Conversations** opens the overview of the project in
 place of the chat. It shows every chat as in the list, with the day of its last

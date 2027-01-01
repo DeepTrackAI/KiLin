@@ -149,19 +149,23 @@ documents say. `ask()` answers them with the saved turns, before the routing:
 - **"What have we discussed?"** lists the topics of the outline, **"What is still
   open?"** the questions without an answer, and **"Summarize this conversation."** the
   whole outline. An answer has at most 60 lines, the latest ones.
-- **"What have we decided?"** and **"What did I ask you to remember?"** list
-  [what KíLín always remembers](#what-is-remembered) there, in the user's words.
-  **"What do you remember about the laser?"** gives the entries about the laser, then the
-  quotes. A summary begins with the entries. If nothing is remembered yet, the answer to
-  "What did I ask you to remember?" says so and how to do it.
+- **"What did I ask you to remember?"** lists
+  [what KíLín always remembers](#what-is-remembered) there, in the user's words, or says
+  that there is nothing yet and how to do it. **"What do you remember about the laser?"**
+  gives the entries about the laser, then the quotes. A summary begins with the entries.
+- **"What have we decided?"** lists these entries, unless they are only wishes about the
+  answers, and then everything that the user
+  [only told](answering_pipeline.md#what-the-user-only-tells), oldest first, in a project
+  by chat. KíLín does not judge which of these messages are decisions. Without any, the
+  answer says that no decision is noted.
 - **Which chats:** "we" means the chat in which the question is asked. Other chats are
   used if the question names them or the project, if this chat does not mention the
   topic, or if it has no questions yet. The answer says which ones it shows. Chats that
   are kept out of the overview are only used in themselves.
 - **Answered like any other question** are those that want a length or form ("in two
-  sentences"). So is "What have we decided?" if KíLín remembers nothing there but wishes
-  about its answers: a decision that was only mentioned stands in the chat, and the model
-  reads it there.
+  sentences"). So is "What have we decided?" in a project type without notes, such as
+  creative brainstorming, if nothing is remembered there: what was decided stands in the
+  chat, and the model reads it there.
 
 `ask(question, from_documents=True)` answers such a question from the documents
 instead, as a turn of its own. The quotes do not count as an earlier answer to it.

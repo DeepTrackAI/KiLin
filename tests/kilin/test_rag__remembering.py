@@ -317,13 +317,12 @@ class TestRemembering(RememberingFixture):
                      for number in range(1, len(entries) + 1)])
                 self.assertNotIn("remembered", turn.parameters)
         self.assertEqual(self.model.call_count, calls)
-        # Without an entry, the model answers from the chat, as before.
-        self.store.forget(self.session.turns[0].conversation_turn_uuid,
-                          "user")
-        self.store.forget(self.session.turns[1].conversation_turn_uuid,
-                          "user")
-        self.assertNotIn("about_chat", self._ask(
-            "What have we decided?").parameters)
+        # The confirmations of entries that are removed are no decisions.
+        for turn in self.session.turns[:2]:
+            self.store.forget(turn.conversation_turn_uuid, "user")
+        self._ask("Which camera is used?")
+        self.assertIn("I have not noted a decision in this chat yet.",
+                      self._ask("What have we decided?").answer)
 
     def test_changed_list_is_a_reason_to_regenerate(self):
         states = []

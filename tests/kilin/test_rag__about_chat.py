@@ -152,6 +152,20 @@ class TestQuestionsAboutTheChat(unittest.TestCase):
         self.mocks.retrieve.assert_called_once()
         self.assertEqual(turn.answer, "model answer")
 
+    def test_decisions_need_notes(self):
+        """Leave them to the model where KíLín takes no notes."""
+        self._ask("Which camera is used?")
+        question = "What have we decided?"
+        turn = self._ask(question)
+        self.mocks.route.assert_not_called()
+        self.assertEqual(turn.answer, (
+            "I have not noted a decision in this chat yet.\n\n*The documents "
+            "were not searched.*"))
+        self.intent = replace(self.intent, retrieval_mode="none")
+        turn = self._ask(question)
+        self.mocks.route.assert_called_once()
+        self.assertEqual(turn.answer, "model answer")
+
     def test_answer_from_the_documents_instead(self):
         self._ask(_STATEMENT)
         self._ask()

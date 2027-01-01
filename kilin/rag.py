@@ -241,6 +241,7 @@ from kilin.answering import (
     side_reply,
     strip_thinking,
     summarize_answer,
+    takes_notes,
     turn_representation,
 )
 from kilin.chat import (
@@ -9289,6 +9290,7 @@ class RAGSession:
         told = answer_from_chats(
             asked, self.project.root, self.turns,
             conversation_id=self.conversation_id or "",
+            notes=takes_notes(config),
         )
         trace = self.trace
         trace.emit(

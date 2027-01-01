@@ -346,7 +346,8 @@ project type has.
   said, in any language. A quote of more than 200 characters is shortened. The
   note asks nothing back, and the message is not added to
   [what is remembered](about_the_chat.md#what-is-remembered); for this, the user
-  says so.
+  says so. "What have we decided?"
+  [lists it](about_the_chat.md#questions-about-the-chat) all the same.
 - **What a file says** about it can follow, in one sentence with a citation. The
   model that has recognized the statement writes it, in a second short call
   without thinking (`passage_prompt()`). It gets at most five passages, which are

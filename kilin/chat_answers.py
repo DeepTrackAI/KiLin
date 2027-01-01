@@ -4,8 +4,9 @@
 the user's words, and a short answer or the sentence that KíLín saved with a
 longer one. "What have we discussed?", "What is still open?" and "Summarize
 this chat." are answered with the outline, and "What have we decided?" with
-what the user asked KíLín to remember. No model is called, so nothing can be
-added or mixed up, and the documents are not searched. Every answer says so.
+what the user asked KíLín to remember and what the user told. No model is
+called, so nothing can be added or mixed up, and the documents are not
+searched. Every answer says so.
 
 Key Features
 ------------
@@ -54,7 +55,7 @@ from dataclasses import dataclass, replace
 from functools import cache, partial
 from pathlib import Path
 import re
-from typing import Final
+from typing import Final, TypeVar
 
 from kilin.about_chat import (
     DECIDED, OPEN, OTHER_CHATS, PROJECT, REMEMBERED, SUMMARY, THIS_CHAT,
@@ -90,6 +91,7 @@ __all__ = [
 
 _WORDS: Final = MESSAGES.about_chat
 _TEXTS: Final = MESSAGES.chat_answers
+_Item = TypeVar("_Item")
 
 # Intent that is saved with such an answer. No project type has it, so the
 # router never chooses it, and the conversation memory does not keep the turn.
@@ -233,7 +235,9 @@ class ChatAnswer:
             return f"Quoting {counted(quotes, _TEXTS.QUESTIONS)}"
         if self.question.kind == TOPIC and not self.references:
             return "Searching the chats"
-        if self.question.kind in (TOPIC, DECIDED, REMEMBERED):
+        if self.question.kind == DECIDED:
+            return "Looking for decisions"
+        if self.question.kind in (TOPIC, REMEMBERED):
             return "Reading what to remember"
         return f"Reading the outline of {_TEXTS.PLACES[self.where]}"
 
@@ -479,16 +483,114 @@ def _only_says(
     return not re.search(r"\w", rest)
 
 
-def _always_remembered(
-    question: ChatQuestion, conversation_id: str,
-    groups: Sequence[tuple[str, Sequence[ListedEntry]]],
-) -> ChatAnswer | None:
+def _by_chat(
+    groups: Sequence[tuple[str, Sequence[_Item]]],
+    write: Callable[[Sequence[_Item]], Sequence[str]],
+) -> tuple[list[str], list[_Item]]:
+    """Write a list for each chat, with at most 60 lines altogether.
+
+    Parameters
+    ----------
+    groups: Sequence[tuple[str, Sequence[_Item]]]
+        Items by chat, with its name or an empty text.
+    write: Callable[[Sequence[_Item]], Sequence[str]]
+        Writes items as lines.
+
+    Returns
+    -------
+    tuple[list[str], list[_Item]]
+        Names and lists as paragraphs, and the items in them. Of a longer
+        list the last items stay, and a sentence tells how many are missing.
+
+    """
+
+    parts, listed = [], []
+    left, not_listed = _MOST_LINES, 0
+    for name, items in groups:
+        shown = items[max(0, len(items) - left):]
+        not_listed += len(items) - len(shown)
+        if not shown:
+            continue
+        left -= len(shown)
+        if name:
+            parts.append(f"**{name}**")
+        parts.append("\n".join(write(shown)))
+        listed += shown
+    if not_listed:
+        parts.append(_TEXTS.MORE_NOT_LISTED.format(number=not_listed))
+    return parts, listed
+
+
+def _remembered(
+    where: str, groups: Sequence[tuple[str, Sequence[ListedEntry]]],
+) -> tuple[list[str], list[ChatReference]]:
     """List what KíLín always remembers.
 
     Parameters
     ----------
+    where: str
+        ``chat``, ``other_chats`` or ``project``.
+    groups: Sequence[tuple[str, Sequence[ListedEntry]]]
+        Entries by chat, with its name or an empty text.
+
+    Returns
+    -------
+    tuple[list[str], list[ChatReference]]
+        Title and lists as paragraphs, and the turns behind the lines.
+
+    """
+
+    title = _TEXTS.TITLES["remembered"].format(place=_TEXTS.PLACES[where])
+    parts, listed = _by_chat(groups, partial(
+        remembered_lines, project=where == THIS_CHAT))
+    return [f"**{title}**", *parts], _references(listed)
+
+
+def _told(
+    where: str, chats: Sequence[OverviewChat],
+) -> tuple[list[str], list[ChatReference]]:
+    """List what the user told without asking for anything.
+
+    Parameters
+    ----------
+    where: str
+        What the chats are: ``chat``, ``other_chats`` or ``project``.
+    chats: Sequence[OverviewChat]
+        Chats with their outlines, in the order of the answer. The one in
+        which it is asked has no name.
+
+    Returns
+    -------
+    tuple[list[str], list[ChatReference]]
+        Title and lists as paragraphs, and the turns behind the lines. Both
+        are empty without any such message.
+
+    """
+
+    parts, listed = _by_chat([
+        (chat.name, [(chat.conversation_id, entry)
+                     for entry in chat.outline.told]) for chat in chats
+    ], lambda items: [
+        _told_line(entry, _TEXTS.QUESTION.format(number=entry.number))
+        for _, entry in items])
+    if listed:
+        title = _TEXTS.TITLES["told"].format(place=_TEXTS.PLACES[where])
+        parts.insert(0, f"**{title}**")
+    return parts, [
+        ChatReference(chat, entry.turn_uuid, entry.number, told=True)
+        for chat, entry in listed]
+
+
+def _always_remembered(
+    question: ChatQuestion, conversation_id: str,
+    groups: Sequence[tuple[str, Sequence[ListedEntry]]],
+) -> ChatAnswer | None:
+    """Tell what KíLín always remembers.
+
+    Parameters
+    ----------
     question: ChatQuestion
-        Question for the decisions, or for what KíLín should remember.
+        Question for what KíLín should remember.
     conversation_id: str
         Chat in which it is asked.
     groups: Sequence[tuple[str, Sequence[ListedEntry]]]
@@ -499,42 +601,90 @@ def _always_remembered(
     ChatAnswer | None
         The user's words. Without any, that there are none yet if the
         question asks what KíLín remembers, otherwise None: "Which rules do
-        you follow?" can be about something else. None also for a question
-        about the decisions if there are only wishes about the answers.
+        you follow?" can be about something else.
 
     """
 
-    if question.remembers and not any(entries for _, entries in groups):
-        return ChatAnswer(
-            question, question.where,
-            _TEXTS.NOTHING_YET.format(
-                place=_TEXTS.PLACES[question.where]),
-            "KíLín has nothing to remember yet.", (), ())
-    if not any(question.kind == REMEMBERED or not is_wish(item.entry.text)
-               for _, entries in groups for item in entries):
-        return None
     where = question.where
-    title = _TEXTS.TITLES[question.kind].format(place=_TEXTS.PLACES[where])
-    parts, references = [f"**{title}**"], []
-    left, not_listed = _MOST_LINES, 0
-    for name, entries in groups:
-        shown = entries[max(0, len(entries) - left):]
-        not_listed += len(entries) - len(shown)
-        if not shown:
-            continue
-        left -= len(shown)
-        if name:
-            parts.append(f"**{name}**")
-        parts.append("\n".join(remembered_lines(
-            shown, project=where == THIS_CHAT)))
-        references += _references(shown)
-    if not_listed:
-        parts.append(_TEXTS.MORE_NOT_LISTED.format(number=not_listed))
+    place = _TEXTS.PLACES[where]
+    if not any(entries for _, entries in groups):
+        return ChatAnswer(
+            question, where, _TEXTS.NOTHING_YET.format(place=place),
+            "KíLín has nothing to remember yet.", (),
+        ) if question.remembers else None
+    parts, references = _remembered(where, groups)
     parts.append(f"*{_TEXTS.ASKED_TO_REMEMBER} {_TEXTS.NOT_SEARCHED}*")
     return ChatAnswer(
         question, where, "\n\n".join(parts),
-        f"{title}: listed in the user's words.", tuple(references),
+        f"Always remembered in {place}: listed in the user's words.",
+        tuple(references),
         _numbers(references, conversation_id) if where == THIS_CHAT else ())
+
+
+def _decided(
+    question: ChatQuestion, project_directory: str | Path,
+    here: OverviewChat, *, notes: bool,
+) -> ChatAnswer | None:
+    """Tell what the user has settled.
+
+    Parameters
+    ----------
+    question: ChatQuestion
+        Question for the decisions.
+    project_directory: str | pathlib.Path
+        Root of the KíLín workspace.
+    here: OverviewChat
+        Chat in which it is asked, with its complete outline.
+    notes: bool
+        Whether KíLín takes note of statements in this project.
+
+    Returns
+    -------
+    ChatAnswer | None
+        What KíLín always remembers, unless these are only wishes about its
+        answers, then what the user told. Without both, that no decision is
+        noted, or None if KíLín takes no notes here.
+
+    Notes
+    -----
+    A chat without any question has nothing of its own, so the other chats
+    are read as well.
+
+    """
+
+    places = [question.where]
+    if question.where == THIS_CHAT and not here.outline.questions:
+        places.append(PROJECT)
+    for where in places:
+        chats, not_searched = (here,), _TEXTS.NOT_SEARCHED
+        if where != THIS_CHAT:
+            overview = outline_project(project_directory)
+            not_searched = _not_searched(len(overview.kept_out))
+            chats = [chat for chat in overview.chats if where == PROJECT
+                     or chat.conversation_id != here.conversation_id]
+        groups = _entries(where, project_directory, here)
+        parts, references = _remembered(where, groups) if not all(
+            is_wish(item.entry.text) for _, entries in groups
+            for item in entries) else ([], [])
+        told, more = _told(where, chats)
+        place = _TEXTS.PLACES[where]
+        if references or more:
+            source = _TEXTS.YOUR_WORDS if more else _TEXTS.ASKED_TO_REMEMBER
+            parts += told
+            references += more
+            title = parts[0].strip("*")
+            return ChatAnswer(
+                question, where,
+                "\n\n".join((*parts, f"*{source} {not_searched}*")),
+                f"{title}: listed in the user's words.", tuple(references),
+                _numbers(references, here.conversation_id)
+                if where == THIS_CHAT else ())
+    if not notes:
+        return None
+    return ChatAnswer(
+        question, where,
+        f"{_TEXTS.NO_DECISION.format(place=place)}\n\n*{not_searched}*",
+        f"No decision is noted in {place} yet.", ())
 
 
 def _numbers(
@@ -631,6 +781,27 @@ def _by_topic(
             says(turn, question.phrase) for _, turn in whole):
         return {question.phrase: whole}
     return {topic: choose(_words_of(topic)) for topic in question.topics}
+
+
+def _not_searched(kept_out: int) -> str:
+    """Tell where KíLín did not look.
+
+    Parameters
+    ----------
+    kept_out: int
+        Number of chats that the user keeps out of the overview.
+
+    Returns
+    -------
+    str
+        Sentence for the last line of an answer.
+
+    """
+
+    if not kept_out:
+        return _TEXTS.NOT_SEARCHED
+    return _TEXTS.NEITHER_SEARCHED.format(
+        chats=counted(kept_out, _TEXTS.CHATS))
 
 
 def _nothing_about(
@@ -800,9 +971,7 @@ def _quoted(
         searched = OTHER_CHATS if question.where == OTHER_CHATS else PROJECT
         parts.append(_nothing_about(missing, searched, (
             chats if searched == OTHER_CHATS else (chat, *chats))))
-        if kept_out:
-            not_searched = _TEXTS.NEITHER_SEARCHED.format(
-                chats=counted(kept_out, _TEXTS.CHATS))
+        not_searched = _not_searched(kept_out)
         if len(missing) == len(found):
             return ChatAnswer(
                 question, searched, f"{parts[0]}\n\n*{not_searched}*",
@@ -1018,6 +1187,7 @@ def _listed(
 def answer_from_chats(
     question: ChatQuestion, project_directory: str | Path,
     turns: Sequence[object], *, conversation_id: str = "",
+    notes: bool = True,
 ) -> ChatAnswer | None:
     """Answer a question about the chat or the project from saved turns.
 
@@ -1032,15 +1202,17 @@ def answer_from_chats(
     conversation_id: str, optional
         Identity of this chat. Defaults to an empty text for one that is not
         saved yet.
+    notes: bool, optional
+        Whether KíLín takes note of what the user only tells
+        (``answering.takes_notes``). Without notes, it cannot know whether
+        anything was decided. Defaults to True.
 
     Returns
     -------
     ChatAnswer | None
-        The answer, also if nobody has mentioned the topic. None if there is
-        nothing to list, and for a text of a wanted length or form. Such a
-        question is answered like any other. So is one about the decisions if
-        KíLín only remembers wishes about its answers: what was decided
-        without telling KíLín stands in the chat itself.
+        The answer, also if nobody has mentioned the topic or decided
+        anything. None if there is no question to list, and for a text of a
+        wanted length or form. Such a question is answered like any other.
 
     Raises
     ------
@@ -1058,7 +1230,9 @@ def answer_from_chats(
     where = question.where
     here = OverviewChat(conversation_id, "", "", outline_conversation(
         turns, ratings, remembered))
-    if question.kind in (DECIDED, REMEMBERED):
+    if question.kind == DECIDED:
+        return _decided(question, project_directory, here, notes=notes)
+    if question.kind == REMEMBERED:
         return _always_remembered(
             question, conversation_id,
             _entries(where, project_directory, here))

@@ -92,12 +92,17 @@ class TestConversationOutline(unittest.TestCase):
                           "An answer.", ANSWERED))
 
     def test_what_the_user_only_told(self) -> None:
-        topics = self._outline([
-            _turn(1, "We use the 532 nm laser.", summary="Noted.",
-                  intent="statement"),
-            _turn(2, "Is it strong?", related=[1])]).topics
-        self.assertEqual([entry.told for entry in topics[0].entries],
-                         [True, False])
+        outline = self._outline([
+            _turn(1, "We use the 532 nm laser.", intent="statement"),
+            _turn(2, "Is it strong?", related=[1]),
+            _turn(3, "The lab is closed.", intent="statement"),
+            _turn(4, "No, the 488 nm one.", intent="statement",
+                  related=[1])])
+        self.assertEqual(
+            [[entry.told for entry in topic.entries]
+             for topic in outline.topics], [[True, False, True], [True]])
+        # In their order, over all topics.
+        self.assertEqual([entry.number for entry in outline.told], [1, 3, 4])
 
     def test_empty_conversation(self) -> None:
         outline = self._outline([])

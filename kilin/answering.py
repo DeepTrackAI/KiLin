@@ -144,6 +144,10 @@ Module Structure
 
     Tell whether a question's wording depends on earlier turns.
 
+- ``takes_notes``
+
+    Tell whether KíLín takes note of statements in a project type.
+
 - ``states_something``
 
     Tell whether a sentence only states something.
@@ -234,6 +238,7 @@ __all__ = [
     "states_something",
     "strip_thinking",
     "summarize_answer",
+    "takes_notes",
     "turn_representation",
 ]
 
@@ -1822,6 +1827,27 @@ Which way fits the message? Reply 1 or 2."""
     return _judged(judge, prompt) == 2
 
 
+def takes_notes(project: ProjectType) -> bool:
+    """Tell whether KíLín takes note of what the user only tells.
+
+    Parameters
+    ----------
+    project: ProjectType
+        Current project type.
+
+    Returns
+    -------
+    bool
+        False if the default intent uses no documents, as in creative
+        brainstorming: its answer takes up what the user tells.
+
+    """
+
+    default = project.intents[project.default_intent]
+    return (default.tool is not None
+            or default.retrieval_mode != RETRIEVAL_MODE_NONE)
+
+
 def _may_be_statement(project: ProjectType, message: str) -> bool:
     """Tell whether a model should judge if a message only tells something.
 
@@ -1836,19 +1862,14 @@ def _may_be_statement(project: ProjectType, message: str) -> bool:
     -------
     bool
         False for a message with a question mark, for a long one, for a mere
-        "Yes.", and in a project type whose default intent uses no documents,
-        such as creative brainstorming: its answer takes up what the user
-        tells.
+        "Yes.", and in a project type without notes.
 
     """
 
-    default = project.intents[project.default_intent]
-    return not (
+    return takes_notes(project) and not (
         _QUESTION_MARK.search(message)
         or len(message) > _STATEMENT_MAX_CHARACTERS
         or _WORDS.REPLY.fullmatch(message.strip())
-        or default.tool is None
-        and default.retrieval_mode == RETRIEVAL_MODE_NONE
     )
 
 
