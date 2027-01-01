@@ -41,7 +41,8 @@ __all__ = [
     "NO_EVIDENCE", "NO_FITTING_PASSAGES", "NO_HEADLINE", "NO_NOTES",
     "NO_NUMBERS", "NO_PAPER", "NO_PASSAGES", "NO_RESULT",
     "NO_SOURCES_THERE", "NO_TEXT", "NO_TEXT_THERE", "NO_USABLE_NOTES",
-    "NO_WORDS", "ONLY_DOCUMENT", "OTHER_NUMBER", "OUTSIDE_SOURCES",
+    "NO_WORDS", "ONLY_DOCUMENT", "ONLY_SEARCHED", "OTHER_NUMBER",
+    "OUTSIDE_SOURCES",
     "PARTS_OMITTED", "PARTS_UNREAD", "PASSAGES_READ", "POSSIBLE_FILES",
     "READING_COVERAGE", "READING_FAILED", "READING_PART", "READ_FILES",
     "READ_THEM", "REPEATED", "REPEATED_FROM_HERE",
@@ -103,6 +104,14 @@ NOT_ENOUGH: Final[tuple[str, str]] = (
     "{names}, {reason}, does not seem to say this, so all files were "
     "searched.",
     "{names} do not seem to say this, so all files were searched.",
+)
+# When only this document was searched, and the answer tells that something is
+# not stated. Another question with the words in quotation marks searches all.
+ONLY_SEARCHED: Final[tuple[str, str]] = (
+    "Only {names} was searched, {reason}. To search the others too, ask again "
+    "with \"in all files\".",
+    "Only {names} were searched. To search the others too, ask again with "
+    "\"in all files\".",
 )
 # For a request to change the last answer.
 ABOUT_THE_ANSWER: Final[str] = (

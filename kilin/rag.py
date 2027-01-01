@@ -3331,10 +3331,10 @@ class RAGSession:
 
             about_scope = ""
             if written and "completion" not in effective:
-                numbers = cited_numbers(
-                    _numbered_citations(strip_thinking(answer)))
+                shown = strip_thinking(answer)
+                numbers = cited_numbers(_numbered_citations(shown))
                 about_scope = scope_notice(
-                    effective.get("source_resolution"), question,
+                    effective.get("source_resolution"), question, shown,
                     {item.path.as_posix() for item in evidence
                      if item.citation in numbers})
 

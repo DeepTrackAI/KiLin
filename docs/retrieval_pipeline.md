@@ -409,7 +409,7 @@ document answer the question?
 
 | The model says | Searched | Below the answer |
 | --- | --- | --- |
-| Yes | This document alone, with the files that belong to it | Nothing |
+| Yes | This document alone, with the files that belong to it | If the answer begins with what is not stated: that only `strings.md` was searched, and that "in all files" behind the question searches the others too |
 | No | The project, this document first | "`strings.md`, the file discussed in turn 1, does not seem to say this, so all files were searched." Nothing if the answer cites this document all the same |
 | Neither of them, or the call fails | The project, this document first | Nothing |
 

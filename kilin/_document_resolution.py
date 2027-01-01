@@ -32,8 +32,8 @@ Module Structure
   roles.
 - ``change_notice``: tell the user which files have changed since an answer
   cited them.
-- ``scope_notice``: tell the user that the document of an earlier answer was
-  not enough.
+- ``scope_notice``: tell the user whether only the document of an earlier
+  answer was searched, or all files, if this is not clear.
 - ``resolve_documents``: shared deterministic selection and router fallback.
 - ``with_documents_by_kind``: the same for a search, with the documents that
   the request names by their kind.
@@ -827,12 +827,13 @@ def _goes_on(question: str) -> bool:
 
 
 def scope_notice(
-    record: object, question: str, cited: Collection[str],
+    record: object, question: str, answer: str, cited: Collection[str],
 ) -> str:
-    """Tell the user that the document of an earlier answer was not enough.
+    """Tell the user that other files were searched than one may expect.
 
     Without this line, "Who funded it?" can be answered from another study as
-    if it were the one that was asked about.
+    if it were the one that was asked about. Or it has no answer, although one
+    stands in a file that was not searched.
 
     Parameters
     ----------
@@ -840,27 +841,39 @@ def scope_notice(
         Saved decision of the answer, from ``DocumentResolution.record``.
     question: str
         The question.
+    answer: str
+        The answer, without thinking.
     cited: Collection[str]
         Paths of the documents that the answer cites.
 
     Returns
     -------
     str
-        One sentence, in Markdown. Empty if no document was tried alone, if it
-        was enough, and if the answer cites it all the same. So it is if only
-        the router related the question to this document: it can stand alone
-        ("How much flour does a loaf need?").
+        What was searched, in Markdown. Empty if no document was tried alone.
+        If it was enough, only for an answer that begins with what is not
+        stated. If it was not, only for an answer that does not cite it, and
+        not if only the router related the question to it, because then it can
+        stand alone ("How much flour does a loaf need?").
 
     """
 
     alone = record.get("alone") if isinstance(record, Mapping) else None
-    if not alone or alone["enough"] or not set(cited).isdisjoint(
-            alone["paths"]):
+    if not alone:
         return ""
-    if record["status"] == "project" and not _goes_on(question):
-        return ""
+    if alone["enough"]:
+        # Two sentences, because small models repeat the question first. What
+        # is missing further down is a detail.
+        begins = "".join(_USE.SENTENCE.findall(answer)[:2])
+        if not MESSAGES.chats.NOT_STATED.search(begins):
+            return ""
+        texts = _TEXTS.ONLY_SEARCHED
+    else:
+        if not set(cited).isdisjoint(alone["paths"]) or (
+                record["status"] == "project" and not _goes_on(question)):
+            return ""
+        texts = _TEXTS.NOT_ENOUGH
     return counted(
-        len(alone["paths"]), _TEXTS.NOT_ENOUGH,
+        len(alone["paths"]), texts,
         names=_listed(f"`{path}`" for path in alone["paths"]),
         reason=alone["reason"])
 

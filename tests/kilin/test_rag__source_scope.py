@@ -1403,6 +1403,22 @@ class TestLiveSourceScope(unittest.TestCase):
         self.assertIn("completion", turn.parameters)
         self.assertNotIn(self.NOTE, turn.answer)
 
+    def test_answer_that_does_not_find_it_tells_what_was_searched(self):
+        reply = self.session.chat_session.reply
+        reply.return_value = (
+            "<think>Is it stated?</think>\n\nThe file does not state it.")
+        for said, note in (("yes", (
+                "Only `unrelated.md` was searched, the file discussed in turn "
+                "1. To search the others too, ask again with \"in all "
+                "files\".")), ("no", self.NOTE), ("perhaps", "")):
+            with self.subTest(said=said):
+                streamed = []
+                turn, _ = self.follow_up(said, token_callback=streamed.append)
+                self.assertTrue(
+                    turn.answer.endswith(f"state it.\n\n{note}" if note
+                                         else "state it."))
+                self.assertTrue("".join(streamed).endswith(note))
+
     def test_files_of_a_document_are_read_with_it(self):
         """The supplement belongs to the manuscript."""
         found = self.search_that_found(self.a)

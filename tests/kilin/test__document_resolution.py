@@ -1047,17 +1047,64 @@ class TestDocumentThatIsEnough(unittest.TestCase):
                 self.assertEqual(recorded_operands(record), ())
         self.assertNotIn("alone", self.record(None))
 
-    QUESTION = "What are its limits?"
+    def note(self, record, cited=(), question="What are its limits?",
+             answer="They were small."):
+        """Return the line below an answer."""
+        return scope_notice(record, question, answer, cited)
 
     def test_note_if_it_was_not_enough(self):
         self.assertEqual(
-            scope_notice(self.record(False), self.QUESTION, {"pine.md"}),
+            self.note(self.record(False), {"pine.md"}),
             "`oak.md`, the file discussed in turn 3, does not seem to say "
             "this, so all files were searched.")
         self.assertEqual(
-            scope_notice(self.record(False, _OAK, _PINE), self.QUESTION, ()),
+            self.note(self.record(False, _OAK, _PINE)),
             "`oak.md` and `pine.md` do not seem to say this, so all files "
             "were searched.")
+
+    def test_note_if_only_it_was_searched_and_says_nothing(self):
+        """The answer can stand in another file."""
+        answer = "The document does not state who makes it."
+        self.assertEqual(
+            self.note(self.record(True), answer=answer),
+            "Only `oak.md` was searched, the file discussed in turn 3. To "
+            "search the others too, ask again with \"in all files\".")
+        self.assertEqual(
+            self.note(self.record(True, _OAK, _PINE), answer=answer),
+            "Only `oak.md` and `pine.md` were searched. To search the others "
+            "too, ask again with \"in all files\".")
+        for answer, noted in (
+            # Small models repeat the question first.
+            ("Who makes it? The file does not say who makes the mat.", True),
+            ("Who makes it?\n\nIt was not found in the passages read.", True),
+            ("The maker is not mentioned in the passages [2].", True),
+            # What is missing further down is a detail, or a limit itself.
+            ("Only oaks were measured [1]. All grew in one wood [2]. The "
+             "study does not report their age.", False),
+            ("The maker is Mira Holt [1].", False), ("", False),
+        ):
+            with self.subTest(answer=answer):
+                self.assertEqual(
+                    bool(self.note(self.record(True), answer=answer)), noted)
+
+    def test_all_files_can_be_asked_for(self):
+        """As the line says, in the words of the user's question."""
+        for question in ("Who makes it", "Who paid for the study",
+                         "What are its limits", "And the weak points"):
+            for words in (", in all files?", " in all files?",
+                          "? Look in all files."):
+                with self.subTest(question=question + words):
+                    turn = EarlierTurn(
+                        1, "How hard is the wood?", (_OAK,),
+                        source_resolution=_saved("project"))
+                    router = Mock()
+                    decision = resolve_documents(
+                        ToolRequest(question + words, question + words,
+                                    earlier=(turn,), related=(turn,)),
+                        router, _WOODS, widen=True)
+                    router.assert_not_called()
+                    self.assertEqual(decision.status, "project")
+                    self.assertIsNone(decision.alone)
 
     def test_note_only_if_the_words_point_back(self):
         """A question that stands alone is not about the last document."""
@@ -1082,7 +1129,7 @@ class TestDocumentThatIsEnough(unittest.TestCase):
         ):
             with self.subTest(question=question):
                 self.assertEqual(
-                    bool(scope_notice(record, question, ())), noted)
+                    bool(self.note(record, question=question)), noted)
 
     def test_no_note_without_a_need(self):
         for record, cited in (
@@ -1093,8 +1140,7 @@ class TestDocumentThatIsEnough(unittest.TestCase):
             (_saved("project"), ()), ({}, ()), (None, ()),
         ):
             with self.subTest(record=record, cited=cited):
-                self.assertEqual(
-                    scope_notice(record, self.QUESTION, cited), "")
+                self.assertEqual(self.note(record, cited), "")
 
 
 class TestNamedFiles(unittest.TestCase):
