@@ -18,8 +18,9 @@ counts without a model.
    may differ: "XYZ2" also finds "XYZ 2" and "xyz-2". So may signs that people
    [type in another way](../../../docs/pdf_signs.md#signs-that-people-type-in-another-way):
    "Alzheimer's" also finds "Alzheimer’s". A word can be divided at the end of a
-   line. A minus belongs to its number: "-0.4" does not find "0.4". A place in
-   two overlapping passages counts once.
+   line. An underscore or a hyphen at an end belongs to the name, and a minus to
+   its number: "_xyz" does not find "xyz", and "-0.4" does not find "0.4". A
+   place in two overlapping passages counts once.
 4. The answer has the number of mentions for each file and each term, lists the
    mentions, and says what was read. Each mention cites its exact lines.
 

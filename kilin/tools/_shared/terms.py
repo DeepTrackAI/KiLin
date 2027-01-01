@@ -98,15 +98,16 @@ _CHANGED: Final[re.Pattern[str]] = re.compile(
 _TERM_EDGES: Final[str] = " '\"`“”?.,;:"
 
 # The parts of a term: letters, digits, and other signs. Spaces, hyphens and
-# underscores between them say nothing, but a minus belongs to its number.
+# underscores between them say nothing, but those at an end belong to a name,
+# as in "__init__", and a minus belongs to its number.
 _PARTS: Final[re.Pattern[str]] = re.compile(
     r"(?<![\w)\]])-(?=\.?\d)|[^\W\d_]+|\d+|[^\w\s-]+"
 )
 # Patterns for what a file can have between two parts. A dash with a space
-# before it separates, except between two numbers.
+# before it separates, except between two numbers, or if it was typed so.
 _SPACE: Final[str] = r"\s_" + re.escape(HYPHENS + INVISIBLE)
 _BETWEEN: Final[str] = rf"(?:[{DASHES}]\s*|[{_SPACE}]*)"
-_BETWEEN_NUMBERS: Final[str] = rf"[{_SPACE}{DASHES}]*"
+_WITH_DASH: Final[str] = rf"[{_SPACE}{DASHES}]*"
 # A word can be divided at the end of a line.
 _DIVIDED: Final[str] = (
     rf"(?:[{re.escape(HYPHENS + INVISIBLE)}]\n\s*|[{INVISIBLE}])?"
@@ -335,7 +336,8 @@ def term_pattern(
 
     The term is split into runs of letters, runs of digits, and runs of
     other characters. Between these parts, spaces, hyphens, and underscores
-    are optional: "XYZ2", "XYZ 2", "xyz-2" are one term. A sign can be another
+    are optional: "XYZ2", "XYZ 2", "xyz-2" are one term. Those at an end of
+    the term are not: "_xyz" is another name than "xyz". A sign can be another
     one that means the same (``kilin.sources.typed_signs``), and a word can
     be divided at the end of a line.
 
@@ -357,17 +359,17 @@ def term_pattern(
 
     """
 
-    typed = as_typed(term)
-    # A term can also be a hyphen, a dash or an underscore alone.
-    parts = _PARTS.findall(typed) or [term]
-    body = ""
-    for part, following in zip(parts, [*parts[1:], ""]):
+    typed = " ".join(as_typed(term).split())
+    parts, around = _divide(term)
+    body = "".join(map(_sign, around[0]))
+    for part, following, signs in zip(parts, [*parts[1:], ""], around[1:]):
         body += _letters(part, case_sensitive) if part.isalpha() else (
             "".join(map(_sign, part))
         )
         if following:
             numbers = part.isdigit() and following.isdigit()
-            body += _BETWEEN_NUMBERS if numbers else _BETWEEN
+            body += _WITH_DASH if numbers or " -" in signs else _BETWEEN
+    body += "".join(map(_sign, around[-1]))
     if whole_words:
         if re.match(r"\w|-.", typed):
             body = rf"(?<!\w){body}"
@@ -375,6 +377,33 @@ def term_pattern(
             body = rf"{body}(?!\w)"
 
     return re.compile(body, 0 if case_sensitive else re.IGNORECASE)
+
+
+def _divide(term: str) -> tuple[list[str], list[str]]:
+    """Divide a term into its parts and what stands around them.
+
+    Parameters
+    ----------
+    term: str
+        The term as the user wrote it.
+
+    Returns
+    -------
+    tuple[list[str], list[str]]
+        The letters, numbers and other signs of the term, and the spaces,
+        hyphens and underscores before each of them and behind the last one.
+
+    """
+
+    typed = " ".join(as_typed(term).split())
+    parts = list(_PARTS.finditer(typed))
+    if not parts:
+        # A term can also be a hyphen, a dash or an underscore alone.
+        return [term], ["", ""]
+    ends = [0, *(part.end() for part in parts)]
+    starts = [*(part.start() for part in parts), len(typed)]
+    return [part[0] for part in parts], [
+        typed[end:start] for end, start in zip(ends, starts)]
 
 
 def _sign(typed: str) -> str:

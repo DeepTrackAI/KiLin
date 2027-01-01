@@ -153,6 +153,28 @@ class TestSharedTerms(unittest.TestCase):
             # Between two numbers it means "to".
             ("5-10 m", "a head of 5 – 10 m", True),
             ("5-10 m", "a head of 5 and 10 m", False),
+            # Somebody can copy a title with such a dash.
+            ("Mills – a survey", "the book Mills – a survey", True),
+            ("Mills – a survey", "the book Mills - a survey", True),
+            ("Mills – a survey", "the book Mills: a survey", False),
+        )
+
+    def test_signs_at_the_ends_belong_to_a_name(self) -> None:
+        self._check(
+            ("_mill", "self._mill = 1", True),
+            ("_mill", "mill = 1", False),
+            ("_mill", "self.__mill = 1", False),
+            ("__init__", "def __init__(self):", True),
+            ("__init__", "init()", False),
+            ("mill_", "mill_ = 1", True),
+            ("mill_", "mill = 1", False),
+            ("mill_", "mill_2 = 1", False),
+            ("--mill", "run --mill 5", True),
+            ("--mill", "run –mill 5", False),
+            ("-m", "run –m 5", True),
+            ("-m", "5 m", False),
+            ("pre-", "a pre-war mill", True),
+            ("pre-", "a pre war mill", False),
         )
 
     def test_minus_belongs_to_a_number(self) -> None:
