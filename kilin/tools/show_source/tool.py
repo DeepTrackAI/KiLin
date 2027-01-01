@@ -6,7 +6,8 @@ This tool takes the passages that the answer cites in the turn the question
 points back to, and picks the sentence the question means, by the words it
 shares with the question and the earlier answer. If there are more passages
 than ``max_passages``, or the answer cites none, these words also pick the
-passages. Words that every candidate contains count for little, so rare
+passages. What the question says it is about counts first, as in "the line
+on the roof". Words that every candidate contains count for little, so rare
 shared words decide. Each sentence is shown word for word, with the sentences
 before and after it taken from the neighbouring passages in the index. Only
 signs of the file that would change how the quotation looks, such as that of
@@ -81,7 +82,7 @@ KíLín supplies the required tool context and conversation state.
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Sequence
+from collections.abc import Sequence, Set
 from dataclasses import dataclass, replace
 import math
 from pathlib import Path
@@ -96,6 +97,7 @@ from kilin._evidence_provenance import (
 )
 from kilin._model_completion import IncompleteModelResponse
 from kilin.chunking import Chunk
+from kilin.languages import MESSAGES
 from kilin.source_views import SourcePolicy, SourceScope
 from kilin.sources._extraction import PdfPageExtraction
 from kilin.tools import (
@@ -310,7 +312,8 @@ def run(
     """
 
     summary: dict[str, object] = {"name": "show_source"}
-    turn = newest_listed(request.earlier)
+    about = _about(request.question)
+    turn = _meant_turn(request, about)
     if turn is None:
         context.done("No earlier sources", evidence_count=0)
         return ToolResult(
@@ -322,7 +325,7 @@ def run(
     # The words of the question and of the earlier answer point at the
     # passages and the sentence meant.
     clue = _words(f"{request.question} {turn.answer}")
-    items = _pick(turn, clue, settings.max_passages)
+    items = _pick(turn, about, clue, settings.max_passages)
     context.progress(
         f"Showing {number_of(len(items), 'cited passage')} from turn "
         f"{turn.number}"
@@ -355,9 +358,9 @@ def run(
         else:
             sentences, focus, matched = _window(
                 services.chunks, saved.path, saved.start_line, saved.text,
-                clue, settings.context_sentences, page=saved.page,
-                cell=saved.cell, kind=saved.kind, section=saved.section,
-                pdf_extraction=saved.pdf_extraction,
+                clue, settings.context_sentences, about=about,
+                page=saved.page, cell=saved.cell, kind=saved.kind,
+                section=saved.section, pdf_extraction=saved.pdf_extraction,
             )
         numbers = []
         chunks = {
@@ -477,7 +480,81 @@ def _words(text: str) -> set[str]:
     }
 
 
-def _score(texts: Sequence[str], clue: set[str]) -> list[float]:
+def _about(question: str) -> set[str]:
+    """Return the words of a question that tell what it is about.
+
+    Parameters
+    ----------
+    question: str
+        The follow-up, such as "Show me the line on the roof.".
+
+    Returns
+    -------
+    set[str]
+        Its words without those that only ask to see something: "roof". Empty
+        for "Show me that line.".
+
+    """
+
+    return _words(question) - _words(" ".join((
+        *MESSAGES.common_words.IGNORED_IN_MESSAGES, *_WORDS.ASKING_WORDS)))
+
+
+def _meant_turn(
+    request: ToolRequest, about: set[str],
+) -> EarlierTurn | None:
+    """Return the turn whose sources a follow-up asks for.
+
+    A follow-up mostly means the last answer: "Show me that line." The router
+    can name an older one. It is right if the question says so, or if it is
+    about something that only stands there.
+
+    Parameters
+    ----------
+    request: ToolRequest
+        The follow-up, with the earlier turns, the last one first.
+    about: set[str]
+        Words that tell what it is about.
+
+    Returns
+    -------
+    EarlierTurn | None
+        The turn. None if no earlier turn has sources.
+
+    """
+
+    named = newest_listed(request.earlier)
+    last = next((turn for turn in request.earlier if turn.texts), None)
+    if (named is None or last is None or named is last
+            or _WORDS.NAMES_ANSWER.search(request.question)):
+        return named
+    here, there = (
+        _words(" ".join((turn.question, turn.answer, *_named_texts(turn))))
+        for turn in (last, named))
+    return named if about & there - here else last
+
+
+def _named_texts(turn: EarlierTurn) -> list[str]:
+    """Return the passages of a turn with the names of their files.
+
+    Parameters
+    ----------
+    turn: EarlierTurn
+        The earlier turn.
+
+    Returns
+    -------
+    list[str]
+        One text for each passage, so that "that line in farm.txt" finds it.
+        The suffix is left out, because many files have the same.
+
+    """
+
+    return [f"{path.stem}\n{text}"
+            for path, text in zip(turn.paths, turn.texts)]
+
+
+def _score(texts: Sequence[str], clue: Set[str]) -> list[float]:
     """Score texts by the clue words they contain, rare words weighing most.
 
     A word in every text says little about which one is meant, so each
@@ -488,7 +565,7 @@ def _score(texts: Sequence[str], clue: set[str]) -> list[float]:
     ----------
     texts: Sequence[str]
         The candidates.
-    clue: set[str]
+    clue: collections.abc.Set[str]
         Words of the question and of the earlier answer.
 
     Returns
@@ -506,10 +583,13 @@ def _score(texts: Sequence[str], clue: set[str]) -> list[float]:
     ]
 
 
-def _pick(turn: EarlierTurn, clue: set[str], limit: int) -> list[int]:
+def _pick(
+    turn: EarlierTurn, about: set[str], clue: set[str], limit: int,
+) -> list[int]:
     """Return the evidence items the follow-up means, in their order.
 
-    These are the items that the answer cites. If there are more than
+    These are the items that the answer cites. If some of them have a word
+    that tells what the follow-up is about, only these. If there are more than
     ``limit``, the best-scored ones are kept, ties going to the earlier item.
     If the answer cites none, only the best one of all is kept.
 
@@ -517,6 +597,8 @@ def _pick(turn: EarlierTurn, clue: set[str], limit: int) -> list[int]:
     ----------
     turn: EarlierTurn
         The earlier turn.
+    about: set[str]
+        Words that tell what the question is about.
     clue: set[str]
         Words of the question and of the earlier answer.
     limit: int
@@ -534,12 +616,12 @@ def _pick(turn: EarlierTurn, clue: set[str], limit: int) -> list[int]:
              if number in numbers]
     if not items:
         items, limit = list(range(len(turn.texts))), 1
-    if len(items) <= limit:
-        return items
-
-    scores = dict(zip(
-        items, _score([turn.texts[index] for index in items], clue)))
-    best = sorted(items, key=lambda index: (-scores[index], index))
+    texts = [_named_texts(turn)[index] for index in items]
+    own = dict(zip(items, _score(texts, about)))
+    scores = dict(zip(items, _score(texts, clue)))
+    items = [index for index in items if own[index] > 0] or items
+    best = sorted(
+        items, key=lambda index: (-own[index], -scores[index], index))
     return sorted(best[:limit])
 
 
@@ -646,6 +728,7 @@ def _window(
     clue: set[str],
     around: int,
     *,
+    about: Set[str] = frozenset(),
     page: int | None = None,
     cell: int | None = None,
     kind: str | None = None,
@@ -657,8 +740,9 @@ def _window(
     The sentences around it come from the index only if the index has the
     text exactly once at the saved place. Otherwise the cited text is shown
     on its own. The focus is the cited sentence that has most in common
-    with the clue. The cited text can have only a part of it. When none has
-    a word of the clue, all cited sentences are shown, without a focus.
+    with what the question is about, and then with the clue. The cited text
+    can have only a part of it. When none has a word of them, all cited
+    sentences are shown, without a focus.
 
     Parameters
     ----------
@@ -674,6 +758,8 @@ def _window(
         Words of the question and of the earlier answer.
     around: int
         Sentences to show before and after the focus.
+    about: collections.abc.Set[str], optional
+        Words that tell what the question is about. Defaults to none.
     page: int | None, optional
         PDF page that was saved with the text. Defaults to ``None``.
     cell: int | None, optional
@@ -729,8 +815,9 @@ def _window(
         # Too short for a sentence, such as a title.
         return [Sentence(path, line, normalized, paper[found])], None, True
 
-    scores = _score([sentences[index].text for index in inside], clue)
-    if max(scores) <= 0:
+    texts = [sentences[index].text for index in inside]
+    scores = list(zip(_score(texts, about), _score(texts, clue)))
+    if max(scores) <= (0, 0):
         return [sentences[index] for index in inside], None, True
 
     focus = inside[scores.index(max(scores))]

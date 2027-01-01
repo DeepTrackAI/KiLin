@@ -1,4 +1,4 @@
-"""Test which passages of an earlier answer a request shows."""
+"""Test which earlier answer a request means, and which part of its sources."""
 
 # pylint: disable=C0115:missing-class-docstring
 # pylint: disable=C0116:missing-function-docstring
@@ -133,6 +133,131 @@ class TestPassages(unittest.TestCase):
     def test_more_passages_than_are_shown(self) -> None:
         said = "An oak barn, a deep pond, trees, a mill, a wheel [1, 2, 3, 4]."
         self.assertEqual(self._shown(said), ["1_1.md", "1_2.md", "1_4.md"])
+
+    def test_passage_that_the_request_names(self) -> None:
+        said = "Carp [2], apples on old trees [3] and a wheel [4]."
+        for question, shown in (
+            ("Show me the lines on the apples.", ["1_3.md"]),
+            ("Show me the carp and the wheel.", ["1_2.md", "1_4.md"]),
+            # Only the passage says this, and not the answer.
+            ("Show me the relevant lines on the river.", ["1_4.md"]),
+            ("Show me the lines on the moon.",
+             ["1_2.md", "1_3.md", "1_4.md"]),
+        ):
+            with self.subTest(question=question):
+                self.assertEqual(self._shown(said, question), shown)
+
+
+    def test_more_passages_that_the_request_names(self) -> None:
+        texts = ("An oak is an old tree.", "One tree has apples.",
+                 "One tree has pears.", "One tree has plums.")
+        result = _show(
+            "Show me the lines on the oak tree.",
+            _turn("A tree has apples, pears or plums [1, 2, 3, 4].", texts))
+        self.assertEqual([item["path"].name for item in result.evidence],
+                         ["1_1.md", "1_2.md", "1_3.md"])
+
+
+class TestSentence(unittest.TestCase):
+
+    def test_words_of_the_request_come_first(self) -> None:
+        said = "Oak was used for the barn, and the roof was mended in May [1]."
+        roof, oak = "Its roof was mended in May.", "The barn is built of oak."
+        for question, marked in (
+            ("Show me that sentence.", roof),
+            ("Show me the sentence about the oak.", oak),
+            ("Show me the sentence that names the roof.", roof),
+            ("Show me the sentence about what it is built of.", oak),
+        ):
+            with self.subTest(question=question):
+                self.assertIn(f"**{marked}**",
+                              _show(question, _turn(said)).answer)
+
+
+class TestTurn(unittest.TestCase):
+
+    BELLS = (
+        "The great bell was cast in Lund. It rings on holidays.",
+        "The small bell hangs in the old mill.",
+    )
+
+    def _number(self, question: str, *turns: EarlierTurn) -> int:
+        """Return the number of the turn whose source is shown.
+
+        Parameters
+        ----------
+        question: str
+            The request.
+        *turns: EarlierTurn
+            The earlier turns, the last one first. Defaults to one about a
+            farm behind one about bells, which the router names.
+
+        Returns
+        -------
+        int
+            The number.
+
+        """
+
+        return _show(question, *(turns or (
+            _turn("There are carp in the pond [2].", number=5, linked=False),
+            _turn("It was cast in Lund [1].", self.BELLS, number=2),
+        ))).summary["turn"]
+
+    def test_request_that_only_points_back(self) -> None:
+        for question in (
+            "Show me that line.", "Where exactly does it say that?",
+            "Can I see the passage, please?", "Open it for me.",
+            # The last answer has this word too.
+            "Show me that in the old files.",
+        ):
+            with self.subTest(question=question):
+                self.assertEqual(self._number(question), 5)
+
+    def test_request_that_says_what_it_is_about(self) -> None:
+        for question, number in (
+            ("Show me where it was cast.", 2),
+            ("Show me the line on Lund.", 2),
+            ("Show me the line on the holidays.", 2),
+            ("Show me the line on the carp.", 5),
+            ("Show me the line on the moon.", 5),
+        ):
+            with self.subTest(question=question):
+                self.assertEqual(self._number(question), number)
+
+    def test_request_that_names_a_file(self) -> None:
+        bells = replace(_turn("It is old [1].", self.BELLS, number=2),
+                        paths=(Path("towers.txt"), Path("mills.txt")))
+        farm = _turn("There are carp [2].", number=5, linked=False)
+        for question, number in (
+            ("Show me that line in towers.txt.", 2),
+            ("Show me that line.", 5),
+        ):
+            with self.subTest(question=question):
+                self.assertEqual(self._number(question, farm, bells), number)
+        bells = replace(bells, answer="They are old [1][2].")
+        result = _show("Show me the line in mills.txt.", bells)
+        self.assertEqual([item["path"].name for item in result.evidence],
+                         ["mills.txt"])
+
+    def test_request_that_names_an_answer(self) -> None:
+        for question in (
+            "Show me the source of your first answer.",
+            "What did the question before that cite?",
+            "Show me the lines from two replies ago.",
+            "Show me the passage you had earlier.",
+        ):
+            with self.subTest(question=question):
+                self.assertEqual(self._number(question), 2)
+
+    def test_answers_without_sources(self) -> None:
+        last = EarlierTurn(6, "Thanks!", answer="You are welcome.",
+                           linked=False)
+        farm = _turn("There are carp [2].", number=5, linked=False)
+        self.assertEqual(self._number("Show me that.", last, farm), 5)
+        result = _show("Show me that.", last)
+        self.assertEqual((result.evidence, "turn" in result.summary),
+                         ((), False))
 
 
 class TestLinesOfASentence(unittest.TestCase):

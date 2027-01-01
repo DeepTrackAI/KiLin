@@ -6,19 +6,24 @@ about?" It works on what the earlier answer cited, and searches nothing else.
 
 ## How it works
 
-1. The earlier turn is the one that the question points back to. The passages
-   that its answer cites are shown. If there are more than `MAX_PASSAGES`, the
-   words that they share with the question and the earlier answer decide. Rare
-   words count most. If the answer cites nothing, the passage with the best
-   words is shown. The same words tell which sentence of a passage is meant.
-2. Each passage is looked up in the index, by its file, its place and its text.
+1. Mostly, the last answer with sources is meant: "Show me that line." The
+   router can name an older one. It is taken if the question says so ("your
+   first answer"), or if it is about something that only stands there: "the
+   line on the roof".
+2. The passages that this answer cites are shown. If some of them, or the names
+   of their files, have a word that tells what the question is about ("roof"),
+   only these. If there are more than `MAX_PASSAGES`, the words that they share
+   with the question and the earlier answer decide. Rare words count most. If
+   the answer cites nothing, the passage with the best words is shown. The same
+   words tell which sentence of a passage is meant.
+3. Each passage is looked up in the index, by its file, its place and its text.
    The meant sentence is marked and shown with the sentences before and after
    it, also across passages. It is shown whole, even if the answer cites only
-   some of its lines. A row of a table is a sentence of its own; rows
-   are shown below each other, under the header of their columns. Code has no
-   sentences: a passage of code is shown as a block with all of its lines, as
-   they stand in the file, without what is before and after it.
-3. The model explains what the shown text is about, from this text only. It
+   some of its lines. A row of a table is a sentence of its own; rows are shown
+   below each other, under the header of their columns. Code has no sentences: a
+   passage of code is shown as a block with all of its lines, as they stand in
+   the file, without what is before and after it.
+4. The model explains what the shown text is about, from this text only. It
    gets the instructions of the project and of the intent, and what the user
    wishes for answers, such as their language. It does not get what the user
    has settled in the conversation: the explanation says what the source says.
