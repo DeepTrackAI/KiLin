@@ -6,10 +6,11 @@ about?" It works on what the earlier answer cited, and searches nothing else.
 
 ## How it works
 
-1. The earlier turn is the one that the question points back to. Its cited
-   passages are compared with the words of the question and of the earlier
-   answer. Rare words that they share decide which passages are shown, and
-   which sentence of them is meant.
+1. The earlier turn is the one that the question points back to. The passages
+   that its answer cites are shown. If there are more than `MAX_PASSAGES`, the
+   words that they share with the question and the earlier answer decide. Rare
+   words count most. If the answer cites nothing, the passage with the best
+   words is shown. The same words tell which sentence of a passage is meant.
 2. Each passage is looked up in the index, by its file, its place and its text.
    The meant sentence is marked and shown with the sentences before and after
    it, also across passages. A row of a table is a sentence of its own; rows

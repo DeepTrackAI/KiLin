@@ -2,15 +2,17 @@
 
 "Show me that sentence" or "what is that passage talking about?" asks
 about the text an earlier answer cited, not about the documents again.
-This tool takes the evidence of the turn the question points back to and
-picks the passages and the sentence the question means, by the words they
-share with the question and the earlier answer. Words that every candidate
-contains count for little, so rare shared words decide. Each sentence is
-shown word for word, with the sentences before and after it taken from the
-neighbouring passages in the index. Only signs of the file that would change
-how the quotation looks, such as that of a heading at its beginning, are
-written in another way. The model then explains what the shown text is talking
-about, from that text only. Nothing is searched again.
+This tool takes the passages that the answer cites in the turn the question
+points back to, and picks the sentence the question means, by the words it
+shares with the question and the earlier answer. If there are more passages
+than ``max_passages``, or the answer cites none, these words also pick the
+passages. Words that every candidate contains count for little, so rare
+shared words decide. Each sentence is shown word for word, with the sentences
+before and after it taken from the neighbouring passages in the index. Only
+signs of the file that would change how the quotation looks, such as that of
+a heading at its beginning, are written in another way. The model then
+explains what the shown text is talking about, from that text only. Nothing
+is searched again.
 
 A cited passage is found in the index by its file, its place and its text.
 When the index no longer holds it, the cited text is shown on its own, and
@@ -23,7 +25,7 @@ Key Features
 
 - **No new search**
 
-    The passages come from the earlier turn's evidence.
+    The passages are those that the earlier answer cites.
 
 - **The sentence in context**
 
@@ -80,6 +82,7 @@ import re
 from typing import Final
 import unicodedata
 
+from kilin._citation_text import cited_numbers
 from kilin._evidence_provenance import (
     _chunk_evidence, _has_structural_location,
     _html_as_code, _page_number, _source_location,
@@ -486,8 +489,9 @@ def _score(texts: Sequence[str], clue: set[str]) -> list[float]:
 def _pick(turn: EarlierTurn, clue: set[str], limit: int) -> list[int]:
     """Return the evidence items the follow-up means, in their order.
 
-    All items are kept when there are at most ``limit``; otherwise the
-    ``limit`` best-scored ones, ties going to the earlier item.
+    These are the items that the answer cites. If there are more than
+    ``limit``, the best-scored ones are kept, ties going to the earlier item.
+    If the answer cites none, only the best one of all is kept.
 
     Parameters
     ----------
@@ -505,13 +509,17 @@ def _pick(turn: EarlierTurn, clue: set[str], limit: int) -> list[int]:
 
     """
 
-    if len(turn.texts) <= limit:
-        return list(range(len(turn.texts)))
+    numbers = cited_numbers(turn.answer)
+    items = [index for index, number in enumerate(turn.citations)
+             if number in numbers]
+    if not items:
+        items, limit = list(range(len(turn.texts))), 1
+    if len(items) <= limit:
+        return items
 
-    scores = _score(turn.texts, clue)
-    best = sorted(
-        range(len(scores)), key=lambda index: (-scores[index], index)
-    )
+    scores = dict(zip(
+        items, _score([turn.texts[index] for index in items], clue)))
+    best = sorted(items, key=lambda index: (-scores[index], index))
     return sorted(best[:limit])
 
 
