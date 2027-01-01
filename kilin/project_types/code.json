@@ -287,7 +287,8 @@
       },
       "retrieval": {
         "related_evidence": ["attached_to"],
-        "mode": "reuse"
+        "mode": "reuse",
+        "search_instead": false
       }
     },
     "small_talk": {

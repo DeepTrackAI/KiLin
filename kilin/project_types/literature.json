@@ -529,7 +529,8 @@
       "retrieval": {
         "related_evidence": ["supplement_to", "attached_to"],
         "related_lookup": ["bibliography_for"],
-        "mode": "reuse"
+        "mode": "reuse",
+        "search_instead": false
       }
     },
     "small_talk": {

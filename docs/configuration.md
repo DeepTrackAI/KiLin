@@ -202,7 +202,8 @@ its editor payload but does not expose dedicated controls for them. Edit them
 through the core behavior editor for an existing project, or in the
 project-type definition for inherited intent defaults. The source organization
 GUI edits the accepted vocabulary and graph, not per-intent retrieval
-policies. Tool-backed intents cannot set them. `include_related_evidence`
+policies. Tool-backed intents cannot set them. The Intents GUI has no control for
+`retrieval.search_instead` either, and preserves it. `include_related_evidence`
 still means earlier conversation evidence. Ordinary retrieval uses the accepted vocabulary and
 resolved source view; changing these arrays does not rebuild indexes or
 grant new filesystem access. The global editor cannot edit

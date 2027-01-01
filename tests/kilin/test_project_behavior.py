@@ -324,6 +324,24 @@ class TestProjectBehavior(ProjectBehaviorFixture):
             )
         self.assertFalse((self.first / PROJECT_BEHAVIOR_FILE).exists())
 
+    def test_project_decides_whether_a_rework_searches(self):
+        """Keep this when the app saves the fields that it shows."""
+
+        name = "rephrase_previous"
+        for instead in (False, True):
+            payload = project_behavior_settings(self.first)
+            values = deepcopy(next(
+                item["values"] for item in payload["intents"]
+                if item["id"] == name))
+            self.assertIs(values["retrieval"]["search_instead"], False)
+            values["system_prompt"] = f"Rework it. {instead}"
+            values["retrieval"]["search_instead"] = instead
+            save_project_behavior(
+                self.first, "intent", values, intent_id=name,
+                expected_revision=payload["revision"])
+            self.assertIs(effective_project_type(
+                self.first).intents[name].search_instead, instead)
+
     def test_source_policy_overrides_are_independent_and_validated(self):
         """Save roles and relations without changing the vocabulary."""
 

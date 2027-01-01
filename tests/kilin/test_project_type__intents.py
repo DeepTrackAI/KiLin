@@ -184,6 +184,34 @@ class TestIntentFields(ProjectTypeFixture):
                                         "include_related_evidence"):
                 self._load(f"relatedbad{index}", data)
 
+    def test_search_instead_requires_a_boolean(self) -> None:
+        """Search by default, also if a type has never heard of it."""
+
+        default = self._load("insteaddefault", self._with_intent(
+            retrieval={"mode": "reuse"}))
+        self.assertTrue(default.intents["explain"].search_instead)
+        # Another mode does not read it, so changing the mode is no error.
+        for index, mode in enumerate(("reuse", "search", "none")):
+            data = self._with_intent(
+                retrieval={"mode": mode, "search_instead": False})
+            self.assertFalse(
+                self._load(f"insteadok{index}", data)
+                .intents["explain"].search_instead)
+        for index, bad in enumerate(("no", None, 0)):
+            data = self._with_intent(retrieval={"search_instead": bad})
+            with self.assertRaisesRegex(ValueError, "search_instead"):
+                self._load(f"insteadbad{index}", data)
+
+    def test_only_reworks_of_an_answer_do_not_search_instead(self) -> None:
+        """Find them in the packaged types that reuse evidence."""
+
+        found = {(type_id, name) for type_id in kilin.project_type_ids()
+                 for name, intent in (
+                     kilin.project_type(type_id).intents.items())
+                 if not intent.search_instead}
+        self.assertEqual(found, {("code", "rephrase_previous"),
+                                 ("literature", "rephrase_previous")})
+
     def test_source_code_preference_requires_a_boolean(self) -> None:
         """Parse the optional preference for source code over docs."""
 

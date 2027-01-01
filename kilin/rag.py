@@ -2652,34 +2652,31 @@ class RAGSession:
                 and intent.tool is None and historical_topic is None
                 and is_output_revision(question)
             )
-            if revision_only:
-                previous = () if last_eligible is None else (last_eligible,)
-                history_ids = sorted({*history_ids, *previous})
-                mode = RETRIEVAL_MODE_NONE
-                effective["source_resolution"] = DocumentResolution(
-                    "output_only", reason="answer revision",
-                    antecedents=previous,
-                ).record()
-
+            # The answers that are changed, if the question only asks for this.
+            revised = () if last_eligible is None else (last_eligible,)
             evidence: tuple[Evidence, ...] = ()
             source_turns: list[int] = []
-            if mode == RETRIEVAL_MODE_REUSE:
+            if mode == RETRIEVAL_MODE_REUSE and not revision_only:
                 # Reuse the related turns' evidence, or the last turn's
                 # when the router related none.
-                source_turns = [
-                    number
-                    for number in decision.related_turn_ids or (
-                        last_eligible or 0,)
+                related = [
+                    number for number in decision.related_turn_ids or revised
                     if 0 < number <= len(self.turns)
                     and number not in excluded_turn_ids
-                    and self.turns[number - 1].evidence
                 ]
+                source_turns = [number for number in related
+                                if self.turns[number - 1].evidence]
                 earlier = [self.turns[number - 1] for number in source_turns]
-                if not earlier or (
+                if earlier and (
                         self._current_evidence_turns(earlier) != earlier):
-                    # Nothing to reuse, or some of it is not in the files any
-                    # more, so search instead.
-                    mode = RETRIEVAL_MODE_SEARCH
+                    # Some of it is not in the files any more.
+                    source_turns = []
+                if not source_turns:
+                    # Search instead, unless the intent needs only the answers.
+                    revised = tuple(number for number, _, _ in _history_pairs(
+                        self.turns, related))
+                    if intent.search_instead or not revised:
+                        mode = RETRIEVAL_MODE_SEARCH
 
             named = _NamedFiles(mode)
             if (told is None and intent.tool is None and not revision_only
@@ -2694,6 +2691,15 @@ class RAGSession:
                     instructions = replace(
                         instructions, intent="\n\n".join(filter(None, (
                             instructions.intent, _NAMED_FILES_INSTRUCTION))))
+
+            if revision_only or (
+                    mode == RETRIEVAL_MODE_REUSE and not source_turns):
+                history_ids = sorted({*history_ids, *revised})
+                mode = RETRIEVAL_MODE_NONE
+                effective["source_resolution"] = DocumentResolution(
+                    "output_only", reason="answer revision",
+                    antecedents=revised,
+                ).record()
 
             search_text = None
             if mode != RETRIEVAL_MODE_NONE:
@@ -2822,7 +2828,9 @@ class RAGSession:
                 )
                 if not evidence:
                     # None is from a file that the question is about.
-                    mode = effective["retrieval_mode"] = RETRIEVAL_MODE_SEARCH
+                    mode = effective["retrieval_mode"] = (
+                        RETRIEVAL_MODE_SEARCH if intent.search_instead
+                        else RETRIEVAL_MODE_NONE)
             if mode == RETRIEVAL_MODE_REUSE:
                 effective["evidence_reused"] = True
                 effective["evidence_from_turns"] = source_turns

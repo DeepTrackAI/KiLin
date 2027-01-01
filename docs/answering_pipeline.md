@@ -660,6 +660,15 @@ like any other question that points back to an earlier one. So there is a search
   would be missing, and nothing would say so;
 - if none of the passages is from a document that the message is about.
 
+An intent that only reworks an answer ("Half as long, please.", "In German,
+please.") needs no passages for this: what it needs is in the answer. It has
+`search_instead: false` in its
+[retrieval object](PROJECT_TYPE_SCHEMA.md#retrieval-object). If it cannot use the
+earlier passages again, it works on the answer alone, without a search and without
+citations, like "Make it shorter." In trials, a search made short answers longer and
+brought in facts from other texts, also with large models. There is a search all the
+same if the message asks for what is in a file, or if the earlier answer was cut off.
+
 The saved turn has the mode that was used in the end as `retrieval_mode`, and that
 of the intent as `intent_retrieval_mode`.
 

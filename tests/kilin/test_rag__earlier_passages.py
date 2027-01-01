@@ -219,5 +219,98 @@ class TestFollowUpsWithPassages(FollowUpCase):
         self.assertNotIn("evidence_reused", turn.parameters)
 
 
+class TestReworksOfAnAnswer(FollowUpCase):
+    """Change an answer without any passages, if it has none to keep."""
+
+    SHORTER = ("Half as long, please.", "rephrase_previous", 1)
+
+    def _is_reworked_alone(self, turn: rag.ConversationTurn, *numbers: int,
+                           of: str) -> None:
+        """Check that the model got these answers, and no passages."""
+
+        self.assertEqual(turn.answer, "A reply.")
+        self.assertEqual(turn.parameters["retrieval_mode"], "none")
+        self.assertEqual(turn.evidence, ())
+        self.assertEqual(self.embedding.calls, [])
+        history = self.session.chat_session.restore_history.call_args.args[0]
+        self.assertEqual(history[2]["content"], of)
+        self.assertEqual(turn.parameters["history_turn_ids"], list(numbers))
+        resolution = turn.parameters["source_resolution"]
+        self.assertEqual(
+            (resolution["status"], resolution["antecedents"]),
+            ("output_only", list(numbers)))
+
+    def test_answer_of_a_tool(self) -> None:
+        """Do not search: what is needed is in the answer."""
+
+        for type_id in ("literature", "code"):
+            with self.subTest(type_id=type_id):
+                self._open(type_id)
+                self._look_up("alpha.md", "alpha.md")
+                turn = self._ask(*self.SHORTER, reply="A reply.")
+                self._is_reworked_alone(turn, 1, of="The tool has found it.")
+
+    def test_answer_from_a_changed_file(self) -> None:
+        self._ask("What is the result?", reply="A first reply.")
+        self.a.write_text("# Alpha\nThe corrected diffusion result.\n")
+        self.session.ensure_sources_current()
+        self.embedding.calls.clear()
+        turn = self._ask(*self.SHORTER, reply="A reply.")
+        self._is_reworked_alone(turn, 1, of="A first reply.")
+
+    def test_same_passages_are_kept(self) -> None:
+        """Let the new answer cite what the old one cites."""
+
+        first = self._ask("What is the result?")
+        turn = self._ask(*self.SHORTER)
+        self.assertEqual(turn.parameters["retrieval_mode"], "reuse")
+        self.assertEqual(self._files(turn), self._files(first))
+        self.assertEqual(turn.answer, "A reply [1].")
+
+    def test_file_that_the_message_asks_for_is_read(self) -> None:
+        """Search, or the model could only invent what the file says."""
+
+        for name in ("beta.md", "alpha.md"):
+            with self.subTest(name=name):
+                self._open("literature")
+                self._look_up("alpha.md", "alpha.md")
+                turn = self._ask(f"Shorter, and add what {name} says.",
+                                 "rephrase_previous", 1)
+                self.assertEqual(turn.parameters["retrieval_mode"], "search")
+                self.assertEqual(self._files(turn), [name])
+
+    def test_answer_that_was_cut_off(self) -> None:
+        """Search if there is no answer to work on."""
+
+        chat = self.session.chat_session
+        chat.last_finish_reason = "length"
+        first = self._ask("What is the result?")
+        self.assertEqual(first.parameters["completion"]["status"],
+                         "incomplete")
+        chat.last_finish_reason = "stop"
+        turn = self._ask(*self.SHORTER)
+        self.assertEqual(turn.parameters["retrieval_mode"], "search")
+
+    def test_passages_of_a_list_of_references(self) -> None:
+        """Do not search either if the answer before had unusual files."""
+
+        self.a.with_name("books.bib").write_text(
+            "@book{lind2024, title={Diffusion}, year={2024}}\n")
+        self._ask("What does books.bib say about Lind?")
+        self.embedding.calls.clear()
+        turn = self._ask(*self.SHORTER, reply="A reply.")
+        self.assertEqual(turn.answer, "A reply.")
+        self.assertEqual(turn.parameters["retrieval_mode"], "none")
+        self.assertEqual(turn.evidence, ())
+        self.assertEqual(self.embedding.calls, [])
+
+    def test_next_question_still_knows_the_document(self) -> None:
+        self._look_up("alpha.md", "alpha.md")
+        self._ask(*self.SHORTER)
+        turn = self._ask("What else does it say?", "conversation_followup", 2)
+        self.assertEqual(turn.parameters["retrieval_mode"], "search")
+        self.assertEqual(self._files(turn), ["alpha.md"])
+
+
 if __name__ == "__main__":
     unittest.main()
