@@ -42,7 +42,7 @@ The tool API is not a Python sandbox.
 
 ![A message is confirmed if it only asks to remember something, answered with quotes if it is about the chat itself, noted if it only tells something, and otherwise gets an intent, whose tool or the answering model writes the answer. The first two use neither models nor documents.](figures/message-ways.svg)
 
-*Figure: The first way that fits is taken. The first two use neither a model nor the documents. The larger one of the router model and the answering model recognizes a statement, tells what a file says about it, and gives the second opinion.*
+*Figure: The first way that fits is taken. The first two use neither a model nor the documents. The larger one of the router model and the answering model recognizes a statement, tells what a file says about it, and checks whether a report or small talk is meant.*
 
 `ask()` looks at a message in this order:
 
@@ -60,9 +60,9 @@ The tool API is not a Python sandbox.
 4. **Everything else gets an intent,** by a shortcut or cue of the project type
    or by the router model; see
    [Intent routing and fallback](#intent-routing-and-fallback). If the router
-   chooses a report, a model checks this choice; see
-   [A second opinion on reports](#a-second-opinion-on-reports). If the intent
-   has a tool, the tool writes the answer, with the model calls and documents
+   chooses a report or small talk, a model checks this choice; see
+   [A second opinion on reports](#a-second-opinion-on-reports) and
+   [Small talk](#small-talk). If the intent has a tool, the tool writes the answer, with the model calls and documents
    that it needs. Otherwise the answering model gives a direct answer, with
    searched passages, one document, reused evidence or none.
 
@@ -88,7 +88,7 @@ ask(question, options)
    +-- short reply to KíLín's question -> keep the intent of that answer
    +-- something that the user only tells -> intent for a note
    +-- resolve intent: shortcut, router model or configured default
-   |     `-- report chosen by the router -> a model checks this choice
+   |     `-- report or small talk chosen by the router -> a model checks it
    +-- settle the turn's seed; every sampled call of the turn uses it
    +-- select related turns, retrieval mode and search query
    +-- acquire ordinary evidence when required
@@ -403,6 +403,43 @@ The rules for leaving a sentence out were chosen with these replies, so new ones
 come out a little worse. Small models often write nothing, or in another language than
 that of the message; then the user only gets the quote.
 
+### Small talk
+
+To a small router model, a short message easily looks like small talk: "How cold
+does it get in the tower?", "Once more in plain words." or "What can you do for
+me?" An answer to small talk sees neither the chat nor the documents, so all of them
+would get "Hello! How can I help you today?" If the router chooses small talk,
+`route_question()` therefore asks the larger model what the message is, with the
+question of [the last section](#what-the-user-only-tells). Only a greeting, thanks or
+small talk stays what it is. For anything else, the router chooses again, without
+small talk among its intents.
+
+- **The settings tell what small talk is,** not the name: an intent without a tool,
+  with the history policy `none` and the retrieval mode `none`. An intent of your own
+  that works on the message alone, such as a translation, needs another history
+  policy; see [Intent objects](PROJECT_TYPE_SCHEMA.md#intent-objects).
+- **The model is asked once about a message.** If it has just told that the message is
+  no statement, its reply counts here, too.
+- **Not judged** is what a shortcut recognizes, such as "Thanks!". The choice of the
+  router also stands if the reply is unclear, if the call fails, and in a project
+  type whose default intent has a tool.
+- **The router is asked again,** unlike for a report: "Once more in plain words." and
+  "What can you do for me?" need other intents than the default one.
+
+This was tried with invented messages in ten languages: 43 greetings, thanks and
+other small talk, and 84 questions and requests that are short, sound friendly or
+follow a greeting ("Hi, which files read ports.json?"). The router was Qwen3-4B, which
+took 28 of these 84 for small talk:
+
+| Model asked | Small talk that stayed | Requests still taken for it | Requests with a fitting intent, before | After |
+| --- | --- | --- | --- | --- |
+| Qwen3-4B | 42 of 43 | 6 of 84 | 51 of 84 | 64 of 84 |
+| Qwen3-8B | 42 of 43 | 1 of 84 | 53 of 84 | 74 of 84 |
+| Qwen3-14B | 42 of 43 | 0 of 84 | 53 of 84 | 73 of 84 |
+| Qwen3.8-27B | 43 of 43 | 1 of 84 | 52 of 84 | 74 of 84 |
+
+Qwen3-1.7B recognized only 26 of the 43. It judges only if both models are this small.
+
 ## History and follow-up semantics
 
 Saved turns include original question, answer, evidence, timestamp and
@@ -428,9 +465,9 @@ decision. `select_history()` applies the intent's policy:
 - `relevant`: choose validated related turns where available.
 
 After the router call, two kinds of wording rules from the project type
-can change its intent, before a tool may get
-[a second opinion](#a-second-opinion-on-reports); the router's related turns
-and standalone judgement are kept. An intent's `cues` are patterns searched in the
+can change its intent, before a model may check [small talk](#small-talk) or give
+a tool [a second opinion](#a-second-opinion-on-reports); the router's related
+turns and standalone judgement are kept. An intent's `cues` are patterns searched in the
 question: the first eligible intent, in the project type's order, whose cue
 matches replaces the router's choice ("give me an overview of the Smith
 paper" is `paper_overview`, "how does X differ from Y" is

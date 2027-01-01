@@ -239,6 +239,13 @@ Patterns are compiled case-insensitively. Missing pattern lists are empty.
 Write distinguishing descriptions and narrowly scoped patterns; do not make
 all intents match the same broad question.
 
+An ordinary intent with the history policy `none` and the retrieval mode `none` is
+for small talk, whatever its name. Its turns are left out of
+[outlines](about_the_chat.md#outline-of-a-conversation) and of what the router reads,
+and the router's choice of it stands only if a model
+[finds nothing else in the message](answering_pipeline.md#small-talk). Give an intent
+that works on the message alone, such as a translation, the history policy `recent`.
+
 ### Intents that work on a text
 
 Some intents only rework what the user supplied: `writing` does not search the
