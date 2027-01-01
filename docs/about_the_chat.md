@@ -141,9 +141,10 @@ documents say. `ask()` answers them with the saved turns, before the routing:
   [only told](answering_pipeline.md#what-the-user-only-tells) is quoted: "No, we take the
   big one after all." changes it without naming the topic. These are all later statements
   of the same chat, at most the last six.
-- **Several topics** in one question, divided by "and", "or" or commas ("the laser or
-  the camera"), are looked for one by one, and the quotes stand in one list. Words that
-  stand in the chat as the question has them ("black and white paint") are one topic.
+- **Several topics** in one question, divided by "and", "or", "as well as" or commas
+  ("the laser or the camera"), are looked for one by one, and the quotes stand in one
+  list. Words that stand in the chat as the question has them ("black and white paint")
+  are one topic.
 - **A topic that nobody has mentioned** is named: "“camera” did not come up in the chats
   of this project." Nothing else is done about it: no model answers, and the documents
   are not searched. If it stands only in what is not quoted, such as disliked turns and

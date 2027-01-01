@@ -89,6 +89,8 @@ _QUOTED: Final[re.Pattern[str]] = re.compile(
 # "Node.js", "C++", "2.5", "1,200" and "\u00b0C" are one.
 _WORD: Final[re.Pattern[str]] = re.compile(
     r"\u00b0?[^\W_]+(?:(?:[-'.]|_+|(?<=\d),(?=\d))[^\W_]+)*(?:\+\+|#)?")
+# Signs that belong to a word, as in "85%", "$5", "-80" and "pre-".
+_SIGNS: Final[str] = r"[-\u2212#$%~+<>=\u00b0\u00b1\u20ac\u00a3\u2264\u2265]*"
 _SENTENCE: Final[re.Pattern[str]] = re.compile(
     r"(?<=[.!?])\s+(?=[A-Z\u00c0-\u00de0-9\"'\u201c(\[])")
 
@@ -149,7 +151,7 @@ def topic_words(text: str) -> list[str]:
 
     text = _WORDS.FORMAT.sub(" ", text)
     text = _WORDS.IN_THE_TALK.sub(" ", text)
-    text = _WORDS.SHORT_FORM.sub("", text)
+    text = _WORDS.AS_WELL.sub(" ", _WORDS.SHORT_FORM.sub("", text))
     return [
         word for word in _WORD.findall(text)
         if word.lower() not in _WORDS.FRAME
@@ -172,11 +174,14 @@ def _place(word: str, text: str, begin: int) -> re.Match[str] | None:
     Returns
     -------
     re.Match[str] | None
-        Its place, or None if the question has it in another form.
+        Its place with its signs, and with the single letter of "A/B" or
+        "km/h". None if the question has it in another form.
 
     """
 
-    return re.compile(rf"(?<!\w){re.escape(word)}(?!\w)").search(text, begin)
+    return re.compile(
+        rf"(?<!\w)(?:[^\W_]/)?{_SIGNS}{re.escape(word)}(?!\w)"
+        rf"(?:/[a-z](?!\w))?{_SIGNS}").search(text, begin)
 
 
 def _phrase(text: str, words: list[str]) -> str:

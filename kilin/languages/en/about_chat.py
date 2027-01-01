@@ -31,15 +31,15 @@ from typing import Final
 
 __all__ = [
     "ANOTHER_REQUEST", "ASKS_FOR_ADVICE", "ASKS_FOR_ALL", "ASKS_FOR_NOUN",
-    "BETWEEN", "BY_YOU", "CHOICES", "DECIDES", "DECISIONS", "DID_WE",
-    "DISCUSSES", "DIVIDES", "DONE", "DO_YOU_REMEMBER", "EARLIER_TALK",
-    "ELSEWHERE", "FIXED", "FORMAT", "FRAME", "IDEAS_ABOUT", "IN_THE_TALK",
-    "IS_OPEN", "LEAD", "LISTS_THE_TALK", "NAMES_CHAT", "NAMES_OTHERS",
-    "NAMES_PROJECT", "NAMES_THE_TALK", "NOT_ANSWERED", "NOT_DONE",
-    "NOT_SETTLED", "NOUN", "OUR_QUESTIONS", "PAST", "POLITE_END", "QUESTION",
-    "RECALLS", "RECALLS_IT", "REMEMBER", "REMEMBERS", "REMEMBER_WHAT",
-    "REQUEST", "SAYS", "SHORT_FORM", "STILL_TO_DO", "STOPPED", "SUMMARY",
-    "TALK_NOUN", "TEXT", "UNTIL_NOW", "WHETHER", "WRITES",
+    "AS_WELL", "BETWEEN", "BY_YOU", "CHOICES", "DECIDES", "DECISIONS",
+    "DID_WE", "DISCUSSES", "DIVIDES", "DONE", "DO_YOU_REMEMBER",
+    "EARLIER_TALK", "ELSEWHERE", "FIXED", "FORMAT", "FRAME", "IDEAS_ABOUT",
+    "IN_THE_TALK", "IS_OPEN", "LEAD", "LISTS_THE_TALK", "NAMES_CHAT",
+    "NAMES_OTHERS", "NAMES_PROJECT", "NAMES_THE_TALK", "NOT_ANSWERED",
+    "NOT_DONE", "NOT_SETTLED", "NOUN", "OUR_QUESTIONS", "PAST", "POLITE_END",
+    "QUESTION", "RECALLS", "RECALLS_IT", "REMEMBER", "REMEMBERS",
+    "REMEMBER_WHAT", "REQUEST", "SAYS", "SHORT_FORM", "STILL_TO_DO", "STOPPED",
+    "SUMMARY", "TALK_NOUN", "TEXT", "UNTIL_NOW", "WHETHER", "WRITES",
 ]
 
 _I: Final[re.RegexFlag] = re.IGNORECASE
@@ -418,8 +418,13 @@ FRAME: Final[frozenset[str]] = frozenset("""
     need needs following follow followed instructions rules rule's wishes
     preferences memory avoid respect made took taken take reached reach happen
     minds missing said-so forget forgotten unclear supposed meant gave given
+    gives giving gets getting got goes going comes coming happens happening
+    makes making takes says saying wants used uses look looks looked like such
+    too very even maybe perhaps probably often enough
     e.g i.e
 """.split())
+# The same, but a "well" can also be a topic.
+AS_WELL: Final[re.Pattern[str]] = re.compile(r"\bas well\b", _I)
 # "The earlier discussion" can also be one in this chat.
 ELSEWHERE: Final[re.Pattern[str]] = re.compile(
     r"\b(?:other|different) (?:chats?|conversations?|discussions?"
@@ -439,9 +444,11 @@ BETWEEN: Final[re.Pattern[str]] = re.compile(
     r"|versus|vs\.?)[\s\"'\u201c\u201d\u2018/&-]+)*", _I)
 
 # Right behind a topic if the question names another one: "the laser or the
-# camera". A comma in a number, as in "1,200", does not count.
+# camera". A comma in a number, as in "1,200", does not count, and "R&D" is one
+# name.
 DIVIDES: Final[re.Pattern[str]] = re.compile(
-    r"(?:'s)?[\s\"'\u201c\u201d\u2018]*(?:,(?=\s)|\b(?:and|or|nor)\b)", _I)
+    r"(?:'s)?[\s\"'\u201c\u201d\u2018]*"
+    r"(?:[,&](?=\s)|\b(?:and|or|nor|as well as)\b)", _I)
 
 # "Did we discuss optical tweezers?". The group is the topic.
 EARLIER_TALK: Final[tuple[re.Pattern[str], ...]] = tuple(
