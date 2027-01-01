@@ -556,7 +556,9 @@ project's own settings change them. Each one can be sent as it is, with no
 "How do I add my files?", which an empty chat always shows, followed by one
 of the others; a type can list several, such as Creative's "Invent five
 wildly different hypotheses about why we dream.", and each new chat shows
-another one.
+another one. These others have to work in an empty project, so an example that
+edits a text carries the text. Literature has none, because it answers only
+from its sources.
 
 Every packaged type also has an `assistant_help` intent, routed by
 shortcuts such as "What can you do for me?", "help" and "How do I add my

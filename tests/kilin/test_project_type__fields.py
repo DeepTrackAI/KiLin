@@ -236,6 +236,18 @@ class TestProjectTypeFields(ProjectTypeFixture):
                     self.assertNotIn("…", text)
                     self.assertNotIn("...", text)
 
+    def test_packaged_types_show_what_they_do_without_sources(self) -> None:
+        """Give an empty project an example beside the help on files.
+
+        Literature answers only from files, so any example would fail.
+        """
+
+        for type_id, item in load_project_types().items():
+            with self.subTest(type_id=type_id):
+                self.assertEqual(
+                    bool(item.suggestions[2:]), type_id != "literature"
+                )
+
     def test_packaged_suggestion_templates_name_their_intents(self) -> None:
         """Every packaged type has fill-in questions for its own intents."""
 
