@@ -103,6 +103,12 @@ LEVEL_CONSISTENCY: Final[str] = "consistency"
 _ACRONYM: Final[re.Pattern[str]] = re.compile(
     r"(?<![\w-])(?P<short>[a-z]?[A-Z][A-Z0-9]*[A-Z][A-Z0-9]*)s?(?![\w-])"
 )
+# The words behind an acronym up to the next sign, and the sign in front of
+# them, if any: "SD, standard deviation; SEM = standard error of the mean".
+_BEHIND: Final[re.Pattern[str]] = re.compile(
+    r"\s*(?P<sign>[,:=(\[–—]|-\s)?\s*(?P<words>[^;:=()\[\]—]+?)\s*"
+    r"(?:[;:=()\[\]—]|\s–|[,.](?=\s|$)|$)"
+)
 _PIECES: Final[re.Pattern[str]] = re.compile(r"[A-Za-z][a-z]*|[A-Z]+")
 _WORD: Final[re.Pattern[str]] = re.compile(r"[A-Za-z]+(?:-[A-Za-z]+)*")
 # Not words for the terms check: URLs, file names and code names
@@ -395,6 +401,8 @@ class _Part:
         Each further definition: the acronym, its long form and the place.
     used: dict[str, tuple[int, int]]
         Where each acronym first stands without a definition.
+    explained: set[str]
+        Acronyms that the words beside them explain (``_explained``).
 
     """
 
@@ -403,6 +411,7 @@ class _Part:
     repeated: list[tuple[str, str, tuple[int, int]]] = field(
         default_factory=list)
     used: dict[str, tuple[int, int]] = field(default_factory=dict)
+    explained: set[str] = field(default_factory=set)
 
 
 def _read_part(
@@ -433,6 +442,8 @@ def _read_part(
                 continue
             long_form = _definition(text, match)
             if not long_form:
+                if _explained(text, match):
+                    part.explained.add(short)
                 part.used.setdefault(short, place)
             elif short in part.defined:
                 part.repeated.append((short, long_form, place))
@@ -459,14 +470,15 @@ def _acronyms(
         the first use before a definition, each definition after the
         first, and the first use in the abstract or in the text if only the
         other one or a caption has a definition; and the first use of each
-        acronym without a definition, unless it is commonly known.
+        acronym that nothing defines or explains, unless it is commonly
+        known.
 
     """
 
     paragraphs = document.paragraphs
     abstract = _abstract_paragraphs(document)
-    unread = _reference_paragraphs(document) | _unread_paragraphs(
-        document, abstract)
+    references = _reference_paragraphs(document)
+    unread = references | _unread_paragraphs(document, abstract)
     # Captions are left out: a caption may define its acronyms again, and
     # where it is printed is not where it is read.
     body = [
@@ -478,6 +490,11 @@ def _acronyms(
     captions = _read_part(paragraphs, [
         i for i in range(len(paragraphs)) if paragraphs[i].caption
     ])
+    # A list of abbreviations can stand on the first page.
+    front = _read_part(paragraphs, sorted(unread - references))
+    explained = set(front.defined).union(
+        *(part.explained for part in (in_abstract, in_text, captions, front))
+    )
     long_forms: dict[str, str] = {}
     findings = []
     undefined = []
@@ -500,10 +517,14 @@ def _acronyms(
                 reason, where = _WORDS.DEFINED_LATER, part.defined[short]
                 if where < (index, offset):
                     continue
+            elif short in part.explained:
+                continue
             elif short in other.defined:
                 reason, where = only_there, other.defined[short]
             elif short in captions.defined:
                 reason, where = _WORDS.ONLY_IN_CAPTION, captions.defined[short]
+            elif short in explained:
+                continue
             else:
                 undefined.append(_undefined(paragraphs, index, offset, short))
                 continue
@@ -585,7 +606,51 @@ def _definition(text: str, match: re.Match[str]) -> str:
     return ""
 
 
-def _initials_match(words: str, short: str) -> bool:
+def _explained(text: str, match: re.Match[str]) -> bool:
+    """Whether the words beside an acronym explain it without defining it.
+
+    Parameters
+    ----------
+    text: str
+        The paragraph.
+    match: re.Match[str]
+        One acronym in it.
+
+    Returns
+    -------
+    bool
+        True when it stands alone in brackets, even if the words in front do
+        not spell it ("die Kamera (MRT)"). Or when words right beside it
+        spell it: "a remotely operated vehicle, ROV,", "(ROV; built in
+        Oslo)", "SD, standard deviation;", "SD standard deviation,".
+
+    """
+
+    short = match["short"]
+    most = len(short) + 3
+    before, after = text[:match.start()].rstrip(), text[match.end():].lstrip()
+    opened = before.endswith(("(", "["))
+    if opened and after.startswith((")", "]")):
+        return True
+    # Letters from inside the words prove less. So they need the signs that
+    # go with an explanation: not "Cadiz, CA" or "the striatum (SI 2)".
+    beside = []
+    if opened or before.endswith(","):
+        words = before[:-1].split()[-most:]
+        inside = opened and after.startswith((",", ";"))
+        beside += [
+            (" ".join(words[start:]), inside) for start in range(len(words))]
+    behind = _BEHIND.match(text, match.end())
+    if behind and len(behind["words"].split()) <= most:
+        beside.append((behind["words"], bool(behind["sign"])))
+    # Other acronyms explain nothing: "PT1, PT2 and PT3".
+    return any(
+        _initials_match(found, short, inside=inside)
+        and not _ACRONYM.search(found) for found, inside in beside
+    )
+
+
+def _initials_match(words: str, short: str, *, inside: bool = True) -> bool:
     """Whether words spell an acronym by their initials.
 
     Parameters
@@ -594,6 +659,9 @@ def _initials_match(words: str, short: str) -> bool:
         Candidate long form.
     short: str
         The acronym.
+    inside: bool, optional
+        Whether its letters may also stand inside the words. Defaults to
+        ``True``.
 
     Returns
     -------
@@ -620,7 +688,8 @@ def _initials_match(words: str, short: str) -> bool:
     ]
 
     return bool(letters) and (
-        _spells(letters, initials, 0, 0) or _in_order(letters, words)
+        _spells(letters, initials, 0, 0)
+        or inside and _in_order(letters, words)
     )
 
 

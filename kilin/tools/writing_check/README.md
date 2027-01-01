@@ -140,8 +140,12 @@ forms or spellings are equally frequent, nothing is reported.
 word in capitals, and no rule can tell them apart. So these are not counted, and
 the answer gives the sentence in which each of them first stands, cut to the
 words around it: whoever reads it sees whether something is missing. They come
-in the order of the text, and those of one sentence together. Acronyms that
-everybody knows are left out (`KNOWN_ACRONYMS`).
+in the order of the text, and those of one sentence together. Two kinds are left
+out: acronyms that everybody knows (`KNOWN_ACRONYMS`), and those that something
+in the document explains without defining them. This is the case if an acronym
+stands alone in brackets somewhere, as in "die Kamera (MRT)", or if words right
+beside it spell it, as in "SD, standard deviation; SEM = standard error of the
+mean".
 
 The same pass gives the model what it has to keep: the defined acronyms, the
 preferred terms and the spelling.

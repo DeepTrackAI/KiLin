@@ -212,6 +212,79 @@ class TestChecks(unittest.TestCase):
         self.assertEqual(glossary.acronyms, {
             "TA": "towed array", "ROV": "remotely operated vehicle"})
 
+    def test_words_beside_an_acronym_explain_it(self) -> None:
+        # They prove less than a definition, but the reader finds something.
+        for text, listed in (
+            ("Die MRT war neu. Die Kamera (MRT) stand im Keller.", []),
+            ("It is a remotely operated\n\n[ROV] vehicle.", []),
+            ("We used a remotely operated vehicle, ROV, twice.", []),
+            ("The remotely operated vehicle (ROV 3) was lost.", []),
+            ("SSS side-scan sonar, TA towed array.", []),
+            ("The HAP is new. HAP: hazard analysis and prevention.", []),
+            # With these signs, letters from inside the words count too.
+            ("Some tetrodotoxin (TTX, from a fish) was lost.", []),
+            ("Some tetrodotoxin (TTX; from a fish) was lost.", []),
+            *((f"The TTX fell. Words: TTX{sign}tetrodotoxin, from a fish.",
+               []) for sign in (", ", ": ", " = ", " (", " [", " – ", "—",
+                                " - ")),
+            ("The DNP fell. DNP = 2,4-dinitrophenol.", []),
+            ("The KLD rose. KLD: Kullback–Leibler divergence.", []),
+            ("The TTX fell. TTX, tetrodotoxin – from a fish.", []),
+            # Places, names, other capitals, and words of other sentences.
+            ("The crew came from Cadiz, CA.", ["CA"]),
+            ("The crew came from Cadiz, CA, in May.", ["CA"]),
+            ("It grew in the striatum (SI Table 2).", ["SI"]),
+            ("The rope of a vessel ROV broke.", ["ROV"]),
+            ("The ROI results in noise.", ["ROI"]),
+            ("An old net (TA; tuna) is long.", ["TA"]),
+            ("All the boats sailed home again in the cold (ABC, in red).",
+             ["ABC"]),
+            ("ABC, all the boats sailed home again in the cold.", ["ABC"]),
+            ("Two firms (LXQ, TRW) built it.", ["LXQ", "TRW"]),
+            ("LXQ, a firm from Oslo, built it.", ["LXQ"]),
+            ("The PT1, PT2 and PT3 rose.", ["PT1", "PT2", "PT3"]),
+            ("The dive (e.g., TAX) was long.", ["TAX"]),
+        ):
+            with self.subTest(text=text):
+                findings, undefined, glossary = check_document(
+                    read_document(Path("a.txt"), text))
+                self.assertEqual([one.short for one in undefined], listed)
+                self.assertEqual((findings, glossary.acronyms), ([], {}))
+
+    def test_an_explanation_anywhere_is_enough(self) -> None:
+        text = ("# Nets\n\n{front}\n\n## Abstract\n\n{abstract}\n\n"
+                "## Methods\n\n{methods}\n")
+        for front, abstract, methods in (
+            ("Abbreviations: SSS, side-scan sonar.", "The SSS found nets.",
+             "It is towed."),
+            ("Abbreviations: side-scan sonar (SSS).", "The SSS found nets.",
+             "It is towed."),
+            ("", "A side-scan sonar, SSS, found nets.", "The SSS is towed."),
+            ("", "The SSS found nets.",
+             "It is a side-scan sonar, SSS, on a rope."),
+            ("", "It found nets.",
+             "The SSS is towed.\n\nFigure 1. SSS, side-scan sonar."),
+            # "Explained only in the text" would not be true here.
+            ("", "A side-scan sonar [SSS] found nets.",
+             "A side-scan sonar (SSS) is towed."),
+            ("", "The SSS found nets. A side-scan sonar, SSS, is towed.",
+             "A side-scan sonar (SSS) is long."),
+        ):
+            with self.subTest(front=front, abstract=abstract):
+                findings, undefined, _ = check_document(read_document(
+                    Path("a.md"), text.format(
+                        front=front, abstract=abstract, methods=methods)))
+                self.assertEqual((findings, undefined), ([], []))
+
+    def test_an_explanation_is_no_definition(self) -> None:
+        # The errors need a definition, as before.
+        findings, _, _ = check_document(read_document(Path("a.txt"), (
+            "The small boat (ASV) left at dawn. An autonomous surface vehicle "
+            "(ASV) needs no lunch."
+        )))
+        self.assertEqual([f.reason for f in findings], [
+            "ASV is used before its definition (line 1); define it here."])
+
     def test_initials(self) -> None:
         for words, short, expected in (
             ("rate of change", "ROC", True),
