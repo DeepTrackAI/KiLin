@@ -37,8 +37,8 @@ __all__ = [
     "DEFINED_LATER", "DETERMINER", "DROPPED", "DROPPED_COLUMNS",
     "DROPPED_REWRITE", "DROPPED_TEXT", "DROPPED_TITLE", "EXTRACTED_LINE",
     "FINDINGS", "FRONT_MATTER", "FUNCTION_WORDS", "GIVE_LINES", "HEDGE",
-    "IN_QUESTION", "ITEM", "JOINING", "KINDS", "LEVELS", "LINE", "LINES",
-    "LINES_OF_TEXT", "LONG", "LONG_SENTENCE", "MAYBE_NAMES", "MORE",
+    "IN_QUESTION", "ITEM", "JOINING", "KEYWORDS", "KINDS", "LEVELS", "LINE",
+    "LINES", "LINES_OF_TEXT", "LONG", "LONG_SENTENCE", "MAYBE_NAMES", "MORE",
     "NAMED_SECTION", "NAMES_ABSTRACT", "NAME_HEADING", "NEGATION", "NEW_WORDS",
     "NONE_SAFE", "NOT_CHECKED", "NOT_READABLE", "NOT_SECTIONS", "NO_ABSTRACT",
     "NO_CALL", "NO_DESCRIPTION", "NO_FINDINGS", "NO_PROSE", "NO_PROSE_AT",
@@ -260,6 +260,13 @@ FUNCTION_WORDS: Final[frozenset[str]] = frozenset({
     "which", "who", "whom", "we", "they", "their", "our", "has", "have",
     "had", "do", "does", "did",
 })
+
+# A list of keywords: "Keywords: nets, ice" or "Key words nets, ice", but not
+# "Keywords were drawn". IEEE calls them index terms.
+KEYWORDS: Final[re.Pattern[str]] = re.compile(
+    r"^(?:key\s?words?|index terms)\b"
+    rf"(?!\s+(?:{'|'.join(sorted(FUNCTION_WORDS))})\b)", re.IGNORECASE
+)
 
 # What a section is for, by a word in its title.
 ROLE_WORDS: Final[dict[str, str]] = {

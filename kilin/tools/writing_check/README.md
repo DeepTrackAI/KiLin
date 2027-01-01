@@ -123,11 +123,18 @@ checked on its own, because journals expect that the text defines its acronyms
 again. It is the section with this title, if it has at most 500 words: in a PDF,
 it can go on into the text. Otherwise it is the first paragraph of at least 40
 words behind the heading, a line or a word "Abstract".
-Captions are not checked for acronyms, and lists of references neither: the
-initials of authors look like acronyms. A list is found by its heading or by its
-numbered entries, and ends at the latest with its section. Addresses, file names
-and names from code do not count as terms. If two forms or spellings are equally
-frequent, nothing is reported.
+Captions are not checked for acronyms, and neither is what has no sentences,
+where initials and addresses look like acronyms:
+
+- lists of references. A list is found by its heading or by its numbered entries,
+  and ends at the latest with its section;
+- keywords: the paragraph that begins with this word, or in LaTeX an environment
+  (`keyword`, `keywords`, `IEEEkeywords`) or a command (`\keywords`);
+- the title, the authors and their addresses: what stands before the abstract
+  without a heading of its own.
+
+Web addresses, file names and names from code do not count as terms. If two
+forms or spellings are equally frequent, nothing is reported.
 
 **An acronym without a definition is no finding.** It can be a name, a unit or a
 word in capitals, and no rule can tell them apart. So these are not counted, and

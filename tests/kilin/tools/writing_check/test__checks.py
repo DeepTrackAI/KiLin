@@ -305,6 +305,36 @@ class TestChecks(unittest.TestCase):
                 self.assertEqual(glossary.acronyms,
                                  {"SSS": "side-scan sonar"})
 
+    def test_title_addresses_and_keywords_are_not_read_for_acronyms(
+        self,
+    ) -> None:
+        # Nobody defines an acronym there, and addresses look like one.
+        about = "The remotely operated vehicle (ROV) found nine nets."
+        text = "A remotely operated vehicle (ROV) is quiet. The QV knot holds."
+        for name, whole in (
+            ("command.tex", "\\title{Nine ROV dives}\n\\author{A. Lind}\n"
+             "\\affiliation{KTH, Oslo, NO}\n\n\\begin{abstract}\n"
+             f"{about}\n\\end{{abstract}}\n\\keywords{{nets, ROV, SOS}}\n\n"
+             f"\\section{{Introduction}}\n{text}\n"),
+            ("headings.md", "# Nine ROV dives\n\nA. Lind, KTH, Oslo, NO\n\n"
+             f"## Abstract\n\n{about}\n\nKeywords: nets, ROV, SOS\n\n"
+             f"## Introduction\n\n{text}\n"),
+        ):
+            with self.subTest(name=name):
+                findings, undefined, _ = check_document(
+                    read_document(Path(name), whole))
+                self.assertEqual(findings, [])
+                self.assertEqual([one.short for one in undefined], ["QV"])
+
+    def test_text_before_a_late_abstract_is_read(self) -> None:
+        # Some journals print an abstract in English at the end.
+        _, undefined, _ = check_document(read_document(Path("a.md"), (
+            "# Garn\n\nVon der KTH.\n\n## Einleitung\n\nDer QV-Knoten und "
+            "der LX halten.\n\n## Abstract\n\nThe LX holds.\n"
+        )))
+        self.assertEqual([(one.short, one.line) for one in undefined],
+                         [("LX", 7), ("LX", 11)])
+
     def test_text_after_a_list_of_references_is_read(self) -> None:
         # The list ends with its section, its own subsections included.
         _, undefined, _ = check_document(read_document(Path("a.md"), (

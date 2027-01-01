@@ -6,9 +6,9 @@ are found reliably by code:
 
 - **Acronyms**: used before they are defined, or defined twice. The
   abstract is read on its own, as journals expect it to define its
-  acronyms again; captions and lists of references are not read for
-  acronyms. Those without a definition are listed apart, because code
-  cannot tell them from names.
+  acronyms again; captions, keywords, lists of references and what stands
+  before the abstract are not read for acronyms. Those without a
+  definition are listed apart, because code cannot tell them from names.
 - **Terms written several ways**: "data set", "data-set" and "dataset";
   the less frequent forms are reported, with the most frequent as the
   suggestion. URLs, file names and code names are not counted.
@@ -259,6 +259,7 @@ def check_document(
     abstract = _abstract_paragraphs(document)
     acronyms, acronym_findings, undefined = _acronyms(
         paragraphs, abstract, _reference_paragraphs(document)
+        | _unread_paragraphs(document, abstract)
     )
     terms, term_findings = _terms(paragraphs)
     spelling, spelling_findings = _spelling(paragraphs)
@@ -303,6 +304,42 @@ def _abstract_paragraphs(document: Document) -> frozenset[int]:
         return found
     scope = _abstract_scope(document)
     return frozenset(scope.paragraphs if isinstance(scope, Scope) else ())
+
+
+def _unread_paragraphs(
+    document: Document, abstract: frozenset[int]
+) -> frozenset[int]:
+    """Return the paragraphs around the text that have no sentences.
+
+    Nobody defines an acronym there, and addresses look like one.
+
+    Parameters
+    ----------
+    document: Document
+        The document.
+    abstract: frozenset[int]
+        Paragraphs of the abstract.
+
+    Returns
+    -------
+    frozenset[int]
+        Paragraph indices of keywords, and of the title, the authors and
+        their addresses: what stands before the abstract, in no section or
+        in the one around it ("# Title"). Other sections before a late
+        abstract are read.
+
+    """
+
+    paragraphs, sections = document.paragraphs, document.sections
+    first = min(abstract, default=0)
+    return frozenset(
+        index for index, paragraph in enumerate(paragraphs)
+        if paragraph.keywords or index < first and (
+            paragraph.section is None
+            or sections[paragraph.section].end_line
+            >= paragraphs[first].start_line
+        )
+    )
 
 
 def _reference_paragraphs(document: Document) -> frozenset[int]:
@@ -357,8 +394,8 @@ def _acronyms(
     abstract: frozenset[int]
         Paragraphs of the abstract, checked on their own.
     unread: frozenset[int]
-        Paragraphs that are left out, because nothing is defined there and
-        other capitals, such as initials, look like acronyms.
+        Paragraphs that are left out, because nobody defines an acronym
+        there.
 
     Returns
     -------
