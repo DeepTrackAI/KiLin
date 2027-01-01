@@ -5912,75 +5912,154 @@ function renderMarkdown(host, text, linkCitation = null) {
   }
 }
 
-// Inline code, bold, italics (not inside words such as snake_case),
-// external https links such as [text](https://…), citation markers such as
-// [1] or [2, 3], and maths: $$…$$, \(…\), or $…$ with no space just inside,
-// so prices such as "$5 and $10" stay text. Groups: 1 code, 2 bold,
-// 3 italics, 4 link, 5 citation, 6 maths, 7 explicit line break.
-const MARKDOWN_INLINE = /(`[^`\n]+`)|(\*\*[^*\n]+\*\*|__[^_\n]+__)|((?<![\w*])\*[^*\s][^*\n]*\*(?![\w*])|(?<![\w_])_[^_\s][^_\n]*_(?![\w_]))|(\[[^\]\n]{1,100}\]\(https:\/\/[^\s)\n]+\))|(\[\d+(?:\s*,\s*\d+)*\])|(\$\$[^$]+?\$\$|\\\(.+?\\\)|(?<![\\\w$])\$(?![\s$])[^$\n]*?[^\s\\$]\$(?![\w$])|(?<![\\\w$])\$[^\s$\\]\$(?![\w$]))|((?<!\\)<[bB][rR][ \t]*\/?>)/g;
+// What stands inside a line, each with its pattern. Where several fit, the
+// first one counts. markdownMark() looks at the marks again.
+const MARKDOWN_INLINE = {
+  // `x`.
+  code: /`[^`\n]+`/,
+  // $$x$$, \(x\), or $x$ with no space just inside, so that prices such as
+  // "$5 and $10" stay text.
+  maths: /\$\$[^$]+?\$\$|\\\(.+?\\\)|(?<![\\\w$])\$(?![\s$])[^$\n]*?[^\s\\$]\$(?![\w$])|(?<![\\\w$])\$[^\s$\\]\$(?![\w$])/,
+  // [text](https://…).
+  link: /\[[^\]\n]{1,100}\]\(https:\/\/[^\s)\n]+\)/,
+  // Citations such as [1] or [2, 3].
+  citation: /\[\d+(?:\s*,\s*\d+)*\]/,
+  // The only HTML that is read: a break of the line.
+  lineBreak: /(?<!\\)<[bB][rR][ \t]*\/?>/,
+  // These stay as they are: an address, names of code such as __init__ and
+  // _a_b_, and a mark behind a backslash.
+  plain: /https?:\/\/[^\s<>*`[\]]+|__(?:[a-z]\w*|[A-Z][A-Z\d_]*)__|(?<!\w)_[A-Za-z\d]+_\w*_|(?<!\\)\\[*_~]/,
+  // Marks of bold, italic and struck text.
+  mark: /\*+|_+|(?<!~)~~(?!~)/,
+};
+const MARKDOWN_INLINE_PARTS = new RegExp(Object.entries(MARKDOWN_INLINE)
+  .map(([name, pattern]) => `(?<${name}>${pattern.source})`).join("|"), "g");
 
 /**
- * Render escaped inline Markdown and optionally link evidence citations.
+ * Read stars, underscores or tildes: can marked text begin or end here?
+ *
+ * It begins and ends with something visible. Other signs are no marks: in
+ * a*b, (a+b)*(c-d), 2**3, file_name, ∑_{i}, *.py, or a comment of C.
+ *
+ * @param marks One or more of the same sign.
+ * @param before Text before them, of up to five signs.
+ * @param after Text behind them.
+ * @returns The sign, how many as length, and whether they open and close.
+ */
+function markdownMark(marks, before, after) {
+  const sign = marks[0], beside = before.slice(-1) + after.slice(0, 1);
+  let opens = /^[^\s)\]}]/.test(after), closes = /[^\s([{]$/.test(before);
+  // The sign itself is meant in "*", a/**/b and -*-.
+  if (/""|''|“”|‘’|„“|””|«»|\/\/|--/.test(beside)) opens = closes = false;
+  else if (sign === "_") {
+    opens &&= !/[\p{L}\p{N}]$/u.test(before);
+    closes &&= !/^[\p{L}\p{N}{]/u.test(after);
+  } else if (marks === "*") {
+    // Letters with capitals: in Chinese, no space stands before a mark. A slash
+    // is no path in *m*/*z* and and/*or*. The *n*th has a single letter.
+    opens &&= !/(?:[\p{Ll}\p{Lu}\p{N}.^)\]}]'?|(?<![^\s*/]\**)\/)$/u.test(before) && !/^(?:[/,]|\.[\w*])/.test(after);
+    closes &&= !/\/$/.test(before) && (!/^[\p{Ll}\p{Lu}\d]/u.test(after)
+      || /(?:\p{Lo}|(?<![\p{L}\p{N}])\*\p{L})$/u.test(before));
+  } else opens &&= !/^[\p{Ll}\p{Lu}\d)\]}]\d$/u.test(beside);
+  return { sign, length: marks.length, opens, closes };
+}
+
+/**
+ * Put what stands between two marks into bold, italic or struck text.
+ *
+ * @param parts Texts, elements and marks of a line in their order.
+ * @returns Texts and elements. A mark without a partner is text.
+ */
+function pairMarkdownMarks(parts) {
+  // Each mark that is still open, with what follows it. The first entry has
+  // no mark: it is the line.
+  const open = [{ parts: [] }];
+  const add = (...added) => open.at(-1).parts.push(...added);
+  const written = (mark) => mark.sign.repeat(mark.length);
+  const giveUp = (from) => open.splice(from).forEach((lost) => add(written(lost.mark), ...lost.parts));
+  for (const part of parts) {
+    if (!part.sign) { add(part); continue; }
+    for (let at = open.length - 1; at > 0 && part.closes && part.length; at -= 1) {
+      const { mark } = open[at];
+      // A single mark and a double one are no pair.
+      if (mark.sign !== part.sign || mark.length + part.length === 3) continue;
+      giveUp(at + 1);
+      const width = Math.min(mark.length, part.length, 2);
+      const element = document.createElement(part.sign === "~" ? "del" : width === 2 ? "strong" : "em");
+      element.append(...open[at].parts);
+      mark.length -= width;
+      part.length -= width;
+      open[at].parts = [];
+      if (!mark.length) open.pop();
+      add(element);
+      // What is left of the mark can have another partner.
+      if (mark.length) at += 1;
+    }
+    if (part.opens && part.length) open.push({ mark: part, parts: [] });
+    else add(written(part));
+  }
+  giveUp(1);
+  return open[0].parts;
+}
+
+/**
+ * Show what stands inside a line, and optionally link evidence citations.
  *
  * @param element DOM element receiving the parsed content.
  * @param text Inline Markdown text to render.
  * @param linkCitation Callback constructing a citation link when valid.
  */
 function appendInlineMarkdown(element, text, linkCitation) {
+  const parts = [];
   let last = 0;
-  for (const match of text.matchAll(MARKDOWN_INLINE)) {
+  for (const match of text.matchAll(MARKDOWN_INLINE_PARTS)) {
+    const [source] = match;
+    const { code, maths, link, citation, lineBreak, mark } = match.groups;
+    const end = match.index + source.length;
     let before = text.slice(last, match.index);
-    last = match.index + match[0].length;
-    if (match[1]) {
-      element.append(before);
-      const code = document.createElement("code");
-      code.textContent = match[1].slice(1, -1);
-      element.append(code);
-    } else if (match[6]) {
-      element.append(before);
-      const source = match[6];
-      const wrap = source.startsWith("$$") ? 2 : source.startsWith("\\(") ? 2 : 1;
-      element.append(mathNode(source.slice(wrap, -wrap).trim(), source, false));
-    } else if (match[2] || match[3]) {
-      element.append(before);
-      const node = document.createElement(match[2] ? "strong" : "em");
-      appendInlineMarkdown(node, match[0].slice(match[2] ? 2 : 1, match[2] ? -2 : -1), linkCitation);
-      element.append(node);
-    } else if (match[4]) {
-      element.append(before);
-      const parts = match[4].match(/^\[([^\]]+)\]\((https:\/\/[^)]+)\)$/);
+    // "\*" means a star. "\_" stays as it is, because LaTeX needs it.
+    let part = source === "\\*" ? "*" : source;
+    if (code) {
+      part = document.createElement("code");
+      part.textContent = code.slice(1, -1);
+    } else if (maths) {
+      const wrap = maths.startsWith("$$") ? 2 : maths.startsWith("\\(") ? 2 : 1;
+      part = mathNode(maths.slice(wrap, -wrap).trim(), maths, false);
+    } else if (link) {
+      const [, label, address] = link.match(/^\[([^\]]+)\]\((https:\/\/[^)]+)\)$/);
       let url = null;
-      try { url = parts ? new URL(parts[2]) : null; }
+      try { url = new URL(address); }
       catch (_) { /* Invalid external links stay plain text. */ }
       if (url && url.protocol === "https:" && url.hostname &&
           !url.username && !url.password) {
         // No href: WebEngine cannot speculatively fetch a link it only
         // displays. A deliberate click delegates opening to the browser.
-        const link = document.createElement("button");
-        link.type = "button";
-        link.className = "external-link";
-        link.textContent = parts[1];
-        link.title = url.href;
-        link.addEventListener("click", (event) => {
+        part = document.createElement("button");
+        part.type = "button";
+        part.className = "external-link";
+        part.textContent = label;
+        part.title = url.href;
+        part.addEventListener("click", (event) => {
           event.preventDefault();
           event.stopPropagation();
           bridge?.openExternalLink(url.href);
         });
-        element.append(link);
-      } else {
-        element.append(match[4]);
       }
-    } else if (match[7]) {
-      // Recognize only the attribute-free break tag, never arbitrary HTML.
-      element.append(before, document.createElement("br"));
-    } else {
-      const link = linkCitation ? linkCitation(match[5]) : null;
+    } else if (citation) {
+      part = linkCitation?.(citation) ?? citation;
       // A linked citation sits right after its claim.
-      if (link) before = before.replace(/[ \t]+$/, "");
-      element.append(before, link || match[5]);
+      if (part !== citation) before = before.replace(/[ \t]+$/, "");
+    } else if (lineBreak) {
+      // Recognize only the attribute-free break tag, never arbitrary HTML.
+      part = document.createElement("br");
+    } else if (mark) {
+      part = markdownMark(mark, text.slice(Math.max(0, match.index - 5), match.index), text.slice(end));
     }
+    parts.push(before, part);
+    last = end;
   }
-  element.append(text.slice(last));
+  parts.push(text.slice(last));
+  for (const part of pairMarkdownMarks(parts)) element.append(part);
 }
 
 const MESSAGE_MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];

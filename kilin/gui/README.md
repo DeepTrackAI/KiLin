@@ -437,16 +437,19 @@ source organization editor and keeps the question and imported paths in the
 message box. Review the roles, close the editor, and send the draft.
 
 Answers are rendered as Markdown (headings, lists, quotes, code, tables, bold,
-italics, LaTeX maths) by building DOM nodes, never by parsing HTML, so model
-output cannot inject markup. Attribute-free `<br>`, `<br/>` and `<br />` tags
-create line breaks in inline Markdown, including in table headers and cells.
-They remain literal in code spans and fenced code blocks; other raw HTML is not
-interpreted. LaTeX maths (`$…$`, `\(…\)`, `$$…$$`, `\[…\]`) is drawn by the
-bundled KaTeX (`web/katex/`, MIT) as MathML, without fonts or network access;
-LaTeX it cannot read stays as text. Fenced `latex` blocks display source text
-with long lines wrapped, while preserving explicit line breaks and
-indentation; other code blocks scroll horizontally. The page itself cannot load
-remote URLs, which does not prevent the engine from downloading models.
+italic and struck text, LaTeX maths) by building DOM nodes, never by parsing
+HTML, so model output cannot inject markup. Signs that only look like marks
+stay, as in `file_name`, `__init__`, `2*3`, `x**2` and `*.py`. Attribute-free
+`<br>`, `<br/>` and `<br />` tags create line breaks in inline Markdown,
+including in table headers and cells. They remain literal in code spans and
+fenced code blocks; other raw HTML is not interpreted.
+
+LaTeX maths (`$…$`, `\(…\)`, `$$…$$`, `\[…\]`) is drawn by the bundled KaTeX
+(`web/katex/`, MIT) as MathML, without fonts or network access; LaTeX it cannot
+read stays as text. Fenced `latex` blocks display source text with long lines
+wrapped, while preserving explicit line breaks and indentation; other code
+blocks scroll horizontally. The page itself cannot load remote URLs, which does
+not prevent the engine from downloading models.
 
 ### While an answer is written
 
