@@ -13,7 +13,8 @@ about?" It works on what the earlier answer cited, and searches nothing else.
    words is shown. The same words tell which sentence of a passage is meant.
 2. Each passage is looked up in the index, by its file, its place and its text.
    The meant sentence is marked and shown with the sentences before and after
-   it, also across passages. A row of a table is a sentence of its own; rows
+   it, also across passages. It is shown whole, even if the answer cites only
+   some of its lines. A row of a table is a sentence of its own; rows
    are shown below each other, under the header of their columns. Code has no
    sentences: a passage of code is shown as a block with all of its lines, as
    they stand in the file, without what is before and after it.

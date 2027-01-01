@@ -657,8 +657,8 @@ def _window(
     The sentences around it come from the index only if the index has the
     text exactly once at the saved place. Otherwise the cited text is shown
     on its own. The focus is the cited sentence that has most in common
-    with the clue. When none has a word of it, all cited sentences are
-    shown, without a focus.
+    with the clue. The cited text can have only a part of it. When none has
+    a word of the clue, all cited sentences are shown, without a focus.
 
     Parameters
     ----------
@@ -724,17 +724,10 @@ def _window(
     if cell is not None:
         nearby = [chunk for chunk in nearby if chunk.cell == cell]
     sentences = split_sentences(nearby, min_words=_config.MIN_WORDS)
-    cited = normalized.casefold()
-    inside = [
-        index
-        for index, sentence in enumerate(sentences)
-        if sentence.chunk.identifier == paper[found].identifier
-        and " ".join(sentence.text.split()).casefold() in cited
-    ]
+    inside = _touching(sentences, paper[found], text)
     if not inside:
-        # The saved quotation may be shorter than a whole sentence.
-        # Do not substitute unrelated current sentences for it.
-        return _window((), path, line, text, clue, around)
+        # Too short for a sentence, such as a title.
+        return [Sentence(path, line, normalized, paper[found])], None, True
 
     scores = _score([sentences[index].text for index in inside], clue)
     if max(scores) <= 0:
@@ -743,6 +736,51 @@ def _window(
     focus = inside[scores.index(max(scores))]
     start = max(0, focus - around)
     return sentences[start : focus + around + 1], focus - start, True
+
+
+def _touching(
+    sentences: Sequence[Sentence], cited: Chunk, text: str,
+) -> list[int]:
+    """Find the sentences that have a part of a cited text.
+
+    Parameters
+    ----------
+    sentences: Sequence[Sentence]
+        Sentences of the cited passage and of those beside it, in their
+        order.
+    cited: Chunk
+        The passage of the index that has the text.
+    text: str
+        The cited text: the whole passage, or only some lines of it.
+
+    Returns
+    -------
+    list[int]
+        Positions of the sentences, also of one that begins in the passage
+        before or goes on in the next one. They are found by their lines.
+
+    """
+
+    place = re.search(r"\s+".join(map(re.escape, text.split())), cited.text)
+    start, end = place.span() if place else (0, len(cited.text))
+    first = cited.start_line + cited.text.count("\n", 0, start)
+    last = cited.start_line + cited.text.count("\n", 0, end)
+    begins: list[tuple[int, float]] = []
+    for index, sentence in enumerate(sentences):
+        chunk = sentence.chunk
+        if chunk.identifier == cited.identifier or (
+            # Passages can share lines. Each page and cell counts its own.
+            sentence.line >= cited.start_line and chunk.cell == cited.cell
+            and _page_number(chunk) == _page_number(cited)
+        ):
+            begins.append((index, sentence.line))
+        elif cited.identifier in {
+            other.identifier for other in sentence.continuation_chunks
+        }:
+            begins.append((index, cited.start_line))
+    ends = [*(begin for _, begin in begins[1:]), math.inf]
+    return [index for (index, begin), end in zip(begins, ends)
+            if begin <= last and end >= first]
 
 
 def _quotation(sentences: Sequence[Sentence], focus: int | None) -> str:

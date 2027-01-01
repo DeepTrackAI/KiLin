@@ -15,6 +15,7 @@ from unittest.mock import Mock
 from kilin.chunking import Chunk
 from kilin.tools import EarlierTurn, ToolRequest, ToolResult
 from kilin.tools import show_source as tool
+from tests.kilin.tools._shared._pdf_support import pdf_chunk
 from tests.kilin.tools._shared._support import chunk, run_context
 
 FARM = (
@@ -132,6 +133,118 @@ class TestPassages(unittest.TestCase):
     def test_more_passages_than_are_shown(self) -> None:
         said = "An oak barn, a deep pond, trees, a mill, a wheel [1, 2, 3, 4]."
         self.assertEqual(self._shown(said), ["1_1.md", "1_2.md", "1_4.md"])
+
+
+class TestLinesOfASentence(unittest.TestCase):
+    """Show the whole sentence if only some of its lines are cited."""
+
+    TEXT = (
+        "The farm is old. Its owner, who was a\ncarpenter before he had a "
+        "farm and who\nknew the wood of each tree, built the\nbarn of oak, "
+        "the gate of ash, and the\nladder of the mill of pine, brought\n"
+        "down the river. He died last year."
+    )
+    SENTENCE = (
+        "Its owner, who was a carpenter before he had a farm and who knew the "
+        "wood of each tree, built the barn of oak, the gate of ash, and the "
+        "ladder of the mill of pine, brought down the river."
+    )
+
+    def _shown(self, said: str, first: int, last: int) -> str:
+        """Show some lines of the text that an earlier answer cites.
+
+        Parameters
+        ----------
+        said: str
+            The earlier answer.
+        first: int
+            The first line.
+        last: int
+            The last line.
+
+        Returns
+        -------
+        str
+            The answer.
+
+        """
+
+        passage = replace(chunk("a", self.TEXT, path="farm.txt"), kind="text")
+        cited = "\n".join(self.TEXT.split("\n")[first - 1:last])
+        turn = EarlierTurn(
+            1, "What is there?", (passage.path,), (cited,), (first,),
+            answer=said, kinds=("text",), citations=(1,))
+        return tool.run(
+            tool.SourceSettings(),
+            ToolRequest("Show me that.", "Show me that.", earlier=(turn,)),
+            run_context([passage], ask_model=Mock(return_value=""))).answer
+
+    def test_sentence_around_the_cited_lines(self) -> None:
+        for said, first, last, lines in (
+            ("The **gate** [1].", 3, 5, "1-6"),
+            ("The **gate** [1].", 4, 4, "1-6"),
+            # He also died, but this is not in the cited lines.
+            ("A gate [1]. He died last year.", 4, 4, "1-6"),
+        ):
+            with self.subTest(first=first):
+                self.assertEqual(
+                    self._shown(said, first, last),
+                    f"**farm.txt:{lines}** [1]\n> The farm is old. "
+                    f"**{self.SENTENCE}** He died last year.")
+
+    def test_sentences_that_share_the_cited_line(self) -> None:
+        self.assertIn("**The farm is old.**",
+                      self._shown("An old **farm** [1].", 1, 1))
+        self.assertIn(f"**{self.SENTENCE}**",
+                      self._shown("The **owner** [1].", 1, 1))
+        # Nothing tells which one is meant.
+        self.assertEqual(
+            self._shown("Oh [1].", 6, 6),
+            f"**farm.txt:1-6** [1]\n> {self.SENTENCE} He died last year.")
+
+
+    def test_passage_without_a_sentence(self) -> None:
+        passage = replace(chunk("a", "Two barns", path="farm.txt"),
+                          kind="text")
+        turn = EarlierTurn(
+            1, "What is there?", (passage.path,), (passage.text,), (1,),
+            answer="Two barns [1].", kinds=("text",), citations=(1,))
+        answer = tool.run(
+            tool.SourceSettings(),
+            ToolRequest("Show me that.", "Show me that.", earlier=(turn,)),
+            run_context([passage], ask_model=Mock(return_value=""))).answer
+        self.assertEqual(answer, "**farm.txt:1-1** [1]\n> Two barns")
+
+    def test_sentence_on_two_pages(self) -> None:
+        pages = (
+            pdf_chunk("a", "The pond has carp in it.\nThe owner keeps his\n"
+                      "ladders in the old barn.\nIn spring, he takes them",
+                      page=1),
+            pdf_chunk("b", "out to mend the roof of the mill.\nSix trees "
+                      "still have apples.", page=2),
+        )
+        for number, said, meant in (
+            (0, "His ladders are old [1].",
+             "The owner keeps his ladders in the old barn."),
+            (0, "He mends the roof [1].",
+             "In spring, he takes them out to mend the roof of the mill."),
+            (1, "He mends the roof [1].",
+             "In spring, he takes them out to mend the roof of the mill."),
+            (1, "There are apples [1].", "Six trees still have apples."),
+        ):
+            page = pages[number]
+            turn = EarlierTurn(
+                1, "What is there?", (page.path,), (page.text,),
+                (page.start_line,), answer=said, pages=(number + 1,),
+                kinds=(page.kind,), sections=(page.section,), citations=(1,))
+            with self.subTest(said=said):
+                answer = tool.run(
+                    tool.SourceSettings(),
+                    ToolRequest("Show it.", "Show it.", earlier=(turn,)),
+                    run_context(pages, ask_model=Mock(return_value=""))
+                ).answer
+                self.assertIn(f"**{meant}**", answer)
+                self.assertNotIn("saved earlier", answer)
 
 
 class TestCode(unittest.TestCase):
