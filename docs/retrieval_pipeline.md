@@ -420,12 +420,23 @@ document answer the question?
   the question names ("Compare it with A"). Not if it needs more than these
   ("Which papers support it?", "Who cites it?"), not after **Try another way**,
   and not with `use_router=False`.
+- **Without "it":** nothing in "Who paid for the study?" or "Vem betalade
+  arbetet?" points back, and only the router relates them to the last answer.
+  The document of this turn is tried in the same way, and nothing else of the
+  turn is used. The router often relates questions that stand alone, such as
+  "How much flour does a loaf need?". So if the document is not enough, all
+  files count alike, as without the question to the model, and the line comes
+  only if the words speak of the document: "the study", "the authors", "How many
+  took part in it?", "And the costs?" (`GOES_ON` in the
+  [language file](languages.md)). A question for several documents ("Which files
+  ...?") means all of them. "Yes, please." asks nothing, and what it agrees to
+  can stand in every file, so the model is not asked about it.
 - **What the model gets:** the passages of the document that are ranked best for
   the question, as many as fit into `RAG.MAX_EVIDENCE_CHECK_CHARACTERS`. It
   replies with one word and does not think.
 - **What is saved:** the decision for the question itself, and in `alone` the
-  document and what the model said. So a later "it" means this document again,
-  and can need the other files.
+  document and what the model said. So after "Who paid for the study?", a later
+  "it" means this study again, also if another document had the answer.
 
 ### Documents named by their kind
 

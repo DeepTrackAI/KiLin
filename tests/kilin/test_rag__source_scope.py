@@ -21,7 +21,7 @@ import kilin
 from kilin import rag
 from kilin._document_resolution import DocumentResolution
 from kilin._evidence_provenance import _chunk_evidence
-from kilin.answering import RouteDecision, refers_back
+from kilin.answering import _NO_SIGN, RouteDecision, refers_back
 from kilin.repository import build_repository_manifest
 from kilin.retrievals import build_lexical_index
 from kilin.retrievals.code_graph import CodeEntity, CodeGraph, CodeRelation
@@ -1248,7 +1248,7 @@ class TestLiveSourceScope(unittest.TestCase):
                                  if status == "restricted" else [])
 
     def ask(self, question, related=(), intent=None, use_router=False,
-            another_way=False, **options):
+            another_way=False, dropped=(), **options):
         """Ask as in the app; return the saved turn. Only the models are fake.
 
         Parameters
@@ -1265,6 +1265,9 @@ class TestLiveSourceScope(unittest.TestCase):
         another_way: bool, optional
             Whether the user has asked this before and wants another answer.
             Defaults to ``False``.
+        dropped: tuple[int, ...], optional
+            Turns that it relates, although no word of the question shows it.
+            Defaults to none.
         **options
             Other options of ``RAGSession.ask``.
 
@@ -1278,6 +1281,7 @@ class TestLiveSourceScope(unittest.TestCase):
             patch.object(self.session, "_route", return_value=RouteDecision(
                 intent.intent_id, not related, related_turn_ids=related,
                 refers_back=refers_back(question), another_way=another_way,
+                dropped_turns=tuple((number, _NO_SIGN) for number in dropped),
             )),
             patch.object(self.session, "_save_conversation",
                          side_effect=lambda pending_turn, **options:
@@ -1437,6 +1441,75 @@ class TestLiveSourceScope(unittest.TestCase):
                     trace_turn_id=None, report_phase=Mock())
                 request = runner.call_args.args[1]
                 self.assertIs(request.another_way, wanted)
+
+    def test_question_that_only_the_router_ties_to_the_last_one(self):
+        """Its words name no document, and nothing in them points back."""
+        for question, noted in (("Who paid for the study?", True),
+                                ("Wer hat die Studie bezahlt?", False)):
+            before = self.follow_up("", question, use_router=False)[0]
+            for reply, files in (("yes", {self.b}), ("no", None)):
+                with self.subTest(question=question, reply=reply):
+                    turn, prompts = self.follow_up(
+                        reply, question, dropped=(1,))
+                    self.assertEqual(len(prompts), 1)
+                    self.assertIn(self.texts[self.b], prompts[0])
+                    if files:
+                        self.assertEqual(
+                            {item.path for item in turn.evidence}, files)
+                    else:
+                        self.assertEqual(turn.evidence, before.evidence)
+                    self.assertEqual(turn.answer, "model answer" + (
+                        f"\n\n{self.NOTE}" if reply == "no" and noted
+                        else ""))
+                    # The last turn is used for nothing else.
+                    for key in ("history_turn_ids", "related_turn_ids",
+                                "standalone", "retrieval_query"):
+                        self.assertEqual(turn.parameters.get(key),
+                                         before.parameters.get(key))
+                    self.assertEqual(
+                        turn.parameters["source_resolution"]["status"],
+                        "project")
+
+    def test_message_that_asks_nothing_is_not_asked_about(self):
+        """What it agrees to can stand in every file."""
+        for question, number in (
+            ("Yes, please.", 0), ("Go on.", 0),
+            # These have no rare word, or no question mark.
+            ("Who did the work?", 1), ("Why?", 1),
+            ("Explain the limitations.", 1),
+        ):
+            for options in ({"related": (1,)}, {"dropped": (1,)}):
+                with self.subTest(question=question, options=options):
+                    _, prompts = self.follow_up("no", question, **options)
+                    self.assertEqual(len(prompts), number)
+
+    def test_turn_that_does_not_count_is_not_tried(self):
+        """Its answer was disliked or replaced."""
+        for dropped in ((1,), (7,), ()):
+            with self.subTest(dropped=dropped), patch.object(
+                    self.session, "_excluded_history_turns",
+                    return_value=frozenset((1,))):
+                turn, prompts = self.follow_up(
+                    "no", "Who paid for the study?", dropped=dropped)
+                self.assertEqual(prompts, [])
+                self.assertEqual(turn.answer, "model answer")
+
+    def test_tool_gets_the_turns_of_the_router(self):
+        """Apart from those to which the words of the question point back."""
+        self.session.turns = [self.search_that_found(self.b)] * 3
+        decision = RouteDecision(
+            "test_intent", False, related_turn_ids=(2,), refers_back=True,
+            dropped_turns=((1, "small talk"), (3, _NO_SIGN)))
+        with patch.object(rag, "run_tool", return_value=ToolResult(
+                "ok", (), {})) as runner:
+            self.session._run_tool(
+                ToolUse("project_inventory", None), "Who paid?", decision,
+                trace_turn_id=None, report_phase=Mock())
+        request = runner.call_args.args[1]
+        self.assertEqual([turn.number for turn in request.related], [3, 2])
+        self.assertEqual(
+            [(turn.number, turn.linked) for turn in request.earlier],
+            [(3, False), (2, True)])
 
     def test_tool_that_has_asked_gets_the_note(self):
         """Only below an answer that a model has written."""

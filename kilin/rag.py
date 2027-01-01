@@ -228,6 +228,7 @@ from kilin.answering import (
     MACHINE_STATE_ANSWERING,
     RouteDecision,
     another_way_guidance,
+    _content_terms,
     extract_thinking,
     _has_shortcut,
     history_messages,
@@ -2788,6 +2789,9 @@ class RAGSession:
                             or has_document_antecedent(question))),
                         excluded_turn_ids=excluded_turn_ids,
                     ),
+                    related=self._related_turns(
+                        question, decision,
+                        excluded_turn_ids=excluded_turn_ids),
                 )
                 try:
                     operation_view = self._ordinary_source_view(
@@ -3330,7 +3334,7 @@ class RAGSession:
                 numbers = cited_numbers(
                     _numbered_citations(strip_thinking(answer)))
                 about_scope = scope_notice(
-                    effective.get("source_resolution"),
+                    effective.get("source_resolution"), question,
                     {item.path.as_posix() for item in evidence
                      if item.citation in numbers})
 
@@ -8144,6 +8148,8 @@ class RAGSession:
             earlier=earlier,
             wishes=remembered.wishes,
             another_way=decision.another_way,
+            related=self._related_turns(
+                question, decision, excluded_turn_ids=excluded_turn_ids),
         )
         # Every tool run is recorded: the tool, the settings it ran with,
         # its own fixed values, how long it took, and whether it completed
@@ -8294,34 +8300,89 @@ class RAGSession:
                 found.add(next((number for number in usable
                                 if self.turns[number - 1].evidence), last))
 
-        earlier: list[EarlierTurn] = []
-        for number in sorted(found, reverse=True)[:_MAX_EARLIER_TURNS]:
-            turn = self.turns[number - 1]
-            if not history_messages([turn], [1]):
-                continue
-            earlier.append(
-                EarlierTurn(
-                    number=number,
-                    question=turn.question,
-                    answer=strip_thinking(turn.answer),
-                    paths=tuple(Path(item.path) for item in turn.evidence),
-                    texts=tuple(item.text for item in turn.evidence),
-                    lines=tuple(item.start_line for item in turn.evidence),
-                    linked=number in linked,
-                    pages=tuple(item.page for item in turn.evidence),
-                    cells=tuple(item.cell for item in turn.evidence),
-                    end_lines=tuple(item.end_line for item in turn.evidence),
-                    kinds=tuple(item.kind for item in turn.evidence),
-                    sections=tuple(item.section for item in turn.evidence),
-                    symbols=tuple(item.symbol for item in turn.evidence),
-                    pdf_extractions=tuple(
-                        item.pdf_extraction for item in turn.evidence
-                    ),
-                    source_resolution=turn.parameters.get("source_resolution"),
-                    citations=tuple(item.citation for item in turn.evidence),
-                )
-            )
-        return tuple(earlier)
+        return tuple(
+            self._earlier_turn(number, linked=number in linked)
+            for number in sorted(found, reverse=True)[:_MAX_EARLIER_TURNS]
+            if history_messages([self.turns[number - 1]], [1])
+        )
+
+    def _related_turns(
+        self: RAGSession, question: str, decision: RouteDecision, *,
+        excluded_turn_ids: frozenset[int] = frozenset(),
+    ) -> tuple[EarlierTurn, ...]:
+        """Return the turns that the router relates to a question.
+
+        Parameters
+        ----------
+        question: str
+            The question.
+        decision: RouteDecision
+            The checked routing decision for the new question.
+        excluded_turn_ids: frozenset[int], optional
+            Rejected turns, which are left out.
+
+        Returns
+        -------
+        tuple[EarlierTurn, ...]
+            These turns, newest first, also if nothing in the words of the
+            question points back to them. So they only tell which document it
+            can be about, and nothing else of them is used. Empty for "Yes,
+            please.", which asks nothing and has no word of its own: what it
+            agrees to can stand in every file.
+
+        """
+
+        if not (MESSAGES.chats.ASKS.search(question)
+                or _content_terms(question)):
+            return ()
+        return tuple(
+            self._earlier_turn(number)
+            for number in sorted(decision.router_turn_ids, reverse=True)
+            if 0 < number <= len(self.turns)
+            and number not in excluded_turn_ids
+            and history_messages([self.turns[number - 1]], [1])
+        )
+
+    def _earlier_turn(
+        self: RAGSession, number: int, *, linked: bool = True,
+    ) -> EarlierTurn:
+        """Return a saved turn as tools get it.
+
+        Parameters
+        ----------
+        number: int
+            One-based number of the turn.
+        linked: bool, optional
+            Whether the question points back to it. Defaults to ``True``.
+
+        Returns
+        -------
+        EarlierTurn
+            Its question, its answer without thinking, and its evidence.
+
+        """
+
+        turn = self.turns[number - 1]
+        return EarlierTurn(
+            number=number,
+            question=turn.question,
+            answer=strip_thinking(turn.answer),
+            paths=tuple(Path(item.path) for item in turn.evidence),
+            texts=tuple(item.text for item in turn.evidence),
+            lines=tuple(item.start_line for item in turn.evidence),
+            linked=linked,
+            pages=tuple(item.page for item in turn.evidence),
+            cells=tuple(item.cell for item in turn.evidence),
+            end_lines=tuple(item.end_line for item in turn.evidence),
+            kinds=tuple(item.kind for item in turn.evidence),
+            sections=tuple(item.section for item in turn.evidence),
+            symbols=tuple(item.symbol for item in turn.evidence),
+            pdf_extractions=tuple(
+                item.pdf_extraction for item in turn.evidence
+            ),
+            source_resolution=turn.parameters.get("source_resolution"),
+            citations=tuple(item.citation for item in turn.evidence),
+        )
 
     def _source_files(self: RAGSession) -> dict[Path, int]:
         """Return selected files and sizes from the index source state.

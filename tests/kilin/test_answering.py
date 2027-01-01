@@ -2476,6 +2476,8 @@ class TestRelatedTurnChecks(unittest.TestCase):
             [number for number, _ in decision.dropped_turns], [1, 2]
         )
         self.assertIn("ignores the conversation", decision.dropped_turns[0][1])
+        # The router can be right all the same, but not about small talk.
+        self.assertEqual(decision.router_turn_ids, (2,))
         self.assertNotIn("Turn 1:", prompt)
         self.assertIn("what is NOVA", prompt)
         self.assertEqual(
@@ -2509,6 +2511,7 @@ class TestRelatedTurnChecks(unittest.TestCase):
         question = "what are NOVA's limitations"
         decision, _ = self._route(question, "[2]")
         self.assertEqual(decision.related_turn_ids, (2,))
+        self.assertEqual(decision.router_turn_ids, (2,))
         self.assertFalse(decision.refers_back)
         self.assertEqual(
             answering.search_text(question, self.turns, decision), question

@@ -462,7 +462,10 @@ incomplete answers, unrouted turns, and when the summary call fails. Saved
 routing summaries are reused, never regenerated. `refers_back()` identifies
 follow-up phrasing;
 `search_text()` incorporates earlier user wording according to the verified
-decision. `select_history()` applies the intent's policy:
+decision. A turn that the router names is dropped if the question neither points
+back nor shares a term with it. It can still tell
+[which document is meant](retrieval_pipeline.md#the-document-of-the-last-answer).
+`select_history()` applies the intent's policy:
 
 - `none`: do not send previous turns to the answering prompt.
 - `recent`: send a recent bounded window.

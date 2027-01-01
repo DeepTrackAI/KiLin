@@ -263,6 +263,11 @@ class ToolRequest:
     another_way: bool, optional
         True when the user has asked the same question again and wants it
         answered in another way. Defaults to ``False``.
+    related: tuple[EarlierTurn, ...], optional
+        The turns that the router relates to the question, newest first,
+        also if nothing in its words points back to them ("Who paid for the
+        study?"). They only tell which document the question can be about.
+        Defaults to ``()``.
 
     """
 
@@ -272,6 +277,7 @@ class ToolRequest:
     earlier: tuple[EarlierTurn, ...] = ()
     wishes: str = ""
     another_way: bool = False
+    related: tuple[EarlierTurn, ...] = ()
 
 
 class ToolTrace(Protocol):

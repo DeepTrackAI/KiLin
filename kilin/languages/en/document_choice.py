@@ -30,7 +30,7 @@ from .number_words import UP_TO_TWENTY
 __all__ = [
     "ABSENT", "ADDITION", "ANOTHER", "ANOTHER_DOCUMENT", "BACK",
     "BIBLIOGRAPHY_WORDS", "COMPARED_WITH", "COMPARES", "COMPARE_BACK",
-    "COMPARISON", "DOCUMENT_REFERENT", "FIRST_RESULT", "LOCATIVE",
+    "COMPARISON", "DOCUMENT_REFERENT", "FIRST_RESULT", "GOES_ON", "LOCATIVE",
     "LOOKUP_WORDS", "ORPHAN_BACK", "OUTPUT_CLAUSE", "PAPER_WORDS", "PART_OF",
     "PLURAL", "PROJECT", "REMAINDER", "RESULT_BACK", "REVISION",
     "SAME_DOCUMENT", "SET_BACK", "SEVERAL_BACK", "SEVERAL_DOCUMENTS",
@@ -124,6 +124,17 @@ DOCUMENT_REFERENT: Final[re.Pattern[str]] = re.compile(
     r"\b(?:(?:this|that|the (?:same|previous))\s+(?:paper|article|study"
     r"|document|work|pdf|manuscript|publication|one)"
     r"|the\s+(?:paper|study|article))\b",
+    re.I,
+)
+# Less certain, but enough to speak of the document that the last answer was
+# about: "Who paid for the work?", "And the weak points?", "How many took part
+# in it?". In front of other words, "it" and "that" can stand for nothing ("How
+# long does it take to ...?"), and "this" for something else ("this project").
+GOES_ON: Final[re.Pattern[str]] = re.compile(
+    r"^\W*(?:and|but|how\s+about|what\s+about)\b"
+    r"|\bits\b|\b(?:it|that|this)(?=\s*(?:[?.!,;:]|$))"
+    r"|\b(?:the|this)\s+(?:article|authors?|document|manuscript|paper"
+    r"|publication|research(?:ers)?|study|work)\b",
     re.I,
 )
 # The same in a comparison: "Compare it with B".
