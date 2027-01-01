@@ -123,6 +123,16 @@ class TestChecks(unittest.TestCase):
         ))
         self.assertEqual(Glossary().describe(), "")
 
+    def test_glossary_has_the_acronyms_in_the_order_of_the_text(self) -> None:
+        # The model reads them in this order: another one changes prompts.
+        _, _, glossary = check_document(read_document(Path("a.md"), (
+            "# Nets\n\n## Abstract\n\nA towed array (TA) is long.\n\n"
+            "## Methods\n\nA side-scan sonar (SSS) and the towed arrays "
+            "(TA) were used.\n"
+        )))
+        self.assertEqual(list(glossary.acronyms.items()), [
+            ("TA", "towed array"), ("SSS", "side-scan sonar")])
+
     def test_abstract_is_read_on_its_own(self) -> None:
         # The abstract defines SPT and uses it: nothing to report there,
         # and its definition does not count for the body.

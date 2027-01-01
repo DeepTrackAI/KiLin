@@ -256,11 +256,7 @@ def check_document(
     """
 
     paragraphs = document.paragraphs
-    abstract = _abstract_paragraphs(document)
-    acronyms, acronym_findings, undefined = _acronyms(
-        paragraphs, abstract, _reference_paragraphs(document)
-        | _unread_paragraphs(document, abstract)
-    )
+    acronyms, acronym_findings, undefined = _acronyms(document)
     terms, term_findings = _terms(paragraphs)
     spelling, spelling_findings = _spelling(paragraphs)
     findings = [
@@ -381,21 +377,79 @@ def _reference_paragraphs(document: Document) -> frozenset[int]:
     )
 
 
-def _acronyms(
-    paragraphs: Sequence[Paragraph], abstract: frozenset[int],
-    unread: frozenset[int],
-) -> tuple[dict[str, str], list[Finding], list[UndefinedAcronym]]:
-    """Find acronyms used before definition, not defined, or redefined.
+@dataclass(slots=True)
+class _Part:
+    """What a part of a document says about its acronyms.
+
+    A place is the index of a paragraph and the offset in its readable text,
+    so that two places can be compared.
+
+    Attributes
+    ----------
+    long_forms: dict[str, str]
+        The long form of each acronym, from its first definition.
+    defined: dict[str, tuple[int, int]]
+        Where each acronym is first defined.
+    repeated: list[tuple[str, str, tuple[int, int]]]
+        Each further definition: the acronym, its long form and the place.
+    used: dict[str, tuple[int, int]]
+        Where each acronym first stands without a definition.
+
+    """
+
+    long_forms: dict[str, str] = field(default_factory=dict)
+    defined: dict[str, tuple[int, int]] = field(default_factory=dict)
+    repeated: list[tuple[str, str, tuple[int, int]]] = field(
+        default_factory=list)
+    used: dict[str, tuple[int, int]] = field(default_factory=dict)
+
+
+def _read_part(
+    paragraphs: Sequence[Paragraph], indices: Sequence[int]
+) -> _Part:
+    """Read the acronyms of some paragraphs and their definitions.
 
     Parameters
     ----------
     paragraphs: Sequence[Paragraph]
         The document's paragraphs.
-    abstract: frozenset[int]
-        Paragraphs of the abstract, checked on their own.
-    unread: frozenset[int]
-        Paragraphs that are left out, because nobody defines an acronym
-        there.
+    indices: Sequence[int]
+        Those of the part, in order.
+
+    Returns
+    -------
+    _Part
+        Its acronyms, but for those that are commonly known.
+
+    """
+
+    part = _Part()
+    for index in indices:
+        text = paragraphs[index].text
+        for match in _ACRONYM.finditer(text):
+            short, place = match["short"], (index, match.start())
+            if short.casefold() in _config.KNOWN_ACRONYMS:
+                continue
+            long_form = _definition(text, match)
+            if not long_form:
+                part.used.setdefault(short, place)
+            elif short in part.defined:
+                part.repeated.append((short, long_form, place))
+            else:
+                part.long_forms[short] = long_form
+                part.defined[short] = place
+    return part
+
+
+def _acronyms(
+    document: Document,
+) -> tuple[dict[str, str], list[Finding], list[UndefinedAcronym]]:
+    """Find acronyms used before definition, not defined, or redefined.
+
+    Parameters
+    ----------
+    document: Document
+        The document.
 
     Returns
     -------
@@ -403,58 +457,46 @@ def _acronyms(
         Each acronym's long form, from its first definition; the findings:
         the first use before a definition, and each definition after the
         first; and the first use of each acronym without a definition,
-        unless it is commonly known. Captions are not read for them.
+        unless it is commonly known. The abstract is checked on its own.
 
     """
 
-    long_forms: dict[str, str] = {}
-    findings = []
-    undefined = []
+    paragraphs = document.paragraphs
+    abstract = _abstract_paragraphs(document)
+    unread = _reference_paragraphs(document) | _unread_paragraphs(
+        document, abstract)
     # Captions are left out: a caption may define its acronyms again, and
     # where it is printed is not where it is read.
     body = [
         i for i in range(len(paragraphs))
         if not paragraphs[i].caption and i not in unread
     ]
+    long_forms: dict[str, str] = {}
+    findings = []
+    undefined = []
     for part in (
-        [i for i in body if i in abstract],
-        [i for i in body if i not in abstract],
+        _read_part(paragraphs, [i for i in body if i in abstract]),
+        _read_part(paragraphs, [i for i in body if i not in abstract]),
     ):
-        # Paragraph index and offset of each acronym's first definition
-        # and first use, so a use earlier in the same paragraph counts.
-        defined: dict[str, tuple[int, int]] = {}
-        used: dict[str, tuple[int, int]] = {}
-        for index in part:
-            text = paragraphs[index].text
-            for match in _ACRONYM.finditer(text):
-                short = match["short"]
-                if short.casefold() in _config.KNOWN_ACRONYMS:
-                    continue
-                definition = _definition(text, match)
-                if definition:
-                    long_forms.setdefault(short, definition)
-                    if short in defined:
-                        findings.append(make_finding(
-                            paragraphs, index, LEVEL_CONSISTENCY, "acronym",
-                            f"{definition} ({short})", short,
-                            _WORDS.DEFINED_AGAIN.format(
-                                short=short, line=_line_of(
-                                    paragraphs, *defined[short], short)),
-                            max(0, match.start() - len(definition) - 2),
-                        ))
-                    else:
-                        defined[short] = (index, match.start())
-                    continue
-                used.setdefault(short, (index, match.start()))
-        for short, (index, offset) in used.items():
-            if short not in defined:
+        for short, long_form in part.long_forms.items():
+            long_forms.setdefault(short, long_form)
+        for short, long_form, (index, offset) in part.repeated:
+            first = _line_of(paragraphs, *part.defined[short], short)
+            findings.append(make_finding(
+                paragraphs, index, LEVEL_CONSISTENCY, "acronym",
+                f"{long_form} ({short})", short,
+                _WORDS.DEFINED_AGAIN.format(short=short, line=first),
+                max(0, offset - len(long_form) - 2),
+            ))
+        for short, (index, offset) in part.used.items():
+            if short not in part.defined:
                 undefined.append(_undefined(paragraphs, index, offset, short))
-            elif (index, offset) < defined[short]:
+            elif (index, offset) < part.defined[short]:
+                later = _line_of(paragraphs, *part.defined[short], short)
                 findings.append(make_finding(
                     paragraphs, index, LEVEL_CONSISTENCY, "acronym", short,
-                    "", _WORDS.DEFINED_LATER.format(
-                        short=short, line=_line_of(
-                            paragraphs, *defined[short], short)), offset,
+                    "", _WORDS.DEFINED_LATER.format(short=short, line=later),
+                    offset,
                 ))
     undefined.sort(key=lambda one: one.paragraph)
     return long_forms, findings, undefined
