@@ -16,6 +16,7 @@ import re
 from shutil import copytree
 import unittest
 from unittest.mock import patch
+import warnings
 
 from kilin.conversations import ConversationStore
 from kilin.regeneration import REPLACES_FIELD
@@ -1056,6 +1057,16 @@ class TestReviewFindings(unittest.TestCase):
             "replayed": {"version": "2"}}))
         self.assertIn("open.project_type.test.version: '1' → '2'", text)
         self.assertIn("'status': 'changed'", text)
+
+    def test_a_sentence_is_not_read_as_data(self):
+        # Python warns of a backslash that it does not know in a text.
+        with warnings.catch_warnings(record=True) as shown:
+            warnings.simplefilter("always")
+            for message in (r'does not show "rows\[0\]".',
+                            r"'C:\data' is missing."):
+                self.assertEqual(transcripts._compact_review(message),
+                                 message)
+        self.assertEqual([str(warning.message) for warning in shown], [])
 
 
 if __name__ == "__main__":

@@ -1457,6 +1457,9 @@ def _compact_review(message: str) -> str:
 
     """
 
+    # Only a record is data. Python would warn of a backslash in a sentence.
+    if not message.startswith("{"):
+        return message
     try:
         data = ast.literal_eval(message)
     except (ValueError, SyntaxError, TypeError, RecursionError):
