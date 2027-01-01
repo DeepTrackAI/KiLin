@@ -5913,13 +5913,12 @@ function renderMarkdown(host, text, linkCitation = null) {
 }
 
 // What stands inside a line, each with its pattern. Where several fit, the
-// first one counts. isCode() and markdownMark() look at it again.
+// first one counts. isCode(), isMaths() and markdownMark() look at it again.
 const MARKDOWN_INLINE = {
   // `x`, or with more backticks around code that has some itself.
   code: /(?<![\\`])(?<ticks>`+)(?!`)(?<inside>[^]+?)(?<!`)\k<ticks>(?!`)/,
-  // $$x$$, \(x\), or $x$ with no space just inside, so that prices such as
-  // "$5 and $10" stay text.
-  maths: /\$\$[^$]+?\$\$|\\\(.+?\\\)|(?<![\\\w$])\$(?![\s$])[^$\n]*?[^\s\\$]\$(?![\w$])|(?<![\\\w$])\$[^\s$\\]\$(?![\w$])/,
+  // $x$, $$x$$, \(x\) and \[x\], but \[1\] is a citation.
+  maths: /(?<![\\$])(?:\$\$(?:[^$\\]|\\[^])+\$\$|\$(?:[^$\n\\]|\\[^()[\]\n])+\$)(?!\$)|\\\((?:(?!\\[()])[^])+\\\)|\\\[(?![\d\s,]+\\\])(?:(?!\\[[\]])[^])+\\\]/,
   // [text](https://…).
   link: /\[[^\]\n]{1,100}\]\(https:\/\/[^\s)\n]+\)/,
   // Citations such as [1] or [2, 3].
@@ -5951,6 +5950,39 @@ const MARKDOWN_INLINE_PARTS = new RegExp(Object.entries(MARKDOWN_INLINE)
 function isCode(inside, ticks, before = "") {
   if (ticks === "``") return !inside.includes("''") && (inside === inside.trim() || inside.includes("`"));
   return !(/[\p{Ll}\p{Lu}\p{N})\]}]/u.test(before) && /^[\s,.;:!?)]/.test(inside));
+}
+
+// Two words side by side. Maths would lose the space between them, so it has
+// them only in braces, as in \text{dry flour}.
+const MATHS_WORDS = /(?<![\\\p{L}])\p{L}{2,}[,;:]?\s+\p{L}{2,}(?![^{}]{0,99}\})/u;
+
+/**
+ * Tell maths from prices and other text with dollar signs.
+ *
+ * @param inside What stands between the marks.
+ * @param sign The mark before it: $, $$, \( or \[.
+ * @param before Text before the marks.
+ * @param after Text behind them.
+ * @returns Whether it is maths.
+ */
+function isMaths(inside, sign, before, after) {
+  if (MATHS_WORDS.test(inside)) return false;
+  // A command is maths whatever stands beside it: 128$\times$128, 20 $ \pm $ 5.
+  if (sign !== "$" || /\\[a-z]/i.test(inside)) return true;
+  const spaced = /^\s/.test(inside);
+  // In ${A}/${B} and $_A/$_B, the second sign begins a name.
+  if (spaced !== /\s$/.test(inside) || /^(?:\{|_[a-z])/i.test(after)) return false;
+  // A number with a word is a price: "$ 40 covers $ x $ days". What begins with
+  // ")", "/" or a quotation mark stands between two other signs: "price
+  // ($)/cost ($)", or '$' and '$'.
+  if (/^\s*(?:[\d.,]+\s+\p{L}{3,}|[)/'\p{Pi}\p{Pf}])|"/u.test(inside)) return false;
+  // A raised or lowered sign is maths whatever stands beside it, too: CO$_2$.
+  if (/^\s*[_^]/.test(inside)) return true;
+  if (/[a-z\d]/i.test(before.at(-1) ?? "")) return false;
+  // "$ 5 and $ 10" are prices, and so are "5 $ and 10 $".
+  if (spaced) return !/^[a-z]/i.test(after) && !/\d/.test([before.trimEnd().at(-1), after.trimStart()[0]].join());
+  // The $n$th loaf, but not $5 and $10, nor $A$1.
+  return !(/^[a-z]$/i.test(inside) ? /^\d/ : /^[a-z\d]/i).test(after);
 }
 
 /**
@@ -6034,6 +6066,7 @@ function appendInlineMarkdown(element, text, linkCitation) {
   for (let match = pattern.exec(text); match; match = pattern.exec(text)) {
     const [source] = match;
     const { code, ticks, inside, maths, link, citation, lineBreak, mark } = match.groups;
+    const after = text.slice(pattern.lastIndex);
     let before = text.slice(last, match.index);
     // "\*" means a star. "\_" stays as it is, because LaTeX needs it.
     let part = source === "\\*" ? "*" : source;
@@ -6045,8 +6078,13 @@ function appendInlineMarkdown(element, text, linkCitation) {
       part = document.createElement("code");
       part.textContent = inside.replace(/^\s(.+)\s$/, "$1");
     } else if (maths) {
-      const wrap = maths.startsWith("$$") ? 2 : maths.startsWith("\\(") ? 2 : 1;
-      part = mathNode(maths.slice(wrap, -wrap).trim(), maths, false);
+      const sign = /^\$(?!\$)/.test(maths) ? "$" : maths.slice(0, 2);
+      const tex = maths.slice(sign.length, -sign.length);
+      if (!isMaths(tex, sign, text.slice(0, match.index), after)) {
+        pattern.lastIndex = match.index + 1;
+        continue;
+      }
+      part = mathNode(tex.trim(), maths, false);
     } else if (link) {
       const [, label, address] = link.match(/^\[([^\]]+)\]\((https:\/\/[^)]+)\)$/);
       let url = null;
@@ -6075,7 +6113,7 @@ function appendInlineMarkdown(element, text, linkCitation) {
       // Recognize only the attribute-free break tag, never arbitrary HTML.
       part = document.createElement("br");
     } else if (mark) {
-      part = markdownMark(mark, text.slice(Math.max(0, match.index - 5), match.index), text.slice(pattern.lastIndex));
+      part = markdownMark(mark, text.slice(Math.max(0, match.index - 5), match.index), after);
     }
     parts.push(before, part);
     last = pattern.lastIndex;

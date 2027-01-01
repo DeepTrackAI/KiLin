@@ -446,10 +446,12 @@ fenced code blocks; other raw HTML is not interpreted.
 
 LaTeX maths (`$…$`, `\(…\)`, `$$…$$`, `\[…\]`) is drawn by the bundled KaTeX
 (`web/katex/`, MIT) as MathML, without fonts or network access; LaTeX it cannot
-read stays as text. Fenced `latex` blocks display source text with long lines
-wrapped, while preserving explicit line breaks and indentation; other code
-blocks scroll horizontally. The page itself cannot load remote URLs, which does
-not prevent the engine from downloading models.
+read stays as text. Spaces inside its signs do not matter, as in `$ x $`.
+Prices, as in "between $ 5 and $ 10", and other dollar signs are no maths.
+Fenced `latex` blocks display source text with long lines wrapped, while
+preserving explicit line breaks and indentation; other code blocks scroll
+horizontally. The page itself cannot load remote URLs, which does not prevent
+the engine from downloading models.
 
 ### While an answer is written
 

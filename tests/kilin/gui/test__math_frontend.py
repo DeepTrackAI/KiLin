@@ -2,9 +2,9 @@
 
 Run the production Markdown renderer in Node with the bundled KaTeX and a
 minimal stub DOM: inline and display maths become MathML, prices and code
-stay text, and LaTeX that KaTeX cannot read keeps its original text.
-Drawing the MathML is covered only by the Qt/WebEngine smoke test and
-manual checks.
+stay text, and LaTeX that KaTeX cannot read keeps its original text. Where
+maths begins and ends is checked without KaTeX. Drawing the MathML is covered
+only by the Qt/WebEngine smoke test and manual checks.
 
 """
 
@@ -18,7 +18,10 @@ import shutil
 import unittest
 
 from tests.kilin.gui._frontend_support import run_node
-from tests.kilin.gui._markdown_support import markdown_renderer
+from tests.kilin.gui._markdown_support import (
+    MarkdownFixture,
+    markdown_renderer,
+)
 
 _ROOT = Path(__file__).resolve().parents[3]
 _WEB = _ROOT / "kilin/gui/web"
@@ -116,7 +119,7 @@ found = inline("Let $x$ be fixed [1].");
 assert.equal(found.length, 1);
 // Prices and escaped dollars stay text; so does code.
 for (const text of [
-  "It costs $5 and $10.", "From $5-$10 each.", "Cost: 5$ or $ 7 $.",
+  "It costs $5 and $10.", "From $5-$10 each.", "Cost: 5$ or 7$.",
   "Literal \\$x\\$ here.",
 ]) {
   assert.deepEqual(inline(text), [], text);
@@ -167,6 +170,77 @@ console.log("maths passed");
         result = run_node(script)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("maths passed", result.stdout)
+
+
+class TestFormulasAndPrices(MarkdownFixture):
+
+    def test_formulas_have_spaces_and_any_neighbour(self) -> None:
+        self.check_shown({
+            "Let $ h $ and $  a + b  $ be (in $ cm $).":
+                "Let <math>h</math> and <math>a + b</math> be"
+                " (in <math>cm</math>).",
+            "**The $ v_h $** of $ (x, y) $, $ |x| $ and $ n > 5 $.":
+                "<strong>The <math>v_h</math></strong> of"
+                " <math>(x, y)</math>, <math>|x|</math> and"
+                " <math>n > 5</math>.",
+            "$ 3abc $, $ 5 cm $, $ a mod b $ and $ recall = TP / P $":
+                "<math>3abc</math>, <math>5 cm</math>,"
+                " <math>a mod b</math> and <math>recall = TP / P</math>",
+            "128$\\times$128 pixels, 20 $ \\pm $ 5 and 7 $\\Omega$m":
+                "128<math>\\times</math>128 pixels, 20 <math>\\pm</math> 5"
+                " and 7 <math>\\Omega</math>m",
+            "CO$_2$, 10$^{-3}$, 10 $ ^3 $ and m$_{a b}$":
+                "CO<math>_2</math>, 10<math>^{-3}</math>,"
+                " 10 <math>^3</math> and m<math>_{a b}</math>",
+            "The $n$th of all $N$s and $a+b$.":
+                "The <math>n</math>th of all <math>N</math>s and"
+                " <math>a+b</math>.",
+            "$ m_{\\text{dry rye flour}} / m $, $ \\cos kx $ and $0.5$":
+                "<math>m_{\\text{dry rye flour}} / m</math>,"
+                " <math>\\cos kx</math> and <math>0.5</math>",
+            "_$a + b$_, _the $ b $_ and __$ c = 5 $__":
+                "<em><math>a + b</math></em>, <em>the <math>b</math></em> and"
+                " <strong><math>c = 5</math></strong>",
+            "$\\$5 x$ and $$a$$, $$ b \\$ $$.":
+                "<math>\\$5 x</math> and <math>a</math>,"
+                " <math>b \\$</math>.",
+            "It is \\(a =\nb\\), not \\[c =\nd\\], and 5\\( < \\)6.":
+                "It is <math>a =\nb</math>, not <math>c =\nd</math>, and"
+                " 5<math><</math>6.",
+        })
+
+    def test_prices_and_other_dollar_signs_stay(self) -> None:
+        self.check_unchanged([
+            "Between $5 and $10, or $5/day or $30/week",
+            "Between $ 5 and $ 10, and $ 3, $ 4",
+            "It is 5 $ or 6 $ per bag, or 2.25 $, 11 $.",
+            "US$ 5 or US$ 6, and A$5 or A$6.", "In US$, NZ$ and A$.",
+            "From 10$-20$, or 30$.",
+            "It is $5 plus 10 \\% of $6.",
+            "So $ 5 = 4 euros and $ 6 = 5 euros.",
+            "The $ sign and the $ symbol, in $ per month and in $ per year",
+            "Priset i $ \u00e5r fr\u00e5n $ nu",
+            "A $$ or $ place", "A $ or $$ place",
+            "Run $ cd oven and then $ make bread.", "$ ls\n$ make",
+            "Price ($)/cost ($), and $/kg\u2013$/t",
+            "Cells $A$1 and $B$2, $HOME$USER", "Use $ or $HOME here.",
+            "Names: ${A}/${B}, $_a/$_B, $_GET, $_POST and $_ENV",
+            "In R, rye$a$b and rye$a_1$b.",
+            "case \"$_a\" in b) c=\"$(d)\"", "Type \"$\" or \"$\", '$' or '$'",
+            "\u201c$\u201d or \u201c$\u201d, \u201e$\u201c or \u201e$\u201c",
+            "Write \\$ x \\$ or \\$x$, or $$$ x $$$.",
+            "He says so \\[1\\], and she does \\[2, 3\\].",
+        ])
+        self.check_shown({
+            "It is $ 1,250.50 for $ x $ days.":
+                "It is $ 1,250.50 for <math>x</math> days.",
+            "It costs $5 if $n$ is 3.":
+                "It costs $5 if <math>n</math> is 3.",
+            "So $ and \\(a\\) in $ differ.":
+                "So $ and <math>a</math> in $ differ.",
+            "A \\( or \\(a\\), a \\[ or \\[b\\]":
+                "A \\( or <math>a</math>, a \\[ or <math>b</math>",
+        })
 
 
 if __name__ == "__main__":
