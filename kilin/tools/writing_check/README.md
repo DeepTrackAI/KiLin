@@ -119,7 +119,10 @@ A definition is "long form (ACR)" or "ACR (long form)". The first letters of
 the long form have to give the acronym, where parts of a word with a hyphen can
 count and small words such as "of" can be skipped; or its letters stand in this
 order inside the words, as in "multilayer perceptron (MLP)". The abstract is
-checked on its own, because journals expect that it defines its acronyms again.
+checked on its own, because journals expect that the text defines its acronyms
+again. It is the section with this title, if it has at most 500 words: in a PDF,
+it can go on into the text. Otherwise it is the first paragraph of at least 40
+words behind the heading, a line or a word "Abstract".
 Captions are not checked for acronyms, and lists of references neither: the
 initials of authors look like acronyms. A list is found by its heading or by its
 numbered entries, and ends at the latest with its section. Addresses, file names

@@ -130,6 +130,54 @@ class TestChecks(unittest.TestCase):
         self.assertNotIn(3, lines)
         self.assertIn(6, lines)
 
+    def test_abstract_without_a_section_is_read_on_its_own(self) -> None:
+        # The text has to define its acronyms again: only its second
+        # definition is one too many.
+        about = ("The side-scan sonar (SSS) found nine nets in the three bays "
+                 "that the boat could visit before the storm came. The divers "
+                 "found two more, which were too small for it. All of them "
+                 "were lifted in a week, and the harbour keeps them for a "
+                 "year.")
+        text = ("The side-scan sonar (SSS) is towed.\n\n"
+                "Nobody tows the side-scan sonar (SSS) in winter.\n")
+        for name, whole in (
+            ("bold.tex", "\\begin{document}\n\\textbf{Abstract}\n\n"
+                         f"{about}\n\n\\section{{Introduction}}\n{text}"
+                         "\\end{document}\n"),
+            ("bold.md", f"**Abstract**\n\n{about}\n\n# Nets\n\n{text}"),
+            ("plain.txt", f"Abstract: {about}\n\n{text}"),
+        ):
+            with self.subTest(name=name):
+                findings, _, _ = check_document(
+                    read_document(Path(name), whole))
+                lines = whole.split("\n")
+                self.assertEqual(
+                    [(lines[f.line - 1][:6], f.original, f.suggestion)
+                     for f in findings if f.check == "acronym"],
+                    [("Nobody", "side-scan sonar (SSS)", "SSS")])
+
+    def test_abstract_can_have_several_paragraphs(self) -> None:
+        findings, _, _ = check_document(read_document(Path("a.md"), (
+            "# Nets\n\n## Abstract\n\nAim. The ROV " + "looks for nets " * 15
+            + "in a bay.\n\nResults. A remotely operated vehicle (ROV) found "
+            "nine nets.\n\n## Nets\n\nA remotely operated vehicle (ROV) "
+            "dives.\n"
+        )))
+        self.assertEqual(
+            [(f.line, f.reason) for f in findings if f.check == "acronym"],
+            [(5, "ROV is used before its definition (line 7); define it "
+              "here.")])
+
+    def test_abstract_does_not_go_on_into_the_text(self) -> None:
+        # A PDF can lose the heading of the introduction. The section
+        # "Abstract" then has all text up to the next heading.
+        about = ("The side-scan sonar (SSS) found nine nets. " + "Nets " * 40)
+        filler = "The boat went out again on the next day. " * 20
+        text = (f"# Nets\n\n## Abstract\n\n{about}\n\nThe side-scan sonar "
+                f"(SSS) is towed. {filler}\n\n{filler}\n\n{filler}\n")
+        findings, _, _ = check_document(read_document(Path("a.md"), text))
+        self.assertEqual([f for f in findings if f.check == "acronym"], [])
+
     def test_initials(self) -> None:
         for words, short, expected in (
             ("rate of change", "ROC", True),

@@ -77,6 +77,7 @@ from typing import Final
 from kilin.tools._shared.references import reference_lines
 from . import _configuration as _config
 from ._document import Document, Paragraph
+from ._scope import Scope, _abstract_scope
 from .languages import DOCUMENTS as _PAPER, MESSAGES as _WORDS
 
 __all__ = [
@@ -114,6 +115,9 @@ _REPEATED: Final[re.Pattern[str]] = re.compile(
 # A caption is often a list of panels or phrases ("a The model; b The
 # fit"), so the length rule counts each part between ".", ";" and ":".
 _CAPTION_PART: Final[re.Pattern[str]] = re.compile(r"(?<=[.;:])\s+")
+# More words than an abstract has. A section "Abstract" with more goes on
+# into the text, because the heading behind it was not recognized.
+_ABSTRACT_WORDS_MAX: Final[int] = 500
 # Words shown at the start of a long sentence in its finding.
 _SENTENCE_START_WORDS: Final[int] = 8
 
@@ -280,16 +284,25 @@ def _abstract_paragraphs(document: Document) -> frozenset[int]:
     Returns
     -------
     frozenset[int]
-        Paragraph indices in a section titled "Abstract".
+        Paragraph indices in a section titled "Abstract". Without such a
+        section, or if it is too long for an abstract, the paragraph that
+        "check the abstract" means.
 
     """
 
-    return frozenset(
+    found = frozenset(
         index for index, paragraph in enumerate(document.paragraphs)
         if paragraph.section is not None
         and document.sections[paragraph.section].title.casefold()
         == _PAPER.ABSTRACT
     )
+    words = sum(
+        len(document.paragraphs[index].text.split()) for index in found
+    )
+    if 0 < words <= _ABSTRACT_WORDS_MAX:
+        return found
+    scope = _abstract_scope(document)
+    return frozenset(scope.paragraphs if isinstance(scope, Scope) else ())
 
 
 def _reference_paragraphs(document: Document) -> frozenset[int]:
