@@ -76,6 +76,19 @@ class TestWhatBelongsToAnItem(MarkdownFixture):
                 "<li>-3 degrees</li></ul>",
         })
 
+    def test_item_has_a_box_to_tick(self) -> None:
+        self.check_shown({
+            "- [ ] Mix\n- [x] Bake:\n  - [X] rye\n- Eat":
+                "<ul><li task>\u2610 Mix</li><li task>\u2611 Bake:"
+                "<ul><li task>\u2611 rye</li></ul></li><li>Eat</li></ul>",
+            "1. [x] **Mix**":
+                "<ol><li task>\u2611 <strong>Mix</strong></li></ol>",
+            "- [1] says so\n- [x]\n- [ ]y\n- Is [x] set?":
+                "<ul><li>[1] says so</li><li>[x]</li><li>[ ]y</li>"
+                "<li>Is [x] set?</li></ul>",
+            "[x] Mix": "[x] Mix",
+        })
+
     def test_citations_are_linked_in_their_order(self) -> None:
         self.check_shown({
             "- Rye [1].\n  - It grows [2, 3]\n  > Fast [4]":

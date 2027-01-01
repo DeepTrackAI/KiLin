@@ -5889,6 +5889,11 @@ function markdownItemEnd(lines, index, width) {
  * @param depth How many lists and quotes are around it.
  */
 function fillMarkdownItem(item, lines, linkCitation, depth) {
+  const [box, done] = lines[0].match(/^\[([ xX])\]\s+/) ?? [""];
+  if (box) {
+    item.className = "task";
+    lines[0] = (done === " " ? "\u2610 " : "\u2611 ") + lines[0].slice(box.length);
+  }
   // An item can begin with code, maths or a heading. "# x" is a comment of
   // code there, and "> 5" a comparison.
   const isBlock = [MARKDOWN_FENCE, MARKDOWN_MATH, /^#{2,6}\s/].some((pattern) => pattern.test(lines[0]));
