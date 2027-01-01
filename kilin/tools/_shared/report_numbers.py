@@ -18,7 +18,8 @@ Key Features
 
     Whole numbers up to ten count parts of the text itself ("three
     solutions") and are left alone, unless they are percentages. So are
-    passage citations, list numbers and digits inside a name.
+    passage citations, list numbers, digits inside a name, and the 100 in
+    the formula of a percentage ("(a - b) / a × 100").
 
 Module Structure
 ----------------
@@ -68,13 +69,17 @@ _NUMBER: Final[re.Pattern[str]] = re.compile(r"(?<![\w.,])\d+(?:[.,]\d+)*")
 _SPACED: Final[re.Pattern[str]] = re.compile(
     r"(?<![\w.,])\d{1,3}(?:[ \u00a0\u2009\u202f]\d{3})+(?![\d.,]?\d)"
 )
+# A multiplication sign, also one of LaTeX.
+_TIMES: Final[str] = r"(?:\u00d7|\\times|\\cdot|[*\u22c5\u00b7])"
 # Numbers that say where something stands, and exponents: the text of a PDF
-# often has 1021 for ten to the power of 21.
+# often has 1021 for ten to the power of 21. Also the 100 that makes a
+# percentage of a share. With a word behind it, it is a value: "3 × 100 ml".
 _NOT_COMPARED: Final[re.Pattern[str]] = re.compile(
     r"\[\s*\d+(?:\s*[,;\u2013\u2014-]\s*\d+)*\s*\]"
     r"|\^\{?\s*[+\u2212-]?\s*\d+\}?|<sup>[^<]*</sup>"
     rf"|{_CITATIONS.NAMED_PLACE}"
-    r"|^[ \t]*(?:[-*\u2022][ \t]+)?\d+[.)](?=[ \t])",
+    r"|^[ \t]*(?:[-*\u2022][ \t]+)?\d+[.)](?=[ \t])"
+    rf"|{_TIMES}\s*100(?!\s*(?:\w|{_TIMES})|[.,]\d)",
     re.I | re.M,
 )
 _RAISED: Final[re.Pattern[str]] = re.compile(

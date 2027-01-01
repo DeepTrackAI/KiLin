@@ -147,7 +147,8 @@ because the report was too long, is not named.
 A number counts as known if the document has it as a word, rounded to at least
 two digits, as a share or a percentage, or in a unit 1,000 times larger or
 smaller. Whole numbers up to ten, passage citations, list numbers and exponents
-are not checked.
+are not checked, and neither is the 100 in the formula of a percentage, such as
+"(a - b) / a × 100". In "3 × 100 ml" it is checked.
 
 What this does not do: a correct value that the model calculated itself, such
 as a difference, is named as well, and an invented statement without a number
