@@ -54,11 +54,10 @@ from __future__ import annotations
 
 from collections.abc import Callable, Collection, Sequence
 from dataclasses import dataclass
+from functools import cached_property
 import re
 from typing import Final
 
-from kilin._citation_text import remove_history_citations
-from kilin._model_completion import strip_thinking
 from kilin.about_chat import OTHER_CHATS, THIS_CHAT
 from kilin.languages import MESSAGES
 
@@ -81,13 +80,16 @@ _BLOCK: Final[re.Pattern[str]] = re.compile(
 _STRONG: Final[float] = 1.5
 _GOES_ON: Final[float] = 1.4
 _SAME_VALUE: Final[float] = 1.3
-_WORD: Final[re.Pattern[str]] = re.compile(r"[^\W_]+(?:[-.,][^\W_]+)*")
+# "C++" and "C#" are names, and the "C" of "20 \u00b0C" is none.
+_WORD: Final[re.Pattern[str]] = re.compile(
+    r"(?<!\u00b0)[^\W_]+(?:[-.,][^\W_]+)*(?:\+\+|#)?")
+_SENTENCE: Final[re.Pattern[str]] = re.compile(r"(?<=[.!?])\s+|\n+")
 _VALUE: Final[re.Pattern[str]] = re.compile(
     r"\d+(?:[.,]\d+)?\s?(?:nm|\u00b5m|um|mm|cm|m|ms|s|min|h|mw|w|hz|khz|kb"
     r"|mb|gb|ml|l|mg|g|kg|\u00b0\s?c|k|%|x|\u00d7)(?![\w])", re.I)
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True)
 class SavedTurn:
     """One saved question with its answer.
 
@@ -100,7 +102,7 @@ class SavedTurn:
     question: str
         The user's message.
     answer: str
-        KíLín's answer.
+        KíLín's answer, without the numbers of its citations.
     result: str
         Sentence that was saved with the answer. Empty if it only repeats the
         question.
@@ -124,6 +126,33 @@ class SavedTurn:
     related: tuple[int, ...] = ()
     timestamp: str = ""
     told: bool = False
+
+    @cached_property
+    def asked(self) -> frozenset[str]:
+        """Collect the words of the message, once for all topics.
+
+        Returns
+        -------
+        frozenset[str]
+            The words in all their forms.
+
+        """
+
+        return _words(self.question)
+
+    @cached_property
+    def answered(self) -> frozenset[str]:
+        """Collect the words of the answer, once for all topics.
+
+        Returns
+        -------
+        frozenset[str]
+            The words in all their forms. None of an incomplete answer.
+
+        """
+
+        return (_words(self.answer) | _words(self.result)
+                if self.complete else frozenset())
 
 
 @dataclass(frozen=True, slots=True)
@@ -150,6 +179,28 @@ class SavedChat:
     left_out: tuple[str, ...] = ()
 
 
+def _without_e(word: str) -> str:
+    """Take the last "e" from a word if nothing else can be meant then.
+
+    Parameters
+    ----------
+    word: str
+        Word in small letters.
+
+    Returns
+    -------
+    str
+        "measur" for "measure", as in "measuring", and "box" for "boxe",
+        which is left of "boxes". A short word such as "note" or "time" stays
+        as it is, because "not" and "Tim" are others.
+
+    """
+
+    return word[:-1] if word.endswith("e") and (
+        len(word) > 5 or len(word) > 3
+        and word.endswith(("se", "xe", "oe", "che", "she"))) else word
+
+
 def _stem(word: str) -> str:
     """Take the plural ending from a word.
 
@@ -166,13 +217,49 @@ def _stem(word: str) -> str:
 
     """
 
+    if len(word) > 2 and word.endswith("s") and word[:-1].isupper():
+        # "GPUs". A "bus" is one thing, and "Cs" is an element.
+        return word[:-1].lower()
     word = word.lower()
-    if word.endswith("ies") and len(word) > 5:
-        return word[:-3] + "y"
+    if word.endswith(("ies", "ie")):
+        # "studies", "movies" and "movie".
+        return word[:word.rindex("i")] + "y"
     if (word.endswith("s") and len(word) > 3 and word not in _WORDS.ONE_WITH_S
             and not word.endswith(("ss", "us", "is"))):
         word = word[:-1]
-    return word[:-1] if word.endswith("e") and len(word) > 3 else word
+    return _without_e(word)
+
+
+def _forms(stem: str) -> tuple[str, ...]:
+    """Return a word as it is and without the ending of another form.
+
+    Parameters
+    ----------
+    stem: str
+        Word without its plural ending.
+
+    Returns
+    -------
+    tuple[str, ...]
+        The word, and what is left without "ing", "ed" and the like, such as
+        "heat" for "heating" and "code" for "coding". Two words with a common
+        form are the same.
+
+    """
+
+    forms = [stem]
+    if stem not in _WORDS.OWN_WORDS:
+        for ending, left in _WORDS.ENDINGS.items():
+            base = stem.removesuffix(ending)
+            if left <= len(base) < len(stem):
+                forms.append(base[:-1] + "y" if base.endswith("i")
+                             else _without_e(base))
+                if len(base) < 5:
+                    forms.append(base + "e")
+                if base[-1] == base[-2]:
+                    # "cutting" and "cut", but also "calling" and "call".
+                    forms.append(base[:-1])
+    return tuple(forms)
 
 
 def _words(text: str) -> frozenset[str]:
@@ -186,12 +273,14 @@ def _words(text: str) -> frozenset[str]:
     Returns
     -------
     frozenset[str]
-        Words without plural endings. Single letters are left out.
+        Words without plural endings, in all their forms. Single small
+        letters are left out.
 
     """
 
-    return frozenset(_stem(word) for word in _WORD.findall(text)
-                     if len(word) > 1 or word.isdigit())
+    stems = {_stem(word) for word in _WORD.findall(text)
+             if len(word) > 1 or word.isdigit() or word.isupper()}
+    return frozenset(form for stem in stems for form in _forms(stem))
 
 
 def _topic_stems(topic: str) -> tuple[str, ...]:
@@ -205,14 +294,16 @@ def _topic_stems(topic: str) -> tuple[str, ...]:
     Returns
     -------
     tuple[str, ...]
-        Words without plural endings; without units and small words, unless
-        nothing else is left.
+        Words without plural endings; without units and small words, and then
+        without single digits, unless nothing else is left.
 
     """
 
     stems = tuple(_stem(word) for word in _WORD.findall(topic))
-    return tuple(
+    stems = tuple(
         stem for stem in stems if not _WORDS.SMALL.fullmatch(stem)) or stems
+    return tuple(
+        stem for stem in stems if len(stem) > 1 or not stem.isdigit()) or stems
 
 
 def _is_named(stem: str, words: Collection[str]) -> bool:
@@ -228,14 +319,16 @@ def _is_named(stem: str, words: Collection[str]) -> bool:
     Returns
     -------
     bool
-        True for the word itself. A longer one also counts with another
-        ending, as in "bleach" and "bleaching".
+        True for the word itself and for another form of it, as in "heating"
+        and "heat". A longer one also counts with any other ending, as in
+        "bleach" and "bleachers".
 
     """
 
-    begin = stem[:max(min(5, len(stem)), len(stem) - 2)]
-    return stem in words or len(stem) >= 4 and any(
-        word.startswith(begin) for word in words)
+    begin = stem[:max(5, len(stem) - 2)]
+    return any(form in words for form in _forms(stem)) or (
+        len(stem.removesuffix("e")) >= 4
+        and any(word.startswith(begin) for word in words))
 
 
 def _cut(text: str) -> str:
@@ -313,6 +406,29 @@ def _enough(stems: Sequence[str]) -> float:
     return 0.34 if len(stems) >= 3 else 0.5
 
 
+def _about(text: str, stems: Sequence[str]) -> str:
+    """Take the sentences of an answer that name a topic.
+
+    Parameters
+    ----------
+    text: str
+        Answer to a question about the topic.
+    stems: Sequence[str]
+        Words of the topic.
+
+    Returns
+    -------
+    str
+        These sentences, or the whole answer if none of them names it, as in
+        "At most 25 ms."
+
+    """
+
+    return " ".join(
+        sentence for sentence in _SENTENCE.split(text)
+        if _share(stems, _words(sentence)) >= _enough(stems)) or text
+
+
 def _score(turn: SavedTurn, stems: Sequence[str]) -> float:
     """Tell how much a turn is about a topic.
 
@@ -332,9 +448,8 @@ def _score(turn: SavedTurn, stems: Sequence[str]) -> float:
 
     """
 
-    asked = _share(stems, _words(turn.question))
-    answered = _share(stems, _words(turn.answer) | _words(turn.result)
-                      if turn.complete else frozenset())
+    asked = _share(stems, turn.asked)
+    answered = _share(stems, turn.answered)
     return (3 * asked + answered
             if max(asked, answered) >= _enough(stems) else 0.0)
 
@@ -365,7 +480,8 @@ def _points(turns: Sequence[SavedTurn], topic: str) -> dict[int, float]:
     strong = {number for number, score in points.items() if score >= _STRONG}
     first = min(strong, default=None)
     values = frozenset().union(*(
-        _values(turn.answer) for turn in turns if turn.number in strong))
+        _values(_about(turn.answer, stems))
+        for turn in turns if turn.number in strong))
     for turn in turns:
         if turn.number in points:
             continue
@@ -545,18 +661,17 @@ def answer_of(turn: SavedTurn) -> str:
     Returns
     -------
     str
-        The answer without its citations, up to 600 characters. For a longer
-        one, and for one with a table, a title or the like, the sentence that
-        was saved with it. That is also all there is below something that the
-        user told. Empty without such a sentence.
+        The answer, up to 600 characters. For a longer one, and for one with
+        a table, a title or the like, the sentence that was saved with it.
+        That is also all there is below something that the user told. Empty
+        without such a sentence.
 
     """
 
     if turn.told or not turn.result:
         return turn.result
-    answer = remove_history_citations(strip_thinking(turn.answer)).strip()
-    return (answer if len(answer) <= _LONGEST and not _BLOCK.search(answer)
-            else turn.result)
+    return (turn.answer if len(turn.answer) <= _LONGEST
+            and not _BLOCK.search(turn.answer) else turn.result)
 
 
 def passage_about(text: str, topic: str) -> str:
@@ -584,7 +699,7 @@ def passage_about(text: str, topic: str) -> str:
     stems = _topic_stems(topic)
     named = next((
         word.start() for word in _WORD.finditer(text)
-        if any(_is_named(stem, (_stem(word[0]),)) for stem in stems)
+        if any(_is_named(stem, _forms(_stem(word[0]))) for stem in stems)
     ), 0)
     if named < _LONGEST * 0.9:
         return _cut(text[:_LONGEST]) + " \u2026"

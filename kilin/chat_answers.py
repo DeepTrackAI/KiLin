@@ -57,6 +57,8 @@ from pathlib import Path
 import re
 from typing import Final, TypeVar
 
+from kilin._citation_text import remove_history_citations
+from kilin._model_completion import strip_thinking
 from kilin.about_chat import (
     COVERED, DECIDED, OPEN, OTHER_CHATS, PROJECT, REMEMBERED, SUMMARY,
     THIS_CHAT, TOPIC, ChatQuestion, about_chat, topic_words,
@@ -294,6 +296,25 @@ def _is_about_the_chat(question: str) -> bool:
             or _WORDS.RECALLS_IT.search(question) is not None)
 
 
+def _plain(answer: str) -> str:
+    """Return the text of an answer alone.
+
+    Parameters
+    ----------
+    answer: str
+        Saved answer.
+
+    Returns
+    -------
+    str
+        The answer without the numbers of its citations and without thinking
+        text. They say nothing about a topic.
+
+    """
+
+    return remove_history_citations(strip_thinking(answer)).strip()
+
+
 def _saved_chat(
     conversation_id: str, name: str, turns: Sequence[object],
     ratings: FeedbackSnapshot, remembered: RememberedSnapshot,
@@ -339,7 +360,7 @@ def _saved_chat(
         turn = saved[entry.number - 1]
         quotable.append(SavedTurn(
             entry.number, entry.turn_uuid, entry.question,
-            answer=turn["answer"],
+            answer=_plain(turn["answer"]),
             # Of a note, only what a file says is not in the message.
             result=entry.result.removeprefix(f"{_TEXTS.NOTED}.").strip()
             if entry.told else entry.result,
@@ -352,7 +373,7 @@ def _saved_chat(
     return SavedChat(
         conversation_id, name,
         tuple(sorted(quotable, key=lambda turn: turn.number)),
-        (*(f"{turn['question']}\n{turn['answer']}"
+        (*(f"{turn['question']}\n{_plain(turn['answer'])}"
            for number, turn in enumerate(saved, 1)
            if number not in numbers
            and not _is_about_the_chat(turn["question"])),

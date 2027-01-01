@@ -133,8 +133,10 @@ documents say. `ask()` answers them with the saved turns, before the routing:
   more than 600 characters, or with a table, a title, code or a quote, only the sentence
   that was saved with it is shown, and below a statement of the user only what a file
   says about it. `choose_turns()` in `kilin/topic_turns.py` finds the turns by the words
-  of the topic, by the relations that the routing saved, and by values that the user went
-  on with. The words of an incomplete answer do not count.
+  of the topic, also in another form ("heating" and "heat"), by the relations that the
+  routing saved, and by values that stand with the topic in an answer and that the user
+  went on with. The words of an incomplete answer and the numbers of citations do not
+  count.
 - **What the user told later** follows as a list if something that the user
   [only told](answering_pipeline.md#what-the-user-only-tells) is quoted: "No, we take the
   big one after all." changes it without naming the topic. These are all later statements

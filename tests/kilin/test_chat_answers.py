@@ -333,6 +333,31 @@ class TestQuotes(ChatAnswerFixture):
             "Did we discuss the size of the field of view or the cost?",
             "Code").references, ())
 
+    def test_other_forms_of_a_word_and_names_of_one_letter(self) -> None:
+        """Nobody must hear that a topic did not come up if it did."""
+        self._save("Work", [
+            _turn(1, "We don't heat in winter.", "Noted."),
+            _turn(2, "We do the statistics in R, the rest in C++.", "Noted."),
+            _turn(3, "How warm is it?", "It has 5 \u00b0C at noon [2]."),
+            _turn(4, "Is it dry?", "Yes [2]."),
+            _turn(5, "Is it cold?", "No [2].")])
+        FeedbackStore(self.root).update(
+            "conversation_Work", _uuid(4), "assistant", saved=False,
+            reaction="disliked")
+        for topic, numbers, missing in (
+            ("heating", (1,), ""), ("R", (2,), ""), ("C++", (2,), ""),
+            ("C# or R", (2,), "C#"), ("C", (), "C"),
+            ("5 \u00b0C", (3,), ""), ("8 \u00b0C", (), "8 \u00b0C"),
+            # The number of a citation is no word of an answer.
+            ("option 2", (), "option 2"),
+        ):
+            with self.subTest(topic=topic):
+                answer = self._answer(f"Did we talk about {topic}?", "Work")
+                self.assertEqual(answer.numbers, numbers)
+                self.assertEqual(
+                    f"\u201c{missing}\u201d did not" in answer.text,
+                    bool(missing))
+
     def test_one_topic_with_and(self) -> None:
         """Do not divide what stands like this in the chat."""
         self._save("Paint", [
@@ -357,7 +382,7 @@ class TestBelowTheQuotes(ChatAnswerFixture):
             1, "Which lasers are there?", answer, sentence)])
         text = self._answer("What did we say about the laser?", "Laser").text
         return text.split("> Which lasers are there?\n\n")[1].split(
-            "*These are quotes")[0].strip()
+            "*These are quotes")[0].removesuffix("\n\n")
 
     def test_short_answer_in_full(self) -> None:
         for answer, below in (
@@ -365,7 +390,7 @@ class TestBelowTheQuotes(ChatAnswerFixture):
              "488 nm and 532 nm. Both are new."),
             ("There are two:\n\n- 488 nm [1]\n- **532 nm** [1]",
              "There are two:\n\n- 488 nm\n- **532 nm**"),
-            ("<think>Two?</think>Two of them.", "Two of them."),
+            ("<think>Two?</think>[1] Two of them.", "Two of them."),
             ("a" * 600, "a" * 600), ("a" * 601, "A sentence."),
             # Only what stands in the answer without its citations counts.
             ("a" * 599 + " [1].", "a" * 599 + "."),

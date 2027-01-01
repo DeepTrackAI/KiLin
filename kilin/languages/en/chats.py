@@ -5,7 +5,7 @@ Key Features
 - Title of a chat, from the reply of the model or from the first question.
 - Questions among the messages, for the outline.
 - Answers that say that the documents do not state something.
-- Words with an "s" at their end, and words that nearly every turn has.
+- Endings of words, and words that nearly every turn has.
 
 Module Structure
 ----------------
@@ -26,8 +26,8 @@ import re
 from typing import Final
 
 __all__ = [
-    "ABOUT_ME", "ASKS", "HELP_ME", "NOT_STATED", "ONE_WITH_S", "SMALL",
-    "TITLE_LABEL", "UNDERSTANDING", "WHAT_IS",
+    "ABOUT_ME", "ASKS", "ENDINGS", "HELP_ME", "NOT_STATED", "ONE_WITH_S",
+    "OWN_WORDS", "SMALL", "TITLE_LABEL", "UNDERSTANDING", "WHAT_IS",
 ]
 
 # A model that was asked for a title can write "Title: Random forests".
@@ -78,6 +78,17 @@ NOT_STATED: Final[re.Pattern[str]] = re.compile(
 # One thing, although the word ends with "s".
 ONE_WITH_S: Final[frozenset[str]] = frozenset((
     "atlas", "bias", "canvas", "chaos", "gas", "lens",
+))
+# Endings of other forms of a word, as in "mix" and "mixing" or "observe" and
+# "observation", and how many letters have to be left without them.
+ENDINGS: Final[dict[str, int]] = {
+    "ing": 3, "ed": 3, "ment": 3, "ness": 3, "ity": 3, "ion": 5, "ation": 5,
+}
+# Words of their own, although "even" or "found" would be left.
+OWN_WORDS: Final[frozenset[str]] = frozenset((
+    "based", "basement", "casing", "comment", "evening", "exception",
+    "finding", "foundation", "meaning", "outing", "priority", "projection",
+    "publication", "setting", "specification",
 ))
 # Units and small words, which would match nearly every turn.
 SMALL: Final[re.Pattern[str]] = re.compile(

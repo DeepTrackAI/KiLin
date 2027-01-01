@@ -86,9 +86,9 @@ _QUOTED: Final[re.Pattern[str]] = re.compile(
     r"|(?<!\w)['\u2018][^'\u2019]*(?:\w['\u2019]\w[^'\u2019]*)*"
     r"['\u2019](?!\w)")
 # A word of a topic. Names and numbers such as "load_constants", "20-fold",
-# "Node.js", "2.5" and "1,200" are one.
+# "Node.js", "C++", "2.5", "1,200" and "\u00b0C" are one.
 _WORD: Final[re.Pattern[str]] = re.compile(
-    r"[^\W_]+(?:(?:[-'.]|_+|(?<=\d),(?=\d))[^\W_]+)*")
+    r"\u00b0?[^\W_]+(?:(?:[-'.]|_+|(?<=\d),(?=\d))[^\W_]+)*(?:\+\+|#)?")
 _SENTENCE: Final[re.Pattern[str]] = re.compile(
     r"(?<=[.!?])\s+(?=[A-Z\u00c0-\u00de0-9\"'\u201c(\[])")
 
