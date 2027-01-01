@@ -43,9 +43,11 @@ function short(node) {
   const end = ["br", "hr"].includes(tag) ? "" : `</${tag}>`;
   return `<${open}>${inside}${end}`;
 }
-function shown(text) {
+const cite = (marker) => Object.assign(new Node("cite"),
+  { textContent: marker });
+function shown(text, cited) {
   const host = new Node("div");
-  renderMarkdown(host, text);
+  renderMarkdown(host, text, cited ? cite : null);
   const [first, ...others] = host.children;
   return short(first?.tag === "p" && !others.length
     ? Object.assign(first, { tag: "div" }) : host);
@@ -72,13 +74,18 @@ def markdown_renderer() -> str:
 class MarkdownFixture(unittest.TestCase):
     """Compare what the page makes of Markdown with short HTML."""
 
-    def check_shown(self, cases: dict[str, str]) -> None:
+    def check_shown(
+        self, cases: dict[str, str], *, cited: bool = False,
+    ) -> None:
         """Show texts, and compare each with what is expected.
 
         Parameters
         ----------
         cases: dict[str, str]
             Text → short HTML, as the docstring of this module describes it.
+        cited: bool, optional
+            Whether citations are links, ``<cite>[1]</cite>``. Defaults to
+            False.
 
         """
 
@@ -87,7 +94,7 @@ class MarkdownFixture(unittest.TestCase):
         result = run_node(
             PAGE_DOM + _SHORT_HTML + markdown_renderer()
             + f"console.log(JSON.stringify({json.dumps(list(cases))}"
-            ".map(shown)));")
+            f".map((text) => shown(text, {json.dumps(cited)}))));")
         self.assertEqual(result.returncode, 0, result.stderr)
         for text, found in zip(cases, json.loads(result.stdout)):
             with self.subTest(text=text):

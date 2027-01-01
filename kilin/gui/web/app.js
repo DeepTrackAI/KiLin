@@ -5707,6 +5707,9 @@ const MARKDOWN_NUMBER = /^\s{0,3}\d{1,3}[.)]\s+/;
 const MARKDOWN_MATH = /^\s*(?:\$\$(?!\$|.*\$\$\s*[^\s.,;:])|\\\[(?![\d\s,]+\\\]|.*\\\]\s*[^\s.,;:]))/;
 // The line under a table's header: dashes per column, colons for alignment.
 const MARKDOWN_TABLE_DIVIDER = /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/;
+// Lists and quotes deeper than this stay text, so that a reply that only
+// repeats a mark cannot stop the page.
+const MARKDOWN_DEPTH = 20;
 
 /**
  * Split one Markdown table row into its cell texts.
@@ -5852,6 +5855,92 @@ function outdent(lines, width) {
 }
 
 /**
+ * Find the end of a list item.
+ *
+ * What is indented belongs to it, also behind empty lines: more text, lists,
+ * code, tables and maths.
+ *
+ * @param lines All source lines, the first one without its mark.
+ * @param index Index of the first line of the item.
+ * @param width Number of spaces that the other lines have at least.
+ * @returns Index of the first line behind the item.
+ */
+function markdownItemEnd(lines, index, width) {
+  let end = index + 1;
+  for (let next = index; next < lines.length; next += 1) {
+    if (!lines[next].trim()) continue;
+    if (next > index && indentation(lines[next]) < width) break;
+    // Code and maths are whole, also if their other lines are less indented.
+    if (MARKDOWN_FENCE.test(lines[next])) {
+      const last = markdownFenceEnd(lines, next);
+      if (last < lines.length) next = last;
+    } else if (MARKDOWN_MATH.test(lines[next])) next = displayMaths(lines, next)?.end ?? next;
+    end = next + 1;
+  }
+  return end;
+}
+
+/**
+ * Build what stands in a list item: its text, and then anything below it.
+ *
+ * @param item Element of the item.
+ * @param lines Its lines, without the mark and its indentation.
+ * @param linkCitation As for renderMarkdown().
+ * @param depth How many lists and quotes are around it.
+ */
+function fillMarkdownItem(item, lines, linkCitation, depth) {
+  // An item can begin with code, maths or a heading. "# x" is a comment of
+  // code there, and "> 5" a comparison.
+  const isBlock = [MARKDOWN_FENCE, MARKDOWN_MATH, /^#{2,6}\s/].some((pattern) => pattern.test(lines[0]));
+  const end = isBlock ? 0 : markdownTextEnd(lines, 0);
+  appendInlineMarkdown(item, lines.slice(0, end).join("\n"), linkCitation);
+  renderMarkdown(item, lines.slice(end).join("\n"), linkCitation, depth);
+}
+
+/**
+ * Build a list, with everything that belongs to its items.
+ *
+ * The written numbers count. With "1." each time, the list counts on; a
+ * number that goes back begins another list.
+ *
+ * @param host Element that receives the list.
+ * @param lines All source lines.
+ * @param index Index of its first line.
+ * @param linkCitation As for renderMarkdown().
+ * @param depth How many lists and quotes are around its items.
+ * @returns Index of the first line behind the list.
+ */
+function appendMarkdownList(host, lines, index, linkCitation, depth) {
+  const pattern = MARKDOWN_NUMBER.test(lines[index]) ? MARKDOWN_NUMBER : MARKDOWN_BULLET;
+  const list = document.createElement(pattern === MARKDOWN_NUMBER ? "ol" : "ul");
+  const goesOn = (at) => at < lines.length && pattern.test(lines[at]) && !MARKDOWN_RULE.test(lines[at]);
+  // Bullets have no number, and nothing that is compared with NaN is true.
+  let written = parseInt(lines[index], 10), shown = written - 1;
+  if (shown) list.start = written;
+  while (goesOn(index)) {
+    const [mark] = lines[index].match(pattern);
+    const item = document.createElement("li");
+    const number = parseInt(mark, 10);
+    if (number < written) break;
+    if (number > shown + 1) item.value = number;
+    shown = Math.max(number, shown + 1);
+    written = number;
+    lines[index] = lines[index].slice(mark.length);
+    const end = markdownItemEnd(lines, index, indentation(mark) + 2);
+    const more = lines.slice(index + 1, end);
+    const width = indentation(more.find((line) => line.trim()) ?? "");
+    fillMarkdownItem(item, [lines[index], ...outdent(more, width)], linkCitation, depth);
+    list.append(item);
+    // Items with empty lines between them are one list.
+    index = end;
+    while (index < lines.length && !lines[index].trim()) index += 1;
+    if (index > end && goesOn(index)) list.className = "spaced";
+  }
+  host.append(list);
+  return index;
+}
+
+/**
  * Build LaTeX maths as MathML, which Qt WebEngine draws natively.
  *
  * KaTeX (``katex/katex.min.js``) writes the markup itself and runs
@@ -5879,16 +5968,18 @@ function mathNode(tex, source, display) {
 /**
  * Render model text as Markdown using DOM nodes only, never HTML parsing.
  *
- * Supports headings, paragraphs, bullet and numbered lists, block quotes,
- * fenced code, rules, tables, and inline bold, italics, code and explicit
- * line breaks. Plain text simply becomes paragraphs.
+ * Supports headings, paragraphs, lists with any of these in their items, block
+ * quotes, fenced code, rules, tables and display maths;
+ * appendInlineMarkdown() shows what stands inside a line. Plain text simply
+ * becomes paragraphs.
  *
  * @param host Element that receives the blocks.
  * @param text Model output without thinking text.
  * @param linkCitation Turns a "[1, 2]" marker into a node, or null to keep
  *   it as text; omit while streaming.
+ * @param depth How many lists and quotes are around the text.
  */
-function renderMarkdown(host, text, linkCitation = null) {
+function renderMarkdown(host, text, linkCitation = null, depth = 0) {
   const lines = String(text || "").replace(/\r\n?/g, "\n").split("\n");
   let index = 0;
   // Go on behind a block. Text in its last line is a paragraph of its own.
@@ -5969,33 +6060,18 @@ function renderMarkdown(host, text, linkCitation = null) {
       index += 1;
       continue;
     }
-    if (MARKDOWN_QUOTE.test(line)) {
+    if (depth < MARKDOWN_DEPTH && MARKDOWN_QUOTE.test(line)) {
       const quoted = [];
       while (index < lines.length && MARKDOWN_QUOTE.test(lines[index])) {
         quoted.push(lines[index++].replace(MARKDOWN_QUOTE, ""));
       }
       const quote = document.createElement("blockquote");
-      renderMarkdown(quote, quoted.join("\n"), linkCitation);
+      renderMarkdown(quote, quoted.join("\n"), linkCitation, depth + 1);
       host.append(quote);
       continue;
     }
-    const pattern = MARKDOWN_NUMBER.test(line) ? MARKDOWN_NUMBER
-      : MARKDOWN_BULLET.test(line) ? MARKDOWN_BULLET : null;
-    if (pattern) {
-      const list = document.createElement(pattern === MARKDOWN_NUMBER ? "ol" : "ul");
-      const start = line.match(/\d+/);
-      if (pattern === MARKDOWN_NUMBER && start && start[0] !== "1") list.start = Number(start[0]);
-      while (index < lines.length && pattern.test(lines[index])) {
-        let content = lines[index++].replace(pattern, "");
-        // Indented lines continue the item.
-        while (index < lines.length && /^\s{2,}\S/.test(lines[index]) && !isMarkdownBlockStart(lines[index])) {
-          content += `\n${lines[index++].trim()}`;
-        }
-        const item = document.createElement("li");
-        appendInlineMarkdown(item, content, linkCitation);
-        list.append(item);
-      }
-      host.append(list);
+    if (depth < MARKDOWN_DEPTH && (MARKDOWN_NUMBER.test(line) || MARKDOWN_BULLET.test(line))) {
+      index = appendMarkdownList(host, lines, index, linkCitation, depth + 1);
       continue;
     }
     const end = markdownTextEnd(lines, index);
