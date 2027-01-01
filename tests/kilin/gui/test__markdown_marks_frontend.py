@@ -13,6 +13,51 @@ underscores of italics and of a name.
 from tests.kilin.gui._markdown_support import MarkdownFixture
 
 
+class TestCodeInsideALine(MarkdownFixture):
+
+    def test_any_number_of_backticks_enclose_code(self) -> None:
+        self.check_shown({
+            "Run `bake --slow *.txt` and `$x$ [1]`.":
+                "Run <code>bake --slow *.txt</code> and"
+                " <code>$x$ [1]</code>.",
+            "Write ``a ` b`` or `` `a` `` to show some, not ``a``.":
+                "Write <code>a ` b</code> or <code>`a`</code> to show"
+                " some, not <code>a</code>.",
+            "A block begins with ` ``` ` or ```` ``` ````.":
+                "A block begins with <code>```</code> or <code>```</code>.",
+            "The word ```rye``` and ``` oat ```.":
+                "The word <code>rye</code> and <code>oat</code>.",
+            "Run `bake\n--slow` now.": "Run <code>bake\n--slow</code> now.",
+            "Begin with `- ` or ` x`, not with `  ` or ` rye `.":
+                "Begin with <code>- </code> or <code> x</code>, not with"
+                " <code>  </code> or <code>rye</code>.",
+            "\u7528`.env`, f(`x`) and with`bake.py`":
+                "\u7528<code>.env</code>, f(<code>x</code>) and"
+                " with<code>bake.py</code>",
+        })
+
+    def test_end_of_code_without_its_beginning_is_no_beginning(self) -> None:
+        self.check_shown({
+            f"\u2026 {end}`{sign} it calls `bake`.":
+                f"\u2026 {end}`{sign} it calls <code>bake</code>."
+            for end, sign in (
+                ("steam", ""), ("OVEN", ","), ("x2", "."), ("x\u2082", ";"),
+                ("f(x)", ":"), ("a[0]", "!"), ("{x}", "?"), ("f(g(x)", ")"))
+        })
+
+    def test_other_backticks_stay(self) -> None:
+        self.check_unchanged([
+            "At 59\u00b0 51` N and 59\u00b0 47` N",
+            "He calls it ``slow'' in ``Rye'' and ``Oat''",
+            "See ``Rye, ``Oat, and `Wheat", "Two ``loose` and three ```",
+            # An accent in LaTeX.
+            "Voil\\`a, l\\`a",
+        ])
+        self.check_shown({
+            "``Rye'' and `oat('')` (``Wheat'')":
+                "``Rye'' and <code>oat('')</code> (``Wheat'')"})
+
+
 class TestBoldItalicAndStruckText(MarkdownFixture):
 
     def test_marks_stand_inside_each_other(self) -> None:

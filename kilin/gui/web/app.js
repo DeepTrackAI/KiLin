@@ -5913,10 +5913,10 @@ function renderMarkdown(host, text, linkCitation = null) {
 }
 
 // What stands inside a line, each with its pattern. Where several fit, the
-// first one counts. markdownMark() looks at the marks again.
+// first one counts. isCode() and markdownMark() look at it again.
 const MARKDOWN_INLINE = {
-  // `x`.
-  code: /`[^`\n]+`/,
+  // `x`, or with more backticks around code that has some itself.
+  code: /(?<![\\`])(?<ticks>`+)(?!`)(?<inside>[^]+?)(?<!`)\k<ticks>(?!`)/,
   // $$x$$, \(x\), or $x$ with no space just inside, so that prices such as
   // "$5 and $10" stay text.
   maths: /\$\$[^$]+?\$\$|\\\(.+?\\\)|(?<![\\\w$])\$(?![\s$])[^$\n]*?[^\s\\$]\$(?![\w$])|(?<![\\\w$])\$[^\s$\\]\$(?![\w$])/,
@@ -5934,6 +5934,24 @@ const MARKDOWN_INLINE = {
 };
 const MARKDOWN_INLINE_PARTS = new RegExp(Object.entries(MARKDOWN_INLINE)
   .map(([name, pattern]) => `(?<${name}>${pattern.source})`).join("|"), "g");
+
+/**
+ * Tell code from backticks that mean something else.
+ *
+ * In LaTeX, ``x'' are quotation marks. Code between two backticks has a space
+ * at its ends only to keep them apart from its own. And a backtick behind a
+ * word, with a space or a full stop behind it, is an end: that of code whose
+ * beginning is cut off.
+ *
+ * @param inside What stands between the backticks.
+ * @param ticks The backticks before it.
+ * @param before Sign before them, if any.
+ * @returns Whether it is code.
+ */
+function isCode(inside, ticks, before = "") {
+  if (ticks === "``") return !inside.includes("''") && (inside === inside.trim() || inside.includes("`"));
+  return !(/[\p{Ll}\p{Lu}\p{N})\]}]/u.test(before) && /^[\s,.;:!?)]/.test(inside));
+}
 
 /**
  * Read stars, underscores or tildes: can marked text begin or end here?
@@ -6011,17 +6029,21 @@ function pairMarkdownMarks(parts) {
  */
 function appendInlineMarkdown(element, text, linkCitation) {
   const parts = [];
+  const pattern = new RegExp(MARKDOWN_INLINE_PARTS);
   let last = 0;
-  for (const match of text.matchAll(MARKDOWN_INLINE_PARTS)) {
+  for (let match = pattern.exec(text); match; match = pattern.exec(text)) {
     const [source] = match;
-    const { code, maths, link, citation, lineBreak, mark } = match.groups;
-    const end = match.index + source.length;
+    const { code, ticks, inside, maths, link, citation, lineBreak, mark } = match.groups;
     let before = text.slice(last, match.index);
     // "\*" means a star. "\_" stays as it is, because LaTeX needs it.
     let part = source === "\\*" ? "*" : source;
     if (code) {
+      if (!isCode(inside, ticks, text[match.index - 1])) {
+        pattern.lastIndex = match.index + 1;
+        continue;
+      }
       part = document.createElement("code");
-      part.textContent = code.slice(1, -1);
+      part.textContent = inside.replace(/^\s(.+)\s$/, "$1");
     } else if (maths) {
       const wrap = maths.startsWith("$$") ? 2 : maths.startsWith("\\(") ? 2 : 1;
       part = mathNode(maths.slice(wrap, -wrap).trim(), maths, false);
@@ -6053,10 +6075,10 @@ function appendInlineMarkdown(element, text, linkCitation) {
       // Recognize only the attribute-free break tag, never arbitrary HTML.
       part = document.createElement("br");
     } else if (mark) {
-      part = markdownMark(mark, text.slice(Math.max(0, match.index - 5), match.index), text.slice(end));
+      part = markdownMark(mark, text.slice(Math.max(0, match.index - 5), match.index), text.slice(pattern.lastIndex));
     }
     parts.push(before, part);
-    last = end;
+    last = pattern.lastIndex;
   }
   parts.push(text.slice(last));
   for (const part of pairMarkdownMarks(parts)) element.append(part);
