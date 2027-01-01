@@ -50,6 +50,7 @@ class Node {
       item.remove(); item.parent = this; this.children.push(item);
     }
   }
+  prepend(...items) { this.append(...items, ...this.children); }
   remove() {
     const { parent } = this;
     if (parent) parent.children = parent.children.filter((x) => x !== this);

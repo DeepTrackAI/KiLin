@@ -631,6 +631,8 @@ button:disabled { opacity: .62; cursor: default; }
 .answer-math math { font-family: "STIX Two Math", "Cambria Math", math; font-size: 1.08em; }
 .answer-math.display { overflow: auto hidden; margin: 12px 0; padding: 2px 0; text-align: center; }
 .answer-math.display math { display: block math; }
+/* No line ends between a formula and the letters or the comma beside it. */
+span.answer-math:has(math) { white-space: nowrap; }
 .answer-citation { margin-left: 1px; vertical-align: super; font-size: .75em; line-height: 0; }
 .answer-citation button { min-height: 0; padding: 0 1px; border: 0; border-radius: 0; color: var(--citation); background: none; font: inherit; line-height: normal; font-weight: 650; text-decoration: underline; }
 .answer-citation button:hover, .answer-citation button:focus-visible { color: var(--citation-hover); }

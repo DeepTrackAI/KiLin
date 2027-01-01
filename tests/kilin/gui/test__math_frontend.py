@@ -84,6 +84,7 @@ function element(tag) {
   return {
     tag, children: [], style: {}, className: "", html: "",
     append(...items) { this.children.push(...items); },
+    prepend(...items) { this.children.unshift(...items); },
     set textContent(value) { this.children = [String(value)]; },
     get textContent() {
       return this.children.map((child) => (
@@ -117,6 +118,13 @@ assert.match(found[0].html, /<msub>/);
 // Single-character maths, and maths beside a citation.
 found = inline("Let $x$ be fixed [1].");
 assert.equal(found.length, 1);
+// A letter beside a formula stands in its element, where no line ends. The
+// rest of the word holds on to this letter, if the language has spaces.
+found = inline("It is 5 $\\mu$m, the pre-$n$th, a $x$-ray; CO$_2$ at "
+  + "128$\\times$130. \u8bbe$v$\u4e3a\u8ddd\u79bb.");
+assert.deepEqual(found.map((node) => node.textContent),
+  ["m", "-t", "-", "O", "81", "\u8bbe\u4e3a"]);
+assert.ok(found.every((node) => /<math/.test(node.html)));
 // Prices and escaped dollars stay text; so does code.
 for (const text of [
   "It costs $5 and $10.", "From $5-$10 each.", "Cost: 5$ or 7$.",

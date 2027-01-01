@@ -25,9 +25,10 @@ _APP = Path(__file__).resolve().parents[3] / "kilin/gui/web/app.js"
 
 # An element as short HTML, and a text as the elements that the page makes.
 _SHORT_HTML = r"""
-const katex = { render(tex, node) {
+const katex = { render(tex, node, { displayMode }) {
   if (tex.includes("\\wrong")) throw new Error("no LaTeX");
-  Object.assign(node, { tag: "math", textContent: tex });
+  node.append(Object.assign(new Node(displayMode ? "math display" : "math"),
+    { textContent: tex }));
 } };
 function short(node) {
   if (node.tag === "#text") return node.textContent.replaceAll("<", "&lt;");
@@ -38,10 +39,10 @@ function short(node) {
     start: node.start, value: node.value, align: node.style.textAlign,
   }).filter(([, value]) => (value ?? "") !== "");
   const open = [
-    tag, node.className.replace(/answer-math ?|external-link/, ""), node.title,
+    tag, node.className.replace("external-link", ""), node.title,
     ...values.map((pair) => pair.join("=")),
   ].filter(Boolean).join(" ");
-  const end = ["br", "hr"].includes(tag) ? "" : `</${tag}>`;
+  const end = ["br", "hr"].includes(tag) ? "" : `</${tag.split(" ")[0]}>`;
   return `<${open}>${inside}${end}`;
 }
 const cite = (marker) => Object.assign(new Node("cite"),

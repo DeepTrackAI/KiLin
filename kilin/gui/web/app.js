@@ -6269,6 +6269,13 @@ function appendInlineMarkdown(element, text, linkCitation) {
         continue;
       }
       part = mathNode(tex.trim(), maths, false);
+      // No line ends between a formula and a letter beside it, as in 5 $\mu$m,
+      // the $n$th and CO$_2$. The other letters hold on to this one.
+      const [front] = before.match(/[\p{L}\p{N}-]?$/u), [behind] = after.match(/^[\p{L}\p{N}-]?/u);
+      part.prepend(front);
+      part.append(behind);
+      before = before.slice(0, before.length - front.length);
+      pattern.lastIndex += behind.length;
     } else if (link) {
       const [, label, address] = link.match(/^!?\[(.+)\]\((https:\/\/\S+?)(?:\s.*)?\)$/s);
       let url = null;
