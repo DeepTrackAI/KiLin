@@ -390,6 +390,10 @@
     },
     "mention_listing": {
       "description": "The sentences or files that mention or contain an exact word, name, or phrase, or whether, where, or how often it appears, in one paper or across the papers, including spelling variants such as 'COVID19' and 'COVID-19' ('give me a list of sentences in that paper mentioning MRI', 'how many sentences in that paper mention MRI?', 'does that paper mention MRI?', 'how many papers mention transfer learning?', 'check whether all the papers contain the phrase \"random forest\"', 'how many times does the Smith paper say MRI?'). Exhaustive and exact. Not when the sentences must match a meaning rather than a word (topic_listing), not for what a table, figure, or section of a paper lists (fact_finding), and not for sorting mentions into categories.",
+      "cues": [
+        "\\bhow\\s+(?:often|many\\s+times)\\b.*?\\b(?:mention|contain|say|write|find|use\\s+(?:the\\s+)?(?:word|term|phrase|name|expression)s?)s?\\s+(?:the\\s+)?(?:(?:word|term|phrase|name|expression)s?\\s+)?(?:\"[^\"\\n]+\"|“[^”\\n]+”|`[^`\\n]+`)",
+        "\\bhow\\s+(?:often|many\\s+times)\\b.*?(?:\\b(?:word|term|phrase|name|expression)s?\\s+|(?<!the\\s))(?:\"[^\"\\n]+\"|“[^”\\n]+”|`[^`\\n]+`)\\s+(?:(?:is|was|are|were|be|been)\\s+)?(?:mention|occur|appear|come|came|used|written|found|said)"
+      ],
       "history": {
         "policy": "none"
       },

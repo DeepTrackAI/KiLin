@@ -5,6 +5,10 @@ mentions of transfer learning", "How many times does the Smith paper say MRI?"
 A search shows only the best passages. This tool reads every indexed line, and
 counts without a model.
 
+In the project types Literature and Code, a question that asks how often a word
+in quotes is written always gets here: "How often does the diary mention
+“fog”?" For the others, the router chooses the tool.
+
 ## How it works
 
 1. The router model names the terms, and the document if the question has one.
