@@ -26,6 +26,7 @@ from kilin.source_views import SourceViewConflict
 from kilin.tools import writing_check as tool
 from kilin.tools._contract import ToolResult
 from kilin.tools._registry import TOOL_WRITING_CHECK
+from kilin.tools.writing_check._followup import shown_findings
 from tests.kilin.sources._pdf_support import Page, make_pdf
 from tests.kilin.tools._shared._support import chunk
 from tests.kilin.tools.writing_check._support import (
@@ -348,6 +349,92 @@ class TestWritingCheckRun(WritingCheckFixture):
         self.assertRegex(result.answer, r"\b4 more\b")
         report = (self.root / "outputs" / "draft_writing_check.md")
         self.assertIn("We tracked", report.read_text(encoding="utf-8"))
+
+    def test_acronyms_without_a_definition_stand_below_the_findings(
+        self,
+    ) -> None:
+        # They may be names, so they are not counted. The words around them
+        # let the reader judge, and a number of the text is no citation.
+        result, report = self._check_file("buoy.md", (
+            "# A buoy\n\nThe tide gauge belongs to SMHI. Its tower is from "
+            "NVE.\n\n"
+            "The ZK and the WL sensors of the the new buoy were calibrated\n"
+            "in the autumn by two divers who had never seen a buoy from\n"
+            "below before, with the help of PTB [12] (left | right).\n"
+        ))
+        lines = result.answer.split("\n")
+        self.assertEqual(lines[2], "1 grammar finding.")
+        start = lines.index("**No definition found.** Some may be names; "
+                            "check which ones your readers know.")
+        self.assertEqual(lines[start - 2:start + 6], [
+            "- line 5 · grammar: “the the” → “the” (the word is written "
+            "twice) [1]", "", lines[start],
+            "- line 3 · SMHI: “The tide gauge belongs to SMHI.” [2]",
+            "- line 3 · NVE: “Its tower is from NVE.” [2]",
+            "- line 5 · ZK, WL, PTB: “The ZK and the WL sensors of the the "
+            "new buoy … below before, with the help of PTB (12) (left | "
+            "right).” [1]",
+            "",
+            "*Suggested edits require author verification for scientific "
+            "meaning.*",
+        ])
+        self.assertEqual(
+            [item["start_line"] for item in result.evidence], [5, 3])
+        self.assertEqual(sum(result.summary["findings"].values()), 1)
+        # The report has the whole sentence. A later question about a line
+        # finds only the finding.
+        self.assertIn(
+            "## No definition found\n\nSome may be names; check which ones "
+            "your readers know.\n\n| Line | Acronyms | Sentence |\n"
+            "| ---: | --- | --- |\n"
+            "| 3 | SMHI | The tide gauge belongs to SMHI. |\n"
+            "| 3 | NVE | Its tower is from NVE. |\n"
+            "| 5 | ZK, WL, PTB | The ZK and the WL sensors of the the new "
+            "buoy were calibrated in the autumn by two divers who had never "
+            "seen a buoy from below before, with the help of PTB [12] (left "
+            "\\| right). |\n", report)
+        self.assertEqual([found.original for found in
+                          shown_findings(result.answer)], ["the the"])
+
+    def test_ten_acronyms_without_a_definition_in_the_chat(self) -> None:
+        names = [f"Q{chr(65 + number)}" for number in range(12)]
+        result, report = self._check_file("names.txt", "".join(
+            f"The boat {name} is red.\n\n" for name in names))
+        # A report is saved for the other two, also without a finding.
+        self.assertIn("No findings.", result.answer)
+        self.assertEqual(result.answer.count("is red.”"), 10)
+        self.assertIn("“The boat QJ is red.” [10]\n\n*… and 2 more in the "
+                      "report.*", result.answer)
+        self.assertEqual(report.count("is red. |"), 12)
+        self.assertIn("names_writing_check.md", result.answer)
+
+    def test_acronyms_without_a_definition_in_a_part(self) -> None:
+        text = ("# Nets\n\n## Abstract\n\nThe KX net floats.\n\n"
+                "## Methods\n\nThe KX net is red, and the LY net is blue."
+                "\n\n## Results\n\nThe LY net sank.\n")
+        one, report = self._check_file(
+            "nets.md", text, "the abstract of {name}")
+        whole, _ = self._check_file("nets.md", text)
+        part, _ = self._check_file(
+            "nets.md", text, "the methods section of {name}")
+        other, _ = self._check_file(
+            "nets.md", text, "the results section of {name}")
+        # Each is named once, where it first stands in what is checked.
+        self.assertIn("- line 5 · KX: “The KX net floats.” [1]\n"
+                      "- line 9 · LY: “", whole.answer)
+        for shown in (one.answer, report):
+            self.assertIn("It may be a name; check whether your readers "
+                          "know it.", shown)
+        self.assertIn("- line 9 · KX, LY: “The KX net is", part.answer)
+        self.assertNotIn("No definition found", other.answer)
+
+    def test_acronym_without_a_definition_in_the_question(self) -> None:
+        result, _ = self._check_file(
+            "notes.txt", "Nothing of it.\n",
+            "\"The TQ boat sails on Sundays.\"")
+        self.assertIn("- question text · TQ: “The TQ boat sails on Sundays.”"
+                      "\n", result.answer)
+        self.assertEqual(result.evidence, ())
 
     def test_text_in_other_files_is_mentioned(self) -> None:
         (self.root / "sources" / "draft.tex").write_text(DRAFT.replace(

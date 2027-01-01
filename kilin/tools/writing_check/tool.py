@@ -18,8 +18,9 @@ project, or a part of it. The tool:
    level ``all`` or ``style``, style (``_review``), with the document's
    card or a one-call brief. Every suggested change is checked before it
    is kept.
-5. Answers with the first findings, by section. A report is saved to
-   ``outputs/`` when there are findings, dropped suggestions or failures.
+5. Answers with the first findings, by section, and below them with the
+   first acronyms for which the document has no definition. A report is
+   saved to ``outputs/`` when it has anything to list.
 
 The tool never changes the document: it suggests changes for the author.
 
@@ -65,6 +66,7 @@ from collections import Counter
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 import importlib
+from itertools import groupby
 from pathlib import Path
 import re
 from tempfile import TemporaryDirectory
@@ -107,7 +109,7 @@ from kilin.tools._shared.source_access import optional_source_bytes
 from . import _configuration as _config
 from ._checks import (
     LEVEL_CONSISTENCY, LEVEL_GRAMMAR, LEVEL_STYLE, Finding, Glossary,
-    check_document,
+    UndefinedAcronym, check_document,
 )
 from ._document import (
     Document,
@@ -157,6 +159,13 @@ _MARKDOWN_AFTER_READING: Final[frozenset[str]] = frozenset({".docx"})
 _LEVEL_ORDER: Final[tuple[str, ...]] = (
     LEVEL_GRAMMAR, LEVEL_CONSISTENCY, LEVEL_STYLE,
 )
+# Acronyms without a definition that the chat shows, and the words on each
+# side of them. The report has all of them, with the whole sentences.
+_ACRONYMS_SHOWN: Final[int] = 10
+_WORDS_AROUND: Final[int] = 6
+# The numbers of references in a sentence, as in "[3, 5]". The chat would link
+# them to the evidence of the answer.
+_NUMBERED: Final[re.Pattern[str]] = re.compile(r"\[(\d[\d\s,–-]*)\]")
 # Drops listed in the report; the others are only counted.
 _UNLISTED_DROPS: Final[frozenset[str]] = frozenset(
     {"no change", "context quoted"}
@@ -352,9 +361,15 @@ def run(
         return ToolResult(answer, (), summary)
 
     context.progress("Checking acronyms, terms and spelling")
-    code_findings, glossary = check_document(document)
+    code_findings, acronyms, glossary = check_document(document)
     in_scope = set(scope.paragraphs)
     findings = [f for f in code_findings if f.paragraph in in_scope]
+    # An acronym is listed once, also if the abstract and the text have it.
+    first: dict[str, UndefinedAcronym] = {}
+    for acronym in acronyms:
+        if acronym.paragraph in in_scope:
+            first.setdefault(acronym.short, acronym)
+    undefined = tuple(first.values())
 
     levels = _levels(settings.level, request.question)
     paragraphs = scope.paragraphs
@@ -401,11 +416,11 @@ def run(
          f"{path.stem}_writing_check.md"),
         report_markdown(
             document, scope, findings, notes, review.dropped,
-            from_question=from_question,
+            undefined=undefined, from_question=from_question,
         )
         + incomplete_notice(review.failures),
         validate=context.validate_publication,
-    ) if findings or review.failures or review.dropped else None
+    ) if findings or undefined or review.failures or review.dropped else None
     counts = Counter(finding.level for finding in findings)
     summary.update({
         "paragraphs": len(scope.paragraphs),
@@ -429,11 +444,12 @@ def run(
     })
     answer, cited = chat_answer(
         document, scope, findings, settings.chat_findings, notes, saved,
-        from_question=from_question,
+        undefined=undefined, from_question=from_question,
     )
-    # The paragraphs behind the findings shown are the answer's evidence,
-    # so a follow-up ("suggest a better phrasing for line 75") can reuse
-    # them. Text from the question is not in the file: no evidence.
+    # The paragraphs behind the findings and acronyms shown are the
+    # answer's evidence, so a follow-up ("suggest a better phrasing for
+    # line 75") can reuse them. Text from the question is not in the file:
+    # no evidence.
     evidence = () if from_question else tuple(
         _paragraph_evidence(document, document.paragraphs[index], number)
         for number, index in enumerate(cited, start=1)
@@ -919,7 +935,7 @@ def _rewrite(
         )
     index, original, finding = target
     paragraph = document.paragraphs[index]
-    _, glossary = check_document(document)
+    _, _, glossary = check_document(document)
     about = document_context(source.card, "", glossary)
     context.progress(f"Rewriting line {line}")
     system, prompt = rewrite_prompt(original, paragraph.text, about, finding)
@@ -1480,6 +1496,71 @@ def _cell(text: str) -> str:
     return " ".join(text.split()).replace("|", "\\|")
 
 
+def _by_sentence(
+    undefined: Sequence[UndefinedAcronym],
+) -> list[tuple[UndefinedAcronym, str, str]]:
+    """Return acronyms without a definition, those of a sentence together.
+
+    Parameters
+    ----------
+    undefined: Sequence[UndefinedAcronym]
+        The acronyms, in document order.
+
+    Returns
+    -------
+    list[tuple[UndefinedAcronym, str, str]]
+        For each sentence its first acronym; all of them in words ("TE,
+        FOV"); and the sentence cut to the words around them.
+
+    """
+
+    found = []
+    for _, group in groupby(
+        undefined, key=lambda one: (one.paragraph, one.sentence)
+    ):
+        acronyms = list(group)
+        near = {
+            one.word + step for one in acronyms
+            for step in range(-_WORDS_AROUND, _WORDS_AROUND + 1)
+        }
+        shown: list[str] = []
+        for position, word in enumerate(acronyms[0].sentence.split()):
+            if position in near:
+                shown.append(word)
+            elif shown[-1:] != ["…"]:
+                shown.append("…")
+        found.append((acronyms[0], ", ".join(one.short for one in acronyms),
+                      " ".join(shown)))
+    return found
+
+
+def _place(document: Document, line: int, *, from_question: bool) -> str:
+    """Return how an answer names a line.
+
+    Parameters
+    ----------
+    document: Document
+        The document.
+    line: int
+        The line.
+    from_question: bool
+        Whether the text came from the question, where lines have no number.
+
+    Returns
+    -------
+    str
+        "line 12", "extracted-text line 12" or "question text".
+
+    """
+
+    if from_question:
+        return _WORDS.IN_QUESTION
+    extracted = document.path.suffix.lower() in _READ_BY_EXTENSION
+    return (
+        _WORDS.EXTRACTED_LINE if extracted else _WORDS.ONE_LINE
+    ).format(number=line)
+
+
 def report_markdown(
     document: Document,
     scope: Scope,
@@ -1487,6 +1568,7 @@ def report_markdown(
     notes: Sequence[str],
     dropped: Sequence[tuple[int, str, Dropped]] = (),
     *,
+    undefined: Sequence[UndefinedAcronym] = (),
     from_question: bool = False,
 ) -> str:
     """Return the full report, to save as Markdown.
@@ -1505,6 +1587,9 @@ def report_markdown(
         Suggestions the model made that were not kept, each with its
         paragraph's first line and its level; those quoting the context
         or changing nothing are not listed. Defaults to ``()``.
+    undefined: Sequence[UndefinedAcronym], optional
+        Every acronym without a definition, in reading order. Defaults to
+        ``()``.
     from_question: bool, optional
         Whether this text was provided in the question, rather than read
         from the document. Defaults to False.
@@ -1513,8 +1598,9 @@ def report_markdown(
     -------
     str
         A title, the part and the counts, the notes, one table per
-        section (line, level, original, suggestion, reason), and a table
-        of the dropped suggestions with why each was dropped.
+        section (line, level, original, suggestion, reason), a table of the
+        acronyms without a definition with their sentences, and one of the
+        dropped suggestions with why each was dropped.
 
     """
 
@@ -1544,6 +1630,17 @@ def report_markdown(
             f"{_cell(finding.suggestion) or '—'} | "
             f"{_cell(finding.reason)} |"
         )
+    if undefined:
+        lines += [
+            "", f"## {_WORDS.UNDEFINED}", "",
+            counted(len(undefined), _WORDS.MAYBE_NAMES), "",
+            f"| {place} | {_WORDS.UNDEFINED_COLUMNS} |",
+            "| ---: | --- | --- |",
+        ]
+        lines += [
+            f"| {first.line} | {names} | {_cell(first.sentence)} |"
+            for first, names, _ in _by_sentence(undefined)
+        ]
     dropped = [
         entry for entry in dropped
         if _why_kind(entry[2].why) not in _UNLISTED_DROPS
@@ -1570,6 +1667,7 @@ def chat_answer(
     notes: Sequence[str],
     saved: Path | None,
     *,
+    undefined: Sequence[UndefinedAcronym] = (),
     from_question: bool = False,
 ) -> tuple[str, tuple[int, ...]]:
     """Return the chat answer and the paragraphs it cites.
@@ -1588,6 +1686,9 @@ def chat_answer(
         Notes on how the check ran.
     saved: pathlib.Path | None
         The saved report, if any.
+    undefined: Sequence[UndefinedAcronym], optional
+        Every acronym without a definition, in reading order. Defaults to
+        ``()``.
     from_question: bool, optional
         True when the text came from the user question, not the source.
         Defaults to False.
@@ -1597,12 +1698,20 @@ def chat_answer(
     tuple[str, tuple[int, ...]]
         Markdown: the part and counts, then up to ``limit`` findings under
         their section headings ("line 12 · grammar: “a” → “b” (reason)
-        [1]", the number citing the finding's paragraph), the notes, and
-        where the full report is; and the cited paragraphs' indices, in
-        citation order.
+        [1]", the number citing the finding's paragraph), the first acronyms
+        without a definition ("line 14 · ROV: “the ROV was lost” [2]"), the
+        notes, and where the full report is; and the cited paragraphs'
+        indices, in citation order.
 
     """
 
+    listed = undefined[:_ACRONYMS_SHOWN]
+    cited = () if from_question else tuple(dict.fromkeys(
+        shown.paragraph for shown in (*findings[:limit], *listed)
+    ))
+    citations = {
+        index: f" [{number}]" for number, index in enumerate(cited, start=1)
+    }
     lines = [
         (_WORDS.CHECK_OF_TEXT if from_question else
          _WORDS.CHECK_OF_FILE.format(name=document.path.name))
@@ -1610,7 +1719,6 @@ def chat_answer(
         f"{_counts(findings)}.",
     ]
     current = None
-    cited: list[int] = []
     for finding in findings[:limit]:
         name = _section_name(document, finding)
         if name != current:
@@ -1619,25 +1727,30 @@ def chat_answer(
         change = f"“{finding.original}”"
         if finding.suggestion:
             change += f" → “{finding.suggestion}”"
-        if not from_question and finding.paragraph not in cited:
-            cited.append(finding.paragraph)
-        location = _WORDS.IN_QUESTION if from_question else (
-            _WORDS.EXTRACTED_LINE if document.path.suffix.lower()
-            in _READ_BY_EXTENSION else _WORDS.ONE_LINE
-        ).format(number=finding.line)
-        citation = ("" if from_question else
-                    f" [{cited.index(finding.paragraph) + 1}]")
+        place = _place(document, finding.line, from_question=from_question)
         lines.append(
-            f"- {location} · {_WORDS.LEVELS[finding.level]}: {change} "
-            f"({finding.reason.rstrip('.')}){citation}"
+            f"- {place} · {_WORDS.LEVELS[finding.level]}: {change} "
+            f"({finding.reason.rstrip('.')})"
+            f"{citations.get(finding.paragraph, '')}"
         )
     hidden = len(findings) - min(len(findings), limit)
     if hidden:
         lines += ["", f"*{_WORDS.MORE.format(number=hidden)}*"]
+    if listed:
+        advice = counted(len(undefined), _WORDS.MAYBE_NAMES)
+        lines += ["", f"**{_WORDS.UNDEFINED}.** {advice}"]
+    for first, names, words in _by_sentence(listed):
+        place = _place(document, first.line, from_question=from_question)
+        words = _NUMBERED.sub(r"(\1)", words)
+        lines.append(f"- {place} · {names}: “{words}”"
+                     f"{citations.get(first.paragraph, '')}")
+    if len(undefined) > len(listed):
+        more = _WORDS.MORE.format(number=len(undefined) - len(listed))
+        lines += ["", f"*{more}*"]
     for note in notes:
         lines += ["", f"*{note}*"]
     if findings:
         lines += ["", f"*{_WORDS.VERIFY}*"]
     if saved is not None:
         lines += ["", _WORDS.SAVED.format(name=saved.name)]
-    return "\n".join(lines), tuple(cited)
+    return "\n".join(lines), cited

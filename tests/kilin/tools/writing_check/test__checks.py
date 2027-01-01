@@ -20,6 +20,7 @@ from kilin.tools.writing_check._checks import (
     LEVEL_GRAMMAR,
     LEVEL_STYLE,
     Glossary,
+    UndefinedAcronym,
     _initials_match,
     check_document,
 )
@@ -51,7 +52,7 @@ def _summary(findings) -> list[tuple[int, str, str, str, str]]:
 class TestChecks(unittest.TestCase):
 
     def setUp(self) -> None:
-        self.findings, self.glossary = check_document(
+        self.findings, self.undefined, self.glossary = check_document(
             read_document(Path("draft.tex"), LATEX)
         )
 
@@ -63,7 +64,6 @@ class TestChecks(unittest.TestCase):
             (8, LEVEL_CONSISTENCY, "acronym",
              "single-particle tracking (SPT)", "SPT"),
             (9, LEVEL_CONSISTENCY, "term", "data set", "dataset"),
-            (9, LEVEL_CONSISTENCY, "acronym", "DSA", ""),
             (11, LEVEL_CONSISTENCY, "spelling", "analyzed", "analysed"),
         ])
         reasons = {f.original: f.reason for f in self.findings}
@@ -73,7 +73,41 @@ class TestChecks(unittest.TestCase):
         )
         self.assertIn("already defined (line 7)",
                       reasons["single-particle tracking (SPT)"])
-        self.assertIn("never defined", reasons["DSA"])
+
+    def test_acronym_without_a_definition_is_no_finding(self) -> None:
+        # Code cannot tell an acronym from a name. So it gives the sentence
+        # with the first use, and the reader judges.
+        self.assertEqual(self.undefined, [UndefinedAcronym(
+            "DSA", 1, 9, "We use graph theory (GT) to analyse the data set "
+            "and the DSA method.", 12,
+        )])
+
+    def test_acronyms_without_a_definition_in_the_order_of_the_text(
+        self,
+    ) -> None:
+        text = (
+            "# Ice\n\nThe ZX probe is old. A UTC clock, a PDF and the ZX\n"
+            "probe (from QRS, in Oslo) are on board.\n\n"
+            "- an ABC list\n- the ZX again, with 3 GB\n"
+        )
+        findings, undefined, _ = check_document(
+            read_document(Path("a.md"), text))
+        self.assertEqual(findings, [])
+        # One use of each, and none of a common acronym or unit.
+        self.assertEqual(
+            [(one.short, one.line, one.sentence.split()[one.word])
+             for one in undefined],
+            [("ZX", 3, "ZX"), ("UTC", 3, "UTC"), ("QRS", 4, "QRS,"),
+             ("ABC", 6, "ABC")],
+        )
+        self.assertEqual(undefined[0].sentence, "The ZX probe is old.")
+
+    def test_units_and_file_formats_need_no_definition(self) -> None:
+        _, undefined, _ = check_document(read_document(Path("a.txt"), (
+            "Of the 1 TB, 3 GB are TXT, DOC, DOCX and XML files in ASCII, "
+            "and each file of 2 MB has a DOI."
+        )))
+        self.assertEqual(undefined, [])
 
     def test_glossary(self) -> None:
         self.assertEqual(self.glossary.acronyms, {
@@ -117,17 +151,17 @@ class TestChecks(unittest.TestCase):
                 self.assertEqual(_initials_match(words, short), expected)
 
     def test_known_acronyms_and_reversed_definitions(self) -> None:
-        findings, glossary = check_document(read_document(
+        findings, undefined, glossary = check_document(read_document(
             Path("a.txt"),
             "We used MRI and DNA. MSD (mean squared displacement) was low."
             " The MSD grew.",
         ))
-        self.assertEqual(findings, [])
+        self.assertEqual((findings, undefined), ([], []))
         self.assertEqual(glossary.acronyms,
                          {"MSD": "mean squared displacement"})
 
     def test_ties_and_allowed_repeats_are_not_reported(self) -> None:
-        findings, glossary = check_document(read_document(
+        findings, _, glossary = check_document(read_document(
             Path("a.txt"),
             "The data set and the dataset. We said that that was fine. "
             "The color and the colour.",
@@ -138,7 +172,7 @@ class TestChecks(unittest.TestCase):
     def test_plural_analyses_is_not_uk_spelling(self) -> None:
         # "analyses" is also the plural noun in US English; "analysed"
         # is still reported in a US document.
-        findings, glossary = check_document(read_document(
+        findings, _, glossary = check_document(read_document(
             Path("a.txt"),
             "We analyzed the color. The analyses were analysed again.",
         ))
@@ -150,7 +184,7 @@ class TestChecks(unittest.TestCase):
         )
 
     def test_code_names_and_urls_are_not_terms(self) -> None:
-        findings, glossary = check_document(read_document(
+        findings, _, glossary = check_document(read_document(
             Path("a.txt"),
             "The loadData file load_data.m will load data. "
             "See https://example.org/loadData and loaddata.org.",
@@ -163,7 +197,7 @@ class TestChecks(unittest.TestCase):
         words = [("alpha", "beta", "gamma")[i % 3] for i in range(limit + 1)]
         words[0] = "Alpha"  # A sentence starts with a capital.
         text = "Short one. " + " ".join(words) + "."
-        findings, _ = check_document(read_document(Path("a.txt"), text))
+        findings, _, _ = check_document(read_document(Path("a.txt"), text))
         self.assertEqual(
             _summary(findings),
             [(1, LEVEL_STYLE, "long sentence", " ".join(words[:8]), "")],
@@ -178,7 +212,7 @@ class TestChecks(unittest.TestCase):
         text = f"Steps: a {panel}; b {panel}; c {panel}.\n"
         for prefix, flagged in (("", 1), ("Figure 1. ", 0)):
             with self.subTest(prefix=prefix):
-                findings, _ = check_document(
+                findings, _, _ = check_document(
                     read_document(Path("a.txt"), prefix + text)
                 )
                 self.assertEqual(
@@ -194,7 +228,7 @@ class TestChecks(unittest.TestCase):
             "The mean squared displacement (MSD) grew.\n\n"
             "Figure 2: The MSD again.\n"
         ))
-        findings, _ = check_document(document)
+        findings, _, _ = check_document(document)
         self.assertEqual(
             [f for f in findings if f.check.startswith("acronym")], [],
         )

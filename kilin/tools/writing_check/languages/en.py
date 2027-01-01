@@ -38,11 +38,11 @@ __all__ = [
     "DROPPED_REWRITE", "DROPPED_TEXT", "DROPPED_TITLE", "EXTRACTED_LINE",
     "FINDINGS", "FRONT_MATTER", "FUNCTION_WORDS", "GIVE_LINES", "HEDGE",
     "IN_QUESTION", "ITEM", "JOINING", "KINDS", "LEVELS", "LINE", "LINES",
-    "LINES_OF_TEXT", "LONG", "LONG_SENTENCE", "MORE", "NAMED_SECTION",
-    "NAMES_ABSTRACT", "NAME_HEADING", "NEGATION", "NEW_WORDS", "NONE_SAFE",
-    "NOT_CHECKED", "NOT_DEFINED", "NOT_READABLE", "NOT_SECTIONS",
-    "NO_ABSTRACT", "NO_CALL", "NO_DESCRIPTION", "NO_FINDINGS", "NO_PROSE",
-    "NO_PROSE_AT", "NO_REWRITE", "NO_SECTION", "NO_SECTION_NUMBER", "OLD_TEXT",
+    "LINES_OF_TEXT", "LONG", "LONG_SENTENCE", "MAYBE_NAMES", "MORE",
+    "NAMED_SECTION", "NAMES_ABSTRACT", "NAME_HEADING", "NEGATION", "NEW_WORDS",
+    "NONE_SAFE", "NOT_CHECKED", "NOT_READABLE", "NOT_SECTIONS", "NO_ABSTRACT",
+    "NO_CALL", "NO_DESCRIPTION", "NO_FINDINGS", "NO_PROSE", "NO_PROSE_AT",
+    "NO_REWRITE", "NO_SECTION", "NO_SECTION_NUMBER", "OLD_TEXT",
     "ONE_FILE_ONLY", "ONE_LINE", "ORDER_CHANGED", "ORDINALS", "OTHERS_LISTED",
     "OTHER_SPELLING", "OTHER_TERM", "OWN_TEXT", "PART_CHECKED", "PART_OF",
     "PDF_HEADING_NAMES", "PLACEHOLDER", "PLACES", "POSITION",
@@ -53,8 +53,8 @@ __all__ = [
     "SECTION_TITLE", "SENTENCE_END", "SEVERAL_SECTIONS", "SHOWN",
     "SKIPPED_WORDS", "SOME_LINES", "SUBJECT_CHANGED", "SUBJECT_SWAPPED",
     "TERM_NOT_USED", "TERM_REMOVED", "THE", "THE_DOCUMENT", "THE_PARAGRAPH",
-    "TOO_FEW", "TOO_MANY_CALLS", "TWICE", "VERIFY", "VERIFY_REWRITE",
-    "WHICH_SECTION", "WHOLE_DOCUMENT",
+    "TOO_FEW", "TOO_MANY_CALLS", "TWICE", "UNDEFINED", "UNDEFINED_COLUMNS",
+    "VERIFY", "VERIFY_REWRITE", "WHICH_SECTION", "WHOLE_DOCUMENT",
 ]
 
 
@@ -332,9 +332,6 @@ DEFINED_AGAIN: Final[str] = (
 DEFINED_LATER: Final[str] = (
     "{short} is used before its definition (line {line}); define it here."
 )
-NOT_DEFINED: Final[str] = (
-    "{short} is never defined; spell it out at first use."
-)
 OTHER_TERM: Final[str] = "the document mostly writes “{term}”."
 # The spelling is US or UK.
 OTHER_SPELLING: Final[str] = "the document uses {spelling} spelling."
@@ -450,6 +447,13 @@ BEFORE_HEADINGS: Final[str] = "Before the first heading"
 IN_QUESTION: Final[str] = "question text"
 EXTRACTED_LINE: Final[str] = "extracted-text line {number}"
 MORE: Final[str] = "… and {number} more in the report."
+# The list of acronyms for which the document has no definition, in the answer
+# and in the report, and what the user can do with one or several of them.
+UNDEFINED: Final[str] = "No definition found"
+MAYBE_NAMES: Final[tuple[str, str]] = (
+    "It may be a name; check whether your readers know it.",
+    "Some may be names; check which ones your readers know.",
+)
 VERIFY: Final[str] = (
     "Suggested edits require author verification for scientific meaning."
 )
@@ -468,6 +472,7 @@ PLACES: Final[dict[str, str]] = {
     "file": "Line",
 }
 COLUMNS: Final[str] = "Level | Original | Suggestion | Reason"
+UNDEFINED_COLUMNS: Final[str] = "Acronyms | Sentence"
 DROPPED_COLUMNS: Final[str] = "Level | Original | Suggestion | Why dropped"
 DROPPED_TITLE: Final[str] = "Dropped suggestions"
 DROPPED_TEXT: Final[str] = (

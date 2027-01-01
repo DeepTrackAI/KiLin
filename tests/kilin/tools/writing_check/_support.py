@@ -93,3 +93,19 @@ class WritingCheckFixture(unittest.TestCase):
         return tool.run(
             tool.WritingCheckSettings(**settings), request, context
         ), context
+
+    def _check_file(self, name: str, text: str, question: str = "{name}",
+                    **settings):
+        """Check the grammar of another file, or of a part of it."""
+        (self.root / "sources" / name).write_text(text, encoding="utf-8")
+        context = self._context(
+            chunks=[chunk("f1", text, path=name)],
+            source_files=lambda: {Path(name): len(text)},
+            card=Mock(return_value={"title": "A text"}),
+        )
+        result, _ = self._run(
+            f"Check the grammar of {question.format(name=name)}", context,
+            level="grammar", **settings)
+        report = self.root / "outputs" / f"{Path(name).stem}_writing_check.md"
+        return result, (
+            report.read_text(encoding="utf-8") if report.exists() else "")

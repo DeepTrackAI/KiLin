@@ -76,7 +76,7 @@ class TestPrompts(unittest.TestCase):
 
     def setUp(self) -> None:
         self.document = read_document(Path("draft.tex"), LATEX)
-        _, self.glossary = check_document(self.document)
+        _, _, self.glossary = check_document(self.document)
 
     def test_context_from_card_or_brief(self) -> None:
         self.assertEqual(
@@ -505,7 +505,7 @@ class TestReviewParagraph(unittest.TestCase):
 
     def setUp(self) -> None:
         self.document = read_document(Path("draft.tex"), LATEX)
-        _, self.glossary = check_document(self.document)
+        _, _, self.glossary = check_document(self.document)
 
     def test_kept_and_dropped(self) -> None:
         kept, dropped, failure = review_paragraph(

@@ -4,9 +4,10 @@ Private to ``writing_check``. Some problems are only visible across the
 whole document, where a model reading one paragraph cannot see them, and
 are found reliably by code:
 
-- **Acronyms**: used before they are defined, never defined, or defined
-  twice. The abstract is read on its own, as journals expect it to
-  define its acronyms again; captions are not read for acronyms.
+- **Acronyms**: used before they are defined, or defined twice. The
+  abstract is read on its own, as journals expect it to define its
+  acronyms again; captions are not read for acronyms. Those without a
+  definition are listed apart, because code cannot tell them from names.
 - **Terms written several ways**: "data set", "data-set" and "dataset";
   the less frequent forms are reported, with the most frequent as the
   suggestion. URLs, file names and code names are not counted.
@@ -32,9 +33,10 @@ Key Features
 Module Structure
 ----------------
 
-- ``Finding`` and ``Glossary``
+- ``Finding``, ``UndefinedAcronym`` and ``Glossary``
 
-    One problem found, and what the model is told about the document.
+    One problem found, an acronym that may be a name, and what the model is
+    told about the document.
 
 - ``LEVEL_GRAMMAR``, ``LEVEL_STYLE`` and ``LEVEL_CONSISTENCY``
 
@@ -81,6 +83,7 @@ __all__ = [
     "LEVEL_STYLE",
     "Finding",
     "Glossary",
+    "UndefinedAcronym",
     "check_document",
     "make_finding",
     "sentences",
@@ -151,6 +154,36 @@ class Finding:
 
 
 @dataclass(frozen=True, slots=True)
+class UndefinedAcronym:
+    """An acronym for which no definition was found.
+
+    It can also be a name, a unit or a word in capitals, which needs none.
+    So it is no finding: the sentence lets the reader judge.
+
+    Attributes
+    ----------
+    short: str
+        The acronym.
+    paragraph: int
+        Index in ``Document.paragraphs`` of the paragraph where it first
+        stands.
+    line: int
+        Its source line.
+    sentence: str
+        The sentence around it, as the readable text has it.
+    word: int
+        Which word of the sentence holds it, from zero.
+
+    """
+
+    short: str
+    paragraph: int
+    line: int
+    sentence: str
+    word: int
+
+
+@dataclass(frozen=True, slots=True)
 class Glossary:
     """What every model call is told about the document.
 
@@ -197,7 +230,9 @@ class Glossary:
         return "\n".join(lines)
 
 
-def check_document(document: Document) -> tuple[list[Finding], Glossary]:
+def check_document(
+    document: Document,
+) -> tuple[list[Finding], list[UndefinedAcronym], Glossary]:
     """Run every code check on a document.
 
     Parameters
@@ -207,15 +242,16 @@ def check_document(document: Document) -> tuple[list[Finding], Glossary]:
 
     Returns
     -------
-    tuple[list[Finding], Glossary]
-        The findings in document order (by paragraph, then line), and the
-        glossary for the model calls.
+    tuple[list[Finding], list[UndefinedAcronym], Glossary]
+        The findings and the acronyms without a definition, both in document
+        order, and the glossary for the model calls. An acronym that stands
+        in the abstract and in the text is listed for each of them.
 
     """
 
     paragraphs = document.paragraphs
     abstract = _abstract_paragraphs(document)
-    acronyms, acronym_findings = _acronyms(paragraphs, abstract)
+    acronyms, acronym_findings, undefined = _acronyms(paragraphs, abstract)
     terms, term_findings = _terms(paragraphs)
     spelling, spelling_findings = _spelling(paragraphs)
     findings = [
@@ -226,7 +262,7 @@ def check_document(document: Document) -> tuple[list[Finding], Glossary]:
     findings.sort(
         key=lambda found: (found.paragraph, found.line, found.offset)
     )
-    return findings, Glossary(acronyms, terms, spelling)
+    return findings, undefined, Glossary(acronyms, terms, spelling)
 
 
 def _abstract_paragraphs(document: Document) -> frozenset[int]:
@@ -254,8 +290,8 @@ def _abstract_paragraphs(document: Document) -> frozenset[int]:
 
 def _acronyms(
     paragraphs: Sequence[Paragraph], abstract: frozenset[int]
-) -> tuple[dict[str, str], list[Finding]]:
-    """Find acronyms used before definition, never defined, or redefined.
+) -> tuple[dict[str, str], list[Finding], list[UndefinedAcronym]]:
+    """Find acronyms used before definition, not defined, or redefined.
 
     Parameters
     ----------
@@ -266,16 +302,17 @@ def _acronyms(
 
     Returns
     -------
-    tuple[dict[str, str], list[Finding]]
-        Each acronym's long form, from its first definition, and the
-        findings: the first use before a definition, the first use of an
-        acronym never defined (unless commonly known), and each definition
-        after the first. Captions are not read for them.
+    tuple[dict[str, str], list[Finding], list[UndefinedAcronym]]
+        Each acronym's long form, from its first definition; the findings:
+        the first use before a definition, and each definition after the
+        first; and the first use of each acronym without a definition,
+        unless it is commonly known. Captions are not read for them.
 
     """
 
     long_forms: dict[str, str] = {}
     findings = []
+    undefined = []
     # Captions are left out: a caption may define its acronyms again, and
     # where it is printed is not where it is read.
     body = [i for i in range(len(paragraphs)) if not paragraphs[i].caption]
@@ -311,10 +348,7 @@ def _acronyms(
                 used.setdefault(short, (index, match.start()))
         for short, (index, offset) in used.items():
             if short not in defined:
-                findings.append(make_finding(
-                    paragraphs, index, LEVEL_CONSISTENCY, "acronym", short,
-                    "", _WORDS.NOT_DEFINED.format(short=short), offset,
-                ))
+                undefined.append(_undefined(paragraphs, index, offset, short))
             elif (index, offset) < defined[short]:
                 findings.append(make_finding(
                     paragraphs, index, LEVEL_CONSISTENCY, "acronym", short,
@@ -322,7 +356,42 @@ def _acronyms(
                         short=short, line=_line_of(
                             paragraphs, *defined[short], short)), offset,
                 ))
-    return long_forms, findings
+    undefined.sort(key=lambda one: one.paragraph)
+    return long_forms, findings, undefined
+
+
+def _undefined(
+    paragraphs: Sequence[Paragraph], index: int, offset: int, short: str
+) -> UndefinedAcronym:
+    """Return an acronym without a definition, with its sentence.
+
+    Parameters
+    ----------
+    paragraphs: Sequence[Paragraph]
+        The document's paragraphs.
+    index: int
+        The paragraph where it first stands.
+    offset: int
+        Where it starts in the paragraph's readable text.
+    short: str
+        The acronym.
+
+    Returns
+    -------
+    UndefinedAcronym
+        The acronym, its place, and the sentence around it.
+
+    """
+
+    start, sentence = [
+        found for found in sentences(paragraphs[index].text)
+        if found[0] <= offset
+    ][-1]
+    until = sentence[:offset - start + 1]
+    return UndefinedAcronym(
+        short, index, _line_of(paragraphs, index, offset, short), sentence,
+        len(until.split()) - 1,
+    )
 
 
 def _definition(text: str, match: re.Match[str]) -> str:
