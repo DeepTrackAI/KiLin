@@ -893,6 +893,9 @@ details.answer-duration summary { width: fit-content; cursor: pointer; }
 /* Room for two- and three-digit numbers ("18.", "120."). */
 .answer-body ol { padding-left: 2.4em; }
 .answer-body li { margin: 0.2em 0; white-space: pre-wrap; }
+/* A raised sign does not move its line, nor is it raised twice. */
+.answer-body sub, .answer-body sup { line-height: 0; }
+.answer-body sup .answer-citation { vertical-align: baseline; font-size: 1em; }
 /* What stands below the text of an item. */
 .answer-body li > ul, .answer-body li > ol { margin: 0.2em 0 0; }
 .answer-body li > p { margin: 0.4em 0 0; }

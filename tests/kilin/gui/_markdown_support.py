@@ -6,8 +6,9 @@ other. Tests take it as a whole, so that they do not list its parts.
 ``MarkdownFixture.check_shown`` compares what a reader would see with short
 HTML, such as ``<ol start=3><li>Rye</li></ol>``. It has no ``<p>`` around a
 single paragraph, and nothing around the parts of a table. A formula is
-``<math>x</math>``, and ``<math display>x</math>`` in a line of its own.
-KaTeX is not loaded: LaTeX with ``\\wrong`` stands for what it cannot read.
+``<math>x</math>``, and ``<math display>x</math>`` in a line of its own. A
+"<" that is no element is ``&lt;``. KaTeX is not loaded: LaTeX with
+``\\wrong`` stands for what it cannot read.
 
 """
 
@@ -29,7 +30,7 @@ const katex = { render(tex, node) {
   Object.assign(node, { tag: "math", textContent: tex });
 } };
 function short(node) {
-  if (node.tag === "#text") return node.textContent;
+  if (node.tag === "#text") return node.textContent.replaceAll("<", "&lt;");
   const inside = node.children.map(short).join("") || node.textContent;
   if (["div", "span", "thead", "tbody"].includes(node.tag)) return inside;
   const tag = node.tag === "button" ? "a" : node.tag;

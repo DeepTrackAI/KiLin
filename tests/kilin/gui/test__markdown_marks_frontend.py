@@ -58,6 +58,25 @@ class TestCodeInsideALine(MarkdownFixture):
                 "``Rye'' and <code>oat('')</code> (``Wheat'')"})
 
 
+class TestLoweredAndRaisedText(MarkdownFixture):
+
+    def test_only_these_two_elements_are_read(self) -> None:
+        self.check_shown({
+            "H<sub>2</sub>O and 10<sup>-3</sup>":
+                "H<sub>2</sub>O and 10<sup>-3</sup>",
+            "x<sup>**n** + `a`</sup>":
+                "x<sup><strong>n</strong> + <code>a</code></sup>",
+            "`<sub>2</sub>` and CO<sub>2":
+                "<code><sub>2</sub></code> and CO&lt;sub>2",
+            "<sub></sub> and <sup>a<b></sup>":
+                "&lt;sub>&lt;/sub> and &lt;sup>a&lt;b>&lt;/sup>",
+            "<sub id=a>2</sub>": "&lt;sub id=a>2&lt;/sub>",
+        })
+        self.check_shown({
+            "Rye<sup>[1]</sup>": "Rye<sup><cite>[1]</cite></sup>",
+        }, cited=True)
+
+
 class TestBoldItalicAndStruckText(MarkdownFixture):
 
     def test_marks_stand_inside_each_other(self) -> None:

@@ -6105,8 +6105,9 @@ const MARKDOWN_INLINE = {
   link: /!?\[(?:[^[\]]|\[[^[\]]*\])+\]\(https:\/\/(?:[^\s()]|\([^\s()]*\))+(?:\s+(?:"[^"]*"|'[^']*'))?\s*\)/,
   // Citations such as [1] or [2, 3].
   citation: /\[\d+(?:\s*,\s*\d+)*\]/,
-  // The only HTML that is read: a break of the line.
+  // The only HTML that is read: a break of the line, lowered and raised text.
   lineBreak: /(?<!\\)<[bB][rR][ \t]*\/?>/,
+  script: /<sub>[^<\n]+<\/sub>|<sup>[^<\n]+<\/sup>/,
   // These stay as they are: an address, names of code such as __init__ and
   // _a_b_, and a mark behind a backslash.
   plain: /https?:\/\/[^\s<>*`[\]]+|__(?:[a-z]\w*|[A-Z][A-Z\d_]*)__|(?<!\w)_[A-Za-z\d]+_\w*_|(?<!\\)\\[*_~]/,
@@ -6247,7 +6248,7 @@ function appendInlineMarkdown(element, text, linkCitation) {
   let last = 0;
   for (let match = pattern.exec(text); match; match = pattern.exec(text)) {
     const [source] = match;
-    const { code, ticks, inside, maths, link, citation, lineBreak, mark } = match.groups;
+    const { code, ticks, inside, maths, link, citation, lineBreak, script, mark } = match.groups;
     const after = text.slice(pattern.lastIndex);
     let before = text.slice(last, match.index);
     // "\*" means a star. "\_" stays as it is, because LaTeX needs it.
@@ -6295,6 +6296,9 @@ function appendInlineMarkdown(element, text, linkCitation) {
     } else if (lineBreak) {
       // Recognize only the attribute-free break tag, never arbitrary HTML.
       part = document.createElement("br");
+    } else if (script) {
+      part = document.createElement(script.slice(1, 4));
+      appendInlineMarkdown(part, script.slice(5, -6), linkCitation);
     } else if (mark) {
       part = markdownMark(mark, text.slice(Math.max(0, match.index - 5), match.index), after);
     }
