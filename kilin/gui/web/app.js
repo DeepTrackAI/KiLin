@@ -5701,7 +5701,8 @@ const MARKDOWN_QUOTE = /^\s{0,3}>\s?/;
 const MARKDOWN_BULLET = /^\s{0,3}[-*+]\s+/;
 const MARKDOWN_NUMBER = /^\s{0,3}\d{1,3}[.)]\s+/;
 // Display maths: a line starting with $$ or \[, up to the closing $$ or \].
-const MARKDOWN_MATH = /^\s*(\$\$|\\\[)/;
+// If text follows in the same line, all of it is text. \[1\] is a citation.
+const MARKDOWN_MATH = /^\s*(?:\$\$(?!\$|.*\$\$\s*[^\s.,;:])|\\\[(?![\d\s,]+\\\]|.*\\\]\s*[^\s.,;:]))/;
 // The line under a table's header: dashes per column, colons for alignment.
 const MARKDOWN_TABLE_DIVIDER = /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/;
 
@@ -5747,11 +5748,63 @@ function isMarkdownBlockStart(line) {
 }
 
 /**
+ * Read display maths, $$ … $$ or \[ … \], from its first line on.
+ *
+ * @param lines All source lines.
+ * @param index Index of its first line.
+ * @returns Its LaTeX as tex, its source, the index of its last line as end and
+ *   the text behind it there; or null if it is none, or has no end.
+ */
+function displayMaths(lines, index) {
+  const open = lines[index].trim().slice(0, 2);
+  const close = open === "$$" ? /(?<!\\)\$\$/ : /\\\]/;
+  const inside = [];
+  for (let end = index; end < lines.length; end += 1) {
+    const line = end > index ? lines[end].trim() : lines[end].trim().slice(2);
+    const at = line.search(close);
+    inside.push(at < 0 ? line : line.slice(0, at));
+    if (at < 0) continue;
+    const tex = inside.join("\n");
+    // Nothing, or paragraphs of text, between two marks is no formula.
+    if (!tex.trim() || (/\n\n/.test(tex) && MATHS_WORDS.test(tex))) return null;
+    const behind = line.slice(at + 2).trim();
+    const stop = /^[.,;:]$/.test(behind) ? behind : "";
+    return { tex: tex + stop, source: open + tex + line.slice(at, at + 2) + stop, end, behind: stop ? "" : behind };
+  }
+  return null;
+}
+
+/**
+ * Find the end of a text: an empty line, or the beginning of another block.
+ *
+ * A formula can begin at the end of a line, as in "We get: $$". The line is
+ * divided there.
+ *
+ * @param lines All source lines.
+ * @param index Index of its first line.
+ * @returns Index of the first line behind it.
+ */
+function markdownTextEnd(lines, index) {
+  let end = index;
+  while (end < lines.length && lines[end].trim() && !isMarkdownTableStart(lines, end)
+    && (end === index || !isMarkdownBlockStart(lines[end]))) {
+    const [, text, open] = lines[end].match(/^(.*[^\s$])\s*(\$\$|\\\[)\s*$/) ?? [];
+    // In "the sum $$ a + b $$", the last mark is an end.
+    const maths = open && text.split("$$").length % 2 ? displayMaths([open, ...lines.slice(end + 1)], 0) : null;
+    // It has no empty lines, and the line in which it ends begins with $$.
+    if (maths && /^(?:\n.+)+\n$/.test(maths.tex) && !MATHS_WORDS.test(maths.tex)) lines.splice(end, 1, text, open);
+    end += 1;
+  }
+  return end;
+}
+
+/**
  * Build LaTeX maths as MathML, which Qt WebEngine draws natively.
  *
  * KaTeX (``katex/katex.min.js``) writes the markup itself and runs
  * without ``trust``, so commands such as \href are refused. LaTeX it
- * cannot read, or a missing KaTeX, shows the original text instead.
+ * cannot read, or a missing KaTeX, shows the original text instead. The
+ * label of an equation in a manuscript is not shown.
  *
  * @param tex LaTeX between the delimiters.
  * @param source The original text, delimiters included.
@@ -5762,7 +5815,8 @@ function mathNode(tex, source, display) {
   const node = document.createElement(display ? "div" : "span");
   node.className = display ? "answer-math display" : "answer-math";
   try {
-    katex.render(tex, node, { displayMode: display, output: "mathml", throwOnError: true });
+    katex.render(tex, node, { displayMode: display, output: "mathml", throwOnError: true,
+      macros: { "\\label": "\\@secondoftwo{#1}{}" } });
   } catch {
     node.textContent = source;
   }
@@ -5784,6 +5838,11 @@ function mathNode(tex, source, display) {
 function renderMarkdown(host, text, linkCitation = null) {
   const lines = String(text || "").replace(/\r\n?/g, "\n").split("\n");
   let index = 0;
+  // Go on behind a block. Text in its last line is a paragraph of its own.
+  const goOn = (end, behind) => {
+    if (behind) lines[end] = behind;
+    index = behind ? end : end + 1;
+  };
   while (index < lines.length) {
     const line = lines[index];
     if (!line.trim()) { index += 1; continue; }
@@ -5803,26 +5862,13 @@ function renderMarkdown(host, text, linkCitation = null) {
       continue;
     }
     if (MARKDOWN_MATH.test(line)) {
-      // Everything up to the matching $$ or \] is one display formula; it
-      // may also fit on one line, as in "$$ x^2 $$".
-      const first = line.trim();
-      const close = first.startsWith("$$") ? "$$" : "\\]";
-      let end = first.length > 2 && first.endsWith(close) ? index : -1;
-      for (let next = index + 1; end < 0 && next < lines.length; next += 1) {
-        if (lines[next].trim().endsWith(close)) end = next;
-      }
-      if (end < 0) {
-        // Never closed (or still streaming): keep the line as text.
-        const element = document.createElement("p");
-        element.textContent = line;
-        host.append(element);
-        index += 1;
+      const maths = displayMaths(lines, index);
+      // Never closed (or still streaming): it is text, as below.
+      if (maths) {
+        host.append(mathNode(maths.tex.trim(), maths.source, true));
+        goOn(maths.end, maths.behind);
         continue;
       }
-      const source = lines.slice(index, end + 1).map((part) => part.trim()).join("\n");
-      host.append(mathNode(source.slice(2, -2).trim(), source, true));
-      index = end + 1;
-      continue;
     }
     if (isMarkdownTableStart(lines, index)) {
       const header = markdownTableCells(line);
@@ -5901,14 +5947,11 @@ function renderMarkdown(host, text, linkCitation = null) {
       host.append(list);
       continue;
     }
-    const paragraph = [];
-    while (index < lines.length && lines[index].trim() && !isMarkdownBlockStart(lines[index])
-      && !isMarkdownTableStart(lines, index)) {
-      paragraph.push(lines[index++]);
-    }
+    const end = markdownTextEnd(lines, index);
     const element = document.createElement("p");
-    appendInlineMarkdown(element, paragraph.join("\n"), linkCitation);
+    appendInlineMarkdown(element, lines.slice(index, end).join("\n"), linkCitation);
     host.append(element);
+    index = end;
   }
 }
 
@@ -5966,7 +6009,7 @@ const MATHS_WORDS = /(?<![\\\p{L}])\p{L}{2,}[,;:]?\s+\p{L}{2,}(?![^{}]{0,99}\})/
  * @returns Whether it is maths.
  */
 function isMaths(inside, sign, before, after) {
-  if (MATHS_WORDS.test(inside)) return false;
+  if (!inside.trim() || MATHS_WORDS.test(inside)) return false;
   // A command is maths whatever stands beside it: 128$\times$128, 20 $ \pm $ 5.
   if (sign !== "$" || /\\[a-z]/i.test(inside)) return true;
   const spaced = /^\s/.test(inside);

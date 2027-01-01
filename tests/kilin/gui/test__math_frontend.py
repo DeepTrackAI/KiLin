@@ -147,7 +147,11 @@ assert.equal(math.textContent, "$\\frac{a$");
 // An unclosed $$ (or one still streaming) stays text and is not lost.
 host = render("$$ x^2\nMore text.");
 assert.deepEqual(host.children.map((child) => child.textContent),
-  ["$$ x^2", "More text."]);
+  ["$$ x^2\nMore text."]);
+// The label of an equation is for LaTeX, not for the reader.
+[math] = render("$$ V = h \\label{eq:volume} $$").children;
+assert.match(math.html, /<math/);
+assert.doesNotMatch(math.html.split("<annotation")[0], /volume/);
 // Links are refused: KaTeX runs without trust and makes no href.
 [math] = inline("Link $\\href{javascript:alert(1)}{x}$.");
 assert.match(math.html, /<math/);
@@ -240,6 +244,58 @@ class TestFormulasAndPrices(MarkdownFixture):
                 "So $ and <math>a</math> in $ differ.",
             "A \\( or \\(a\\), a \\[ or \\[b\\]":
                 "A \\( or <math>a</math>, a \\[ or <math>b</math>",
+        })
+
+
+class TestFormulasInLinesOfTheirOwn(MarkdownFixture):
+
+    def test_text_behind_a_formula_is_no_part_of_it(self) -> None:
+        self.check_shown({
+            "$$ V = h $$ is the volume.\n\n\\[ a \\] too.":
+                "<p><math>V = h</math> is the volume.</p>"
+                "<p><math>a</math> too.</p>",
+            "$$\nV = h\n$$ where **h** is high.\n\nThen $$ a $$.":
+                "<math display>V = h</math>"
+                "<p>where <strong>h</strong> is high.</p>"
+                "<p>Then <math>a</math>.</p>",
+            "\\[\nV = h\n\\],\nwhere": "<math display>V = h\n,</math>"
+                "<p>where</p>",
+            "$$ a $$.": "<math display>a .</math>",
+            "  $$\n  rye mass = 5\n  $$.":
+                "<math display>rye mass = 5\n.</math>",
+            "\\[1\\]\nsays so.": "\\[1\\]\nsays so.",
+        })
+
+    def test_formula_begins_at_the_end_of_a_line(self) -> None:
+        self.check_shown({
+            "We get: $$\n  - a\n  $$\nThen \\[\nb\n\\] and $$\nc\n$$":
+                "<p>We get:</p><math display>- a</math><p>Then</p>"
+                "<math display>b</math><p>and</p><math display>c</math>",
+            # Here the last signs of the first line are an end.
+            "The sum $$ a $$\nor\n$$ b $$ is right.":
+                "The sum <math>a</math>\nor\n<math>b</math> is right.",
+            # And here they are no signs of a formula.
+            "It is $$\n- old\n\n$$ a $$":
+                "<p>It is $$</p><ul><li>old</li></ul><math display>a</math>",
+            "It is $$\n- old\n- and $$ a $$":
+                "<p>It is $$</p><ul><li>old</li><li>and"
+                " <math>a</math></li></ul>",
+            "It is $$\n> very old\n$$": "<p>It is $$</p><blockquote>"
+                "<p>very old</p></blockquote><p>$$</p>",
+        })
+
+    def test_signs_that_do_not_enclose_a_formula_stay(self) -> None:
+        self.check_shown({
+            "$$ a\n**Then**": "$$ a\n<strong>Then</strong>",
+            "$$\nAn old oven\n\nbakes well\n$$":
+                "<p>$$\nAn old oven</p><p>bakes well</p><p>$$</p>",
+            "$$\na\n\nb\n$$": "<math display>a\n\nb</math>",
+            "$$$ dear\n$$ fair": "<p>$$$ dear</p><p>$$ fair</p>",
+            "Dear: $$$\na\n$$ fair": "<p>Dear: $$$\na</p><p>$$ fair</p>",
+            "$$ $$\n\nThen": "<p>$$ $$</p><p>Then</p>",
+            "$$\n\\wrong\n$$ then": "$$\n\\wrong\n$$<p>then</p>",
+            "$$ \\wrong $$.": "$$ \\wrong $$.",
+            "$$\na = 5\\$$$": "<math display>a = 5\\$</math>",
         })
 
 
