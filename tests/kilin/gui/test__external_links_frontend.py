@@ -1,8 +1,8 @@
 """Test that report links never request the network while rendering.
 
-The inline renderer creates link-like buttons without remote ``href``
-attributes. Only clicking calls the native bridge to open a browser. The
-address is the whole one, also with brackets in it.
+The inline renderer creates links without remote ``href`` attributes. Only
+a click or Enter calls the native bridge to open a browser. The address is the
+whole one, also with brackets in it.
 
 """
 
@@ -36,8 +36,11 @@ class Element {
     this.tag = tag; this.children = []; this.events = {};
   }
   append(...children) { this.children.push(...children); }
+  setAttribute(name, value) { this[name] = value; }
   addEventListener(name, callback) { this.events[name] = callback; }
 }
+let selected = false;
+const window = { getSelection: () => ({ isCollapsed: !selected }) };
 const document = { createElement: (tag) => new Element(tag) };
 """
         script += markdown_renderer() + r"""
@@ -46,21 +49,34 @@ appendInlineMarkdown(host,
   "[Search Google Scholar]"
   + "(https://scholar.google.com/scholar?q=Smith) [3]", null);
 assert.equal(opened.length, 0);
-const button = host.children.find((child) => child instanceof Element);
-assert.equal(button.tag, "button");
-assert.equal(button.className, "external-link");
-assert.equal(button.href, undefined);
-assert.deepEqual(button.children.filter(Boolean), ["Search Google Scholar"]);
-let prevented = false;
-let stopped = false;
-button.events.click({
-  preventDefault: () => { prevented = true; },
-  stopPropagation: () => { stopped = true; },
+const link = host.children.find((child) => child instanceof Element);
+// Not a button: that is a box, in which no line of the text can end.
+assert.equal(link.tag, "a");
+assert.equal(link.className, "external-link");
+assert.equal(link.role, "link");
+assert.equal(link.tabIndex, 0);
+assert.equal(link.href, undefined);
+assert.deepEqual(link.children.filter(Boolean), ["Search Google Scholar"]);
+let prevented = 0;
+let stopped = 0;
+const act = (name, key) => link.events[name]({
+  key,
+  preventDefault: () => { prevented += 1; },
+  stopPropagation: () => { stopped += 1; },
 });
-assert.equal(opened.length, 1);
-assert.equal(opened[0], "https://scholar.google.com/scholar?q=Smith");
-assert.equal(prevented, true);
-assert.equal(stopped, true);
+act("click");
+assert.deepEqual(opened, ["https://scholar.google.com/scholar?q=Smith"]);
+assert.deepEqual([prevented, stopped], [1, 1]);
+act("keydown", "Enter");
+assert.equal(opened.length, 2);
+act("keydown", "Tab");
+assert.deepEqual([opened.length, prevented], [2, 2]);
+// The user selects the name of the link, to copy it.
+selected = true;
+act("click");
+assert.deepEqual([opened.length, prevented], [2, 2]);
+act("keydown", "Enter");
+assert.deepEqual([opened.length, prevented], [3, 3]);
 const unsafe = new Element("p");
 appendInlineMarkdown(unsafe, "[Bad](javascript:alert(1))", null);
 assert.equal(unsafe.children.some((node) => node instanceof Element), false);

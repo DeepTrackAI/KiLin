@@ -6285,17 +6285,23 @@ function appendInlineMarkdown(element, text, linkCitation) {
           !url.username && !url.password) {
         // No href: WebEngine cannot speculatively fetch a link it only
         // displays. A deliberate click delegates opening to the browser.
-        part = document.createElement("button");
-        part.type = "button";
+        // A button would be a box, in which no line of the text can end.
+        part = document.createElement("a");
+        part.setAttribute("role", "link");
+        part.tabIndex = 0;
         part.className = "external-link";
         // An image in the name of a link, such as a badge, is its text.
         appendInlineMarkdown(part, label.replace(/!\[([^[\]]*)\]\([^()]*\)/g, "$1"), null);
         part.title = url.href;
-        part.addEventListener("click", (event) => {
+        const open = (event) => {
+          // Another key, or a click that selects the name to copy it.
+          if (event.key ? event.key !== "Enter" : window.getSelection()?.isCollapsed === false) return;
           event.preventDefault();
           event.stopPropagation();
           bridge?.openExternalLink(url.href);
-        });
+        };
+        part.addEventListener("click", open);
+        part.addEventListener("keydown", open);
       }
     } else if (citation) {
       part = linkCitation?.(citation) ?? citation;

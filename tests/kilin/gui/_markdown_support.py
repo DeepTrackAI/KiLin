@@ -34,15 +34,15 @@ function short(node) {
   if (node.tag === "#text") return node.textContent.replaceAll("<", "&lt;");
   const inside = node.children.map(short).join("") || node.textContent;
   if (["div", "span", "thead", "tbody"].includes(node.tag)) return inside;
-  const tag = node.tag === "button" ? "a" : node.tag;
   const values = Object.entries({
     start: node.start, value: node.value, align: node.style.textAlign,
   }).filter(([, value]) => (value ?? "") !== "");
   const open = [
-    tag, node.className.replace("external-link", ""), node.title,
+    node.tag, node.className.replace("external-link", ""), node.title,
     ...values.map((pair) => pair.join("=")),
   ].filter(Boolean).join(" ");
-  const end = ["br", "hr"].includes(tag) ? "" : `</${tag.split(" ")[0]}>`;
+  const end = ["br", "hr"].includes(node.tag) ? ""
+    : `</${node.tag.split(" ")[0]}>`;
   return `<${open}>${inside}${end}`;
 }
 const cite = (marker) => Object.assign(new Node("cite"),
