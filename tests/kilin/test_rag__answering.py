@@ -266,9 +266,10 @@ class TestRAGAnswerOrchestration(unittest.TestCase):
     def test_brainstorming_followups_use_selected_intent_guidance(self):
         """Refine and evaluate without inheriting ideation instructions."""
 
-        for type_id, name in itertools.product(
-            ("creative_brainstorming", "grounded_brainstorming"),
-            ("develop_idea", "evidence_check"),
+        for type_id, name in (
+            ("creative_brainstorming", "evidence_check"),
+            ("grounded_brainstorming", "develop_idea"),
+            ("grounded_brainstorming", "evidence_check"),
         ):
             with self.subTest(type_id=type_id, intent=name), \
                     TemporaryDirectory() as temporary:
@@ -287,7 +288,7 @@ class TestRAGAnswerOrchestration(unittest.TestCase):
                 prompt = session.chat_session.reply.call_args.args[0]
                 self.assertIn(intent.answer_guidance, prompt)
                 self.assertNotIn(config.answer_guidance, prompt)
-                self.assertNotIn("wild-card", prompt)
+                self.assertNotIn("set of hypotheses", prompt)
                 self.assertIn("Current project evidence: none.", prompt)
                 session.chat_session.reply.assert_called_once()
 

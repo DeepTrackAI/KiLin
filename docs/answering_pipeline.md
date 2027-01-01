@@ -830,11 +830,15 @@ order as the system conditions, with independent per-name inheritance.
 Only text or false is permitted; absent settings add nothing. The final
 prompts of tools do not get this text.
 
-The brainstorming project types use neutral global answer guidance and
-intent-specific guidance for generating ideas, refining a selected idea,
-checking evidence, and exploring research context. This prevents a default
-request for divergent alternatives from leaking into follow-up evaluation.
-What a project itself sets counts more than both.
+The brainstorming project types use neutral global answer guidance.
+Brainstorming (Grounded) also has intent-specific guidance for generating
+ideas, refining a selected idea, checking evidence, and exploring research
+context. This prevents a default request for divergent alternatives from
+leaking into follow-up evaluation. Brainstorming (Creative) has none for
+ideas: the global guidance holds there, so the request decides on the number,
+the length and the form. Its system prompt asks for several different ideas
+unless the request names a number. What a project itself sets counts more than
+both.
 
 The composed system prompt, with its conditional text and the history
 instruction, counts as input like every other message, so the answer length

@@ -11,6 +11,7 @@ These tests verify prompt propagation, not a local model's compliance.
 
 from __future__ import annotations
 
+import itertools
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -127,9 +128,35 @@ class TestIntentRoleBoundaries(unittest.TestCase):
                 self.assertNotIn("Cite only the evidence numbers", prompt)
                 self.assertNotIn("source-supported observations", prompt)
                 if type_id == "creative_brainstorming":
-                    self.assertIn("wild-card idea", prompt)
+                    self.assertIn("requested task and format", prompt)
                 else:
                     self.assertIn("scientific premises", prompt)
+
+    def test_creative_ideas_follow_the_number_and_form_of_the_request(self):
+        """Let only the request say how many ideas come, and in which form.
+
+        Every kind of request for ideas had a wish of its own, such as 3 to
+        5 ideas, a wild card or a surprising bridge, also for "one idea".
+        """
+
+        config = project_type("creative_brainstorming")
+        question = "One idea for a door that closes quietly, in two sentences."
+        for intent_id, evidence in itertools.product(
+            ("open_ideation", "grounded_ideation", "cross_domain",
+             "challenge_assumptions", "develop_idea"),
+            ((), (_evidence(),)),
+        ):
+            with self.subTest(intent=intent_id, evidence=len(evidence)):
+                system, prompt = self._model_input(
+                    config.id, intent_id, evidence, question,
+                )
+                self.assertIn(config.answer_guidance, prompt)
+                # Without a number, the ideas are still several and bold.
+                self.assertIn("several genuinely different ideas", system)
+                self.assertIn("unless the request names a number", system)
+                for text in (system, prompt):
+                    self.assertNotRegex(
+                        text, r"(?i)wild.card|\b3-5\b|\bset of\b|at least one")
 
     def test_research_intents_retain_documentary_boundary(self):
         for type_id, intent_id in (
