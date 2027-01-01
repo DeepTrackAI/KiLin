@@ -5864,7 +5864,8 @@ function outdent(lines, width) {
  * Find the end of a list item.
  *
  * What is indented belongs to it, also behind empty lines: more text, lists,
- * code, tables and maths.
+ * code, tables and maths. So does text below a line that ends with two
+ * spaces, because these only break the line.
  *
  * @param lines All source lines, the first one without its mark.
  * @param index Index of the first line of the item.
@@ -5875,7 +5876,8 @@ function markdownItemEnd(lines, index, width) {
   let end = index + 1;
   for (let next = index; next < lines.length; next += 1) {
     if (!lines[next].trim()) continue;
-    if (next > index && indentation(lines[next]) < width) break;
+    if (next > index && indentation(lines[next]) < width && !(/\S {2,}$/.test(lines[next - 1])
+      && !isMarkdownBlockStart(lines[next]) && !isMarkdownTableStart(lines, next))) break;
     // Code and maths are whole, also if their other lines are less indented.
     if (MARKDOWN_FENCE.test(lines[next])) {
       const last = markdownFenceEnd(lines, next);
@@ -5939,7 +5941,7 @@ function appendMarkdownList(host, lines, index, linkCitation, depth) {
     lines[index] = lines[index].slice(mark.length);
     const end = markdownItemEnd(lines, index, indentation(mark) + 2);
     const more = lines.slice(index + 1, end);
-    const width = indentation(more.find((line) => line.trim()) ?? "");
+    const width = indentation(more.find((line) => /^\s+\S/.test(line)) ?? "");
     fillMarkdownItem(item, [lines[index], ...outdent(more, width)], linkCitation, depth);
     list.append(item);
     // Items with empty lines between them are one list.

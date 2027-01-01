@@ -129,6 +129,28 @@ class TestWhereAListEnds(MarkdownFixture):
             "1984. A book": "1984. A book",
         })
 
+    def test_text_below_a_break_of_the_line_belongs_to_the_item(self) -> None:
+        self.check_shown({
+            # Two spaces at the end of a line only break it.
+            "1. **Mix**  \nAll night.   \nOr less.\n\n2. Bake":
+                "<ol spaced><li><strong>Mix</strong>  \nAll night.   \n"
+                "Or less.</li><li>Bake</li></ol>",
+            "- Mix:  \n  - rye  \nor oat\n- Bake":
+                "<ul><li>Mix:  <ul><li>rye  \nor oat</li></ul></li>"
+                "<li>Bake</li></ul>",
+            "- Mix  \nwell:\n \n      - rye\n- Bake":
+                "<ul><li>Mix  \nwell:<ul><li>rye</li></ul></li>"
+                "<li>Bake</li></ul>",
+            # Anything but text ends the item, as an empty line does.
+            "- Mix  \n- Bake  \n\nThen":
+                "<ul><li>Mix  </li><li>Bake  </li></ul><p>Then</p>",
+            "- Mix  \n## Bake": "<ul><li>Mix  </li></ul><h4>Bake</h4>",
+            "- Mix  \n| a |\n| - |": "<ul><li>Mix  </li></ul><table><tr>"
+                "<th>a</th></tr></table>",
+            "- Mix \nThen": "<ul><li>Mix </li></ul><p>Then</p>",
+            "- Mix\n  \nThen": "<ul><li>Mix</li></ul><p>Then</p>",
+        })
+
     def test_very_deep_lists_and_quotes_become_text(self) -> None:
         deep = "\n".join(" " * 2 * level + "- a" for level in range(22))
         self.check_shown({

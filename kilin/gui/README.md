@@ -447,10 +447,11 @@ and raise text. They remain literal in code spans and fenced code blocks; other
 raw HTML is not interpreted.
 
 What is indented below an item of a list belongs to it: another list, a
-paragraph, a quote, code, a table or maths. A numbered list shows the numbers
-that are written, and counts on where each of them is the same. Items that
-begin with `[ ]` or `[x]` have a box, which cannot be ticked. In a table, a bar
-inside code or maths does not divide a cell.
+paragraph, a quote, code, a table or maths. So does text below a line that ends
+with two spaces. A numbered list shows the numbers that are written, and counts
+on where each of them is the same. Items that begin with `[ ]` or `[x]` have a
+box, which cannot be ticked. In a table, a bar inside code or maths does not
+divide a cell.
 
 LaTeX maths (`$…$`, `\(…\)`, `$$…$$`, `\[…\]`) is drawn by the bundled KaTeX
 (`web/katex/`, MIT) as MathML, without fonts or network access; LaTeX it cannot
