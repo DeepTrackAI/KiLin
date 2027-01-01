@@ -5694,7 +5694,9 @@ function appendMemoryProvenance(row, turn) {
 }
 
 // Markdown blocks the renderer recognizes at the start of a line.
-const MARKDOWN_FENCE = /^\s*```/;
+const MARKDOWN_FENCE = /^\s*(`{3,})[^`]*$/;
+// The end of a block of code: backticks without the name of a language.
+const MARKDOWN_FENCE_END = /^\s*(`{3,})(?![\w{`])\s*/;
 const MARKDOWN_HEADING = /^\s{0,3}(#{1,6})\s+(.*?)\s*#*\s*$/;
 const MARKDOWN_RULE = /^\s{0,3}([-*_])(\s*\1){2,}\s*$/;
 const MARKDOWN_QUOTE = /^\s{0,3}>\s?/;
@@ -5745,6 +5747,31 @@ function isMarkdownTableStart(lines, index) {
 function isMarkdownBlockStart(line) {
   return [MARKDOWN_FENCE, MARKDOWN_MATH, MARKDOWN_HEADING, MARKDOWN_RULE, MARKDOWN_QUOTE, MARKDOWN_BULLET,
     MARKDOWN_NUMBER].some((pattern) => pattern.test(line));
+}
+
+/**
+ * Find the end of a block of code: a line with at least as many backticks.
+ *
+ * A file with code in it, such as a README, can have blocks inside: each
+ * names its language, and has an end of its own.
+ *
+ * @param lines All source lines.
+ * @param index Index of its first line.
+ * @returns Index of its last line, or the number of lines if it has no end.
+ */
+function markdownFenceEnd(lines, index) {
+  const marks = (line, pattern) => line.match(pattern)?.[1].length ?? 0;
+  const own = marks(lines[index], MARKDOWN_FENCE);
+  let inside = 0, first = lines.length;
+  for (let end = index + 1; end < lines.length; end += 1) {
+    if (marks(lines[end], MARKDOWN_FENCE_END) >= own) {
+      if (!inside) return end;
+      inside -= 1;
+      first = Math.min(first, end);
+    } else if (marks(lines[end], MARKDOWN_FENCE) >= own) inside += 1;
+  }
+  // The blocks do not add up, so the first end counts.
+  return first;
 }
 
 /**
@@ -5799,6 +5826,32 @@ function markdownTextEnd(lines, index) {
 }
 
 /**
+ * Measure how far a line is indented; a tab counts as four spaces.
+ *
+ * @param line Source line.
+ * @returns Number of spaces before its text.
+ */
+function indentation(line) {
+  return line.match(/^\s*/)[0].replace(/\t/g, "    ").length;
+}
+
+/**
+ * Move lines to the left. Tabs further in stay, because a Makefile needs them.
+ *
+ * @param lines Source lines.
+ * @param width Number of spaces to take away before their text, if they are
+ *   there.
+ * @returns New lines.
+ */
+function outdent(lines, width) {
+  return lines.map((line) => {
+    let at = 0, left = width;
+    while (left > 0 && /\s/.test(line[at] ?? "")) left -= line[at++] === "\t" ? 4 : 1;
+    return " ".repeat(Math.max(0, -left)) + line.slice(at);
+  });
+}
+
+/**
  * Build LaTeX maths as MathML, which Qt WebEngine draws natively.
  *
  * KaTeX (``katex/katex.min.js``) writes the markup itself and runs
@@ -5847,18 +5900,16 @@ function renderMarkdown(host, text, linkCitation = null) {
     const line = lines[index];
     if (!line.trim()) { index += 1; continue; }
     if (MARKDOWN_FENCE.test(line)) {
-      const code = [];
-      index += 1;
-      while (index < lines.length && !MARKDOWN_FENCE.test(lines[index])) code.push(lines[index++]);
-      index += 1;
+      const end = markdownFenceEnd(lines, index);
       const pre = document.createElement("pre");
-      if (/^\s*```[ \t]*latex[ \t]*$/i.test(line)) {
+      if (/^\s*`+[ \t]*latex[ \t]*$/i.test(line)) {
         pre.className = "answer-latex-source";
       }
       const element = document.createElement("code");
-      element.textContent = code.join("\n");
+      element.textContent = outdent(lines.slice(index + 1, end), indentation(line)).join("\n");
       pre.append(element);
       host.append(pre);
+      goOn(end, lines[end]?.replace(MARKDOWN_FENCE_END, ""));
       continue;
     }
     if (MARKDOWN_MATH.test(line)) {

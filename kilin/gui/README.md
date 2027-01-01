@@ -450,8 +450,9 @@ read stays as text, and the `\label` of an equation is left out. Spaces inside
 its signs do not matter, as in `$ x $`. Prices, as in "between $ 5 and $ 10",
 and other dollar signs are no maths. Fenced `latex` blocks display source text
 with long lines wrapped, while preserving explicit line breaks and indentation;
-other code blocks scroll horizontally. The page itself cannot load remote URLs,
-which does not prevent the engine from downloading models.
+other code blocks scroll horizontally. A code block can have others inside, as
+the text of a README has. The page itself cannot load remote URLs, which does
+not prevent the engine from downloading models.
 
 ### While an answer is written
 
