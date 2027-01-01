@@ -64,9 +64,10 @@ __all__ = [
 ]
 
 # Of a longer output, half of this is kept from its beginning and half from
-# its end: a whole log or table would hide the code, and fill the context of
-# the model. See "Notebooks" in docs/source_pipeline.md.
-_MAX_OUTPUT_CHARACTERS: Final[int] = 2000
+# its end. Most tables of results fit, also that of a regression with a dozen
+# variables. A whole log would hide the code, and fill the context of the
+# model. See "Notebooks" in docs/source_pipeline.md.
+_MAX_OUTPUT_CHARACTERS: Final[int] = 3000
 # The text of a widget is its state when it was made, such as "0%".
 _WIDGET: Final[str] = "application/vnd.jupyter.widget-view+json"
 _TERMINAL_CODES: Final[re.Pattern[str]] = re.compile(

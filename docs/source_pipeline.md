@@ -380,8 +380,8 @@ mean weight: 812.3 g
 | The line that stands for a picture, such as `<Figure size 640x480 with 1 Axes>` | The picture |
 | | Progress bars and other widgets |
 
-- **At most 2,000 characters for each cell**, all its outputs together. Of a
-  longer output, the beginning and the end are read, with up to 1,000
+- **At most 3,000 characters for each cell**, all its outputs together. Of a
+  longer output, the beginning and the end are read, with up to 1,500
   characters each, cut at the end of a line. Between them stands a line such as
   `[… 3,412 characters left out …]`. So a value from the middle of a long table
   or log is not found. The number is `_MAX_OUTPUT_CHARACTERS` in

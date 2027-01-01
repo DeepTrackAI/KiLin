@@ -310,12 +310,12 @@ class TestNotebookOutputs(unittest.TestCase):
         """Count all outputs of a cell, and cut at the ends of lines."""
 
         limit = sources_ipynb._MAX_OUTPUT_CHARACTERS
-        self.assertEqual(limit, 2000)
+        self.assertEqual(limit, 3000)
         self._assert_read([_printed("-" * limit)], "-" * limit)
-        # 300 lines of 15 characters: 62 fit into half of the limit.
+        # 300 lines of 15 characters: 93 fit into half of the limit.
         lines = [f"loaf {number}: 812 g" for number in range(100, 400)]
         expected = "\n".join([
-            *lines[:62], "[… 2,817 characters left out …]", *lines[-62:],
+            *lines[:93], "[… 1,825 characters left out …]", *lines[-93:],
         ])
         self._assert_read([_printed("\n".join(lines))], expected)
         self._assert_read([
@@ -324,8 +324,8 @@ class TestNotebookOutputs(unittest.TestCase):
         ], expected)
         # A line that is too long by itself is cut inside.
         self._assert_read(
-            [_printed("a" * 2500 + "b" * 2500)], "a" * 1000
-            + "\n[… 3,000 characters left out …]\n" + "b" * 1000,
+            [_printed("a" * 2500 + "b" * 2500)], "a" * 1500
+            + "\n[… 2,000 characters left out …]\n" + "b" * 1500,
         )
 
     def test_half_of_an_emoji_in_an_output_is_replaced(self) -> None:
