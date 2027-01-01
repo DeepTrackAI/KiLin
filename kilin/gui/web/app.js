@@ -5714,16 +5714,21 @@ const MARKDOWN_DEPTH = 20;
 /**
  * Split one Markdown table row into its cell texts.
  *
- * Outer pipes are optional; an escaped pipe (\|) stays inside its cell.
+ * Outer pipes are optional; an escaped pipe (\|) stays inside its cell. So
+ * does one in code or maths, unless the row has too few cells then.
  *
  * @param line Table row source line.
+ * @param columns Number of columns of the table.
  * @returns Trimmed cell texts, left to right.
  */
-function markdownTableCells(line) {
+function markdownTableCells(line, columns) {
   let row = line.trim();
   if (row.startsWith("|")) row = row.slice(1);
   if (row.endsWith("|") && !row.endsWith("\\|")) row = row.slice(0, -1);
-  return row.split(/(?<!\\)\|/).map((cell) => cell.trim().replace(/\\\|/g, "|"));
+  const split = (source) => source.split(/(?<!\\)\|/).map((cell) => cell.trim().replace(/\\\|/g, "|"));
+  const cells = split(row);
+  const whole = split(row.replace(/`[^`]+`|\$[^$]+\$|\\\(.+?\\\)/g, (part) => part.replace(/(?<!\\)\|/g, "\\|")));
+  return whole.length < columns ? cells : whole;
 }
 
 /**
@@ -5738,7 +5743,8 @@ function isMarkdownTableStart(lines, index) {
   const header = lines[index];
   const divider = lines[index + 1];
   if (!header?.includes("|") || !divider?.includes("|") || !MARKDOWN_TABLE_DIVIDER.test(divider)) return false;
-  return markdownTableCells(header).length === markdownTableCells(divider).length;
+  const columns = markdownTableCells(divider, Infinity).length;
+  return markdownTableCells(header, columns).length === columns;
 }
 
 /**
@@ -6018,30 +6024,31 @@ function renderMarkdown(host, text, linkCitation = null, depth = 0) {
       }
     }
     if (isMarkdownTableStart(lines, index)) {
-      const header = markdownTableCells(line);
       // Alignment per column comes from the colons in the divider row.
-      const align = markdownTableCells(lines[index + 1]).map((cell) => (
+      const align = markdownTableCells(lines[index + 1], Infinity).map((cell) => (
         cell.startsWith(":") && cell.endsWith(":") ? "center"
           : cell.endsWith(":") ? "right" : cell.startsWith(":") ? "left" : ""));
       index += 2;
       const table = document.createElement("table");
-      const row = (cells, tag) => {
+      const row = (source, tag) => {
+        const cells = markdownTableCells(source, align.length);
+        // Short rows get empty cells; the last cell takes what is too much.
+        cells.push(cells.splice(align.length - 1).join(" | "));
         const element = document.createElement("tr");
-        header.forEach((_, column) => {
-          // Short rows get empty cells; extra cells are dropped.
+        align.forEach((side, column) => {
           const cell = document.createElement(tag);
-          if (align[column]) cell.style.textAlign = align[column];
+          if (side) cell.style.textAlign = side;
           appendInlineMarkdown(cell, cells[column] || "", linkCitation);
           element.append(cell);
         });
         return element;
       };
       const head = document.createElement("thead");
-      head.append(row(header, "th"));
+      head.append(row(line, "th"));
       const body = document.createElement("tbody");
       while (index < lines.length && lines[index].trim() && lines[index].includes("|")
         && !isMarkdownBlockStart(lines[index])) {
-        body.append(row(markdownTableCells(lines[index++]), "td"));
+        body.append(row(lines[index++], "td"));
       }
       table.append(head, body);
       // A wide table scrolls sideways instead of widening the chat.
