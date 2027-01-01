@@ -39,7 +39,7 @@ __all__ = [
     "NO_DOCUMENT", "NO_DOCUMENTS", "NO_DOCUMENTS_THERE", "NO_DOCUMENTS_YET",
     "NO_EARLIER_DOCUMENT",
     "NO_EVIDENCE", "NO_FITTING_PASSAGES", "NO_HEADLINE", "NO_NOTES",
-    "NO_NUMBERS", "NO_PAPER", "NO_PASSAGES", "NO_REFERENCES", "NO_RESULT",
+    "NO_NUMBERS", "NO_PAPER", "NO_PASSAGES", "NO_RESULT",
     "NO_SOURCES_THERE", "NO_TEXT", "NO_TEXT_THERE", "NO_USABLE_NOTES",
     "NO_WORDS", "ONLY_DOCUMENT", "OTHER_NUMBER", "OUTSIDE_SOURCES",
     "PARTS_OMITTED", "PARTS_UNREAD", "PASSAGES_READ", "POSSIBLE_FILES",
@@ -159,12 +159,7 @@ NOT_LINKED: Final[str] = "{name} (not linked)"
 NO_EVIDENCE: Final[str] = (
     "No usable text was found in the requested documents, so this question "
     "cannot be answered from them. For example, a file is a scan without "
-    "text, or it has changed. Please ask for a new search of the files, or "
-    "choose other documents."
-)
-NO_REFERENCES: Final[str] = (
-    "The passages cited before cannot be used for this answer, for example "
-    "because a file has changed. Please ask for a new search of the files."
+    "text. Please choose other documents."
 )
 # Documents with the files that are linked to them, such as a supplement.
 GROUPS_INCOMPLETE: Final[str] = (

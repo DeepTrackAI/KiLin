@@ -2024,7 +2024,8 @@ class RAGSession:
             Saved with the turn. Defaults to ``None``.
         reuse_evidence: bool, optional
             Answer from the previous turn's evidence without searching, for a
-            follow-up about the same sources. Saved with the turn. Defaults to
+            follow-up about the same sources. If this evidence is outdated,
+            they are searched all the same. Saved with the turn. Defaults to
             ``False``.
         use_router: bool, optional
             Classify the question's intent with the router model. When False,
@@ -2673,8 +2674,11 @@ class RAGSession:
                     and number not in excluded_turn_ids
                     and self.turns[number - 1].evidence
                 ]
-                if not source_turns:
-                    # Nothing to reuse, so search instead.
+                earlier = [self.turns[number - 1] for number in source_turns]
+                if not earlier or (
+                        self._current_evidence_turns(earlier) != earlier):
+                    # Nothing to reuse, or some of it is not in the files any
+                    # more, so search instead.
                     mode = RETRIEVAL_MODE_SEARCH
 
             named = _NamedFiles(mode)
@@ -2692,7 +2696,7 @@ class RAGSession:
                             instructions.intent, _NAMED_FILES_INSTRUCTION))))
 
             search_text = None
-            if mode in (RETRIEVAL_MODE_SEARCH, RETRIEVAL_MODE_DOCUMENT):
+            if mode != RETRIEVAL_MODE_NONE:
                 if retrieval_query is not None:
                     search_text = retrieval_query.strip()
                 else:
@@ -2736,7 +2740,9 @@ class RAGSession:
                     "mode": mode,
                     "strategy": intent.retrieval_strategy,
                     "intent": intent.intent_id,
-                    "query_extended": search_text not in (None, question),
+                    "query_extended": (
+                        mode != RETRIEVAL_MODE_REUSE
+                        and search_text not in (None, question)),
                     "prefer_source_code": intent.prefer_source_code,
                     "source_search_depth": (
                         SOURCE_SEARCH_DEPTH
@@ -2815,7 +2821,9 @@ class RAGSession:
                     [turn.evidence for turn in previous_turns]
                 )
                 if not evidence:
-                    coverage_notice = _TEXTS.NO_REFERENCES
+                    # None is from a file that the question is about.
+                    mode = effective["retrieval_mode"] = RETRIEVAL_MODE_SEARCH
+            if mode == RETRIEVAL_MODE_REUSE:
                 effective["evidence_reused"] = True
                 effective["evidence_from_turns"] = source_turns
                 report_phase(
@@ -2886,8 +2894,7 @@ class RAGSession:
             if (
                 intent.tool is None and not evidence and not states
                 and stop_answer is None
-                and mode in (RETRIEVAL_MODE_SEARCH, RETRIEVAL_MODE_DOCUMENT,
-                             RETRIEVAL_MODE_REUSE)
+                and mode in (RETRIEVAL_MODE_SEARCH, RETRIEVAL_MODE_DOCUMENT)
                 and (resolution_scope.mode != "project"
                      or paper_request(question) or all_sources)
             ):
@@ -6514,7 +6521,8 @@ class RAGSession:
         return resolve_source_view(inspection, inventory, policy, scope)
 
     def _current_evidence_turns(
-        self: RAGSession, turns: Sequence[ConversationTurn], view: SourceView,
+        self: RAGSession, turns: Sequence[ConversationTurn],
+        view: SourceView | None = None,
     ) -> list[ConversationTurn]:
         """Prepare current-evidence copies of earlier turns, not history edits.
 
@@ -6522,8 +6530,9 @@ class RAGSession:
         ----------
         turns: Sequence[ConversationTurn]
             Original saved turns, with their historical citations.
-        view: SourceView
+        view: SourceView | None, optional
             Current accepted operation, including physical content identities.
+            Defaults to ``None``, for all files of the index.
 
         Returns
         -------
@@ -6536,15 +6545,20 @@ class RAGSession:
             Unknown HTML reading modes are not reused.
 
         """
-        self._check_index_generation(view)
-        allowed = set(rank_members(view))
-        state = {item.path: item.sha256
-                 for item in view.operation.inventory.files if item.indexed}
+        allowed = {item.path for turn in turns for item in turn.evidence}
+        if view is None:
+            inventory = self._source_operation_state()[1]
+        else:
+            self._check_index_generation(view)
+            inventory = view.operation.inventory
+            allowed &= set(rank_members(view))
+        state = {item.path: item.sha256 for item in inventory.files
+                 if item.indexed and item.path in allowed}
         # Count exact identities rather than inferring missing metadata.
         # Duplicate indexed identities remain ambiguous.
         identities = Counter(
             _exact_evidence_identity(chunk)
-            for chunk in self.chunks if chunk.path in allowed
+            for chunk in self.chunks if chunk.path in state
         )
         verified: dict[Path, bool] = {}
         source = self.project.source.resolve()
@@ -6555,8 +6569,7 @@ class RAGSession:
             for item in turn.evidence:
                 path = item.path
                 digest = state.get(path)
-                if (path not in allowed or not digest
-                        or not isinstance(digests, Mapping)
+                if (not digest or not isinstance(digests, Mapping)
                         or digests.get(path.as_posix()) != digest):
                     continue
                 if (path.suffix.lower() == ".html"

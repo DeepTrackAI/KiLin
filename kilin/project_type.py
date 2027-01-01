@@ -506,8 +506,9 @@ class Intent:
         ``none``, ``recent``, or ``relevant`` (recent plus related turns).
     retrieval_mode: "search" | "document" | "reuse" | "none"
         ``search``, ``document`` (one whole file or function), ``reuse``
-        (the related turn's evidence), or ``none``. With the last two, a
-        file that the message asks for is read all the same.
+        (the related turn's evidence, or a search if some of it is
+        outdated), or ``none``. With the last two, a file that the message
+        asks for is read all the same.
     retrieval_strategy: "hybrid" | "source_first"
         Search pipeline used when searching: ``hybrid`` fuses passage
         ranks and ``source_first`` fuses independent source ranks.

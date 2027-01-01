@@ -1816,9 +1816,8 @@ class TestLiveSourceScope(unittest.TestCase):
                     turn.answer,
                     "No usable text was found in the requested documents, so "
                     "this question cannot be answered from them. For "
-                    "example, a file is a scan without text, or it has "
-                    "changed. Please ask for a new search of the files, or "
-                    "choose other documents.",
+                    "example, a file is a scan without text. Please choose "
+                    "other documents.",
                 )
                 self.assertEqual(turn.evidence, ())
                 self.assertEqual(
