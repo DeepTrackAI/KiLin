@@ -436,13 +436,14 @@ workspace tree there. If an attached source still needs a role, KíLín opens th
 source organization editor and keeps the question and imported paths in the
 message box. Review the roles, close the editor, and send the draft.
 
-Answers are rendered as Markdown (headings, lists, quotes, code, tables, bold,
-italic and struck text, LaTeX maths) by building DOM nodes, never by parsing
-HTML, so model output cannot inject markup. Signs that only look like marks
-stay, as in `file_name`, `__init__`, `2*3`, `x**2` and `*.py`. Attribute-free
-`<br>`, `<br/>` and `<br />` tags create line breaks in inline Markdown,
-including in table headers and cells. They remain literal in code spans and
-fenced code blocks; other raw HTML is not interpreted.
+Answers are rendered as Markdown (headings, lists, quotes, code, tables, links,
+bold, italic and struck text, LaTeX maths) by building DOM nodes, never by
+parsing HTML, so model output cannot inject markup. Signs that only look like
+marks stay, as in `file_name`, `__init__`, `2*3`, `x**2` and `*.py`. Only links
+to `https` addresses can be opened; an image is not loaded, but shown as a link.
+Attribute-free `<br>`, `<br/>` and `<br />` tags create line breaks in inline
+Markdown, including in table headers and cells. They remain literal in code
+spans and fenced code blocks; other raw HTML is not interpreted.
 
 What is indented below an item of a list belongs to it: another list, a
 paragraph, a quote, code, a table or maths. A numbered list shows the numbers

@@ -6101,8 +6101,8 @@ const MARKDOWN_INLINE = {
   code: /(?<![\\`])(?<ticks>`+)(?!`)(?<inside>[^]+?)(?<!`)\k<ticks>(?!`)/,
   // $x$, $$x$$, \(x\) and \[x\], but \[1\] is a citation.
   maths: /(?<![\\$])(?:\$\$(?:[^$\\]|\\[^])+\$\$|\$(?:[^$\n\\]|\\[^()[\]\n])+\$)(?!\$)|\\\((?:(?!\\[()])[^])+\\\)|\\\[(?![\d\s,]+\\\])(?:(?!\\[[\]])[^])+\\\]/,
-  // [text](https://…).
-  link: /\[[^\]\n]{1,100}\]\(https:\/\/[^\s)\n]+\)/,
+  // [text](https://…), also with a title, or for an image, which is not loaded.
+  link: /!?\[(?:[^[\]]|\[[^[\]]*\])+\]\(https:\/\/(?:[^\s()]|\([^\s()]*\))+(?:\s+(?:"[^"]*"|'[^']*'))?\s*\)/,
   // Citations such as [1] or [2, 3].
   citation: /\[\d+(?:\s*,\s*\d+)*\]/,
   // The only HTML that is read: a break of the line.
@@ -6268,7 +6268,7 @@ function appendInlineMarkdown(element, text, linkCitation) {
       }
       part = mathNode(tex.trim(), maths, false);
     } else if (link) {
-      const [, label, address] = link.match(/^\[([^\]]+)\]\((https:\/\/[^)]+)\)$/);
+      const [, label, address] = link.match(/^!?\[(.+)\]\((https:\/\/\S+?)(?:\s.*)?\)$/s);
       let url = null;
       try { url = new URL(address); }
       catch (_) { /* Invalid external links stay plain text. */ }
@@ -6279,7 +6279,8 @@ function appendInlineMarkdown(element, text, linkCitation) {
         part = document.createElement("button");
         part.type = "button";
         part.className = "external-link";
-        part.textContent = label;
+        // An image in the name of a link, such as a badge, is its text.
+        appendInlineMarkdown(part, label.replace(/!\[([^[\]]*)\]\([^()]*\)/g, "$1"), null);
         part.title = url.href;
         part.addEventListener("click", (event) => {
           event.preventDefault();
