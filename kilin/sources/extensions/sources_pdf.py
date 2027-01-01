@@ -104,7 +104,7 @@ PAGE_BREAK = "\f"
 # projects that read PDFs, because their extracted text changes. A new entry in
 # the table of signs or in that of marks changes it by itself.
 PDF_TEXT_EXTRACTOR: Final[str] = (
-    f"pdfminer.six layout v5, signs {SIGNS_FINGERPRINT}, "
+    f"pdfminer.six layout v6, signs {SIGNS_FINGERPRINT}, "
     f"marks {MARKS_FINGERPRINT}"
 )
 _BLANK_LINES = re.compile(r"\n[ \t]*(?:\n[ \t]*){2,}")

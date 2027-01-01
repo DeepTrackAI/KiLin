@@ -129,6 +129,8 @@ Marks need the turned text of a page in one piece, and so do other things:
   as words. The label of an axis stands behind the text that is closest to it.
 - **A page that is printed sideways** is turned first. So the rows of a wide table
   are read like those of any [table](source_pipeline.md#tables).
+- **A printed line** is read from one end to the other, also if it has a wide space,
+  a raised number or another font in it. Two columns stay apart.
 - **Words in a figure** are read behind the text of the page, each figure by itself,
   so that they do not come between its lines. Some publishers store whole pages as
   figures; these are read like any page.
