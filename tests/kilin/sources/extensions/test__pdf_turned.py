@@ -600,6 +600,48 @@ class TestWholeLines(unittest.TestCase):
             [text for _, _, text in above], [text for _, _, text in below],
         ])
 
+    def test_line_goes_where_its_letters_go(self) -> None:
+        """Begin at the right if they go to the left, as in Hebrew.
+
+        Some PDFs have such letters as they are read, and others as they are
+        drawn, from the left. There, the whole line is a mirror image.
+
+        """
+
+        harbour = Font("ABCDEF+Harbour", unicode={
+            code: bytes([code]).decode("cp1255") for code in range(224, 251)
+        })
+        island = replace(harbour, name="ABCDEF+Island", lowest=-150)
+        boat, came, port = "הסירה", "הגיעה", "לנמל"
+        rest = "ועגנה שם עד הבוקר."
+        for name, pieces, below in (
+            ("as read", [
+                (400, -5, boat), (363, -5, came, 1), (326, -5, port),
+            ], (400, -5, rest)),
+            ("with a year", [
+                (400, -5, boat), (348, 5, "1995", 1), (331, -5, port),
+            ], (400, -5, rest)),
+            ("as drawn", [
+                (311, 5, port[::-1]), (343, 5, came[::-1], 1),
+                (380, 5, boat[::-1]),
+            ], (315, 5, rest[::-1])),
+            ("in an English line", [
+                (72, 5, "The sign"), (139, -5, "שלום", 1), (156, 5, "hangs"),
+            ], (72, 5, "over the old harbour.")),
+        ):
+            words = [
+                (x + step * number, y, letter.encode("cp1255"), 10, *font)
+                for y, parts in ((700, pieces), (688, [below]))
+                for x, step, text, *font in parts
+                for number, letter in enumerate(text)
+            ]
+            with self.subTest(name=name):
+                [found] = _texts(Page(words), fonts=(harbour, island))
+                self.assertEqual(
+                    found.strip().split("\n"),
+                    [text for _, _, text, *_ in (*pieces, below)],
+                )
+
     def test_columns_stay_apart(self) -> None:
         """Do not read on over the space between two columns of a page."""
 

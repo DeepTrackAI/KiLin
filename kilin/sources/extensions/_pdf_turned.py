@@ -210,12 +210,16 @@ class _Piece(NamedTuple):
         The height at which its largest letter stands.
     size: float
         The size of this letter.
+    way: float
+        How far it goes from its first letter to its last one: to the right,
+        or to the left if this is negative.
 
     """
 
     line: LTTextLine
     base: float
     size: float
+    way: float
 
     def is_in_line_with(self, other: _Piece) -> bool:
         """Tell whether another piece stands at the same height.
@@ -614,10 +618,11 @@ def _with_whole_lines(boxes: Iterable[LTTextBox]) -> list[LTTextBox]:
     Returns
     -------
     list[LTTextBox]
-        The boxes with their lines from the left to the right. Boxes that
-        share a line are one now, at the place of the one that begins higher,
-        if the narrower one shares more than half of its width with the other
-        one. So two columns stay apart.
+        The boxes with their lines from the left to the right, or from the
+        right if the letters go to the left. Boxes that share a line are one
+        now, at the place of the one that begins higher, if the narrower one
+        shares more than half of its width with the other one. So two columns
+        stay apart.
 
     """
 
@@ -625,11 +630,12 @@ def _with_whole_lines(boxes: Iterable[LTTextBox]) -> list[LTTextBox]:
     for box in boxes:
         pieces[box] = []
         for line in box:
-            largest = max(
-                (letter for letter in line if isinstance(letter, LTChar)),
-                key=lambda letter: letter.size,
-            )
-            pieces[box].append(_Piece(line, largest.matrix[5], largest.size))
+            letters = [item for item in line if isinstance(item, LTChar)]
+            largest = max(letters, key=lambda letter: letter.size)
+            pieces[box].append(_Piece(
+                line, largest.matrix[5], largest.size,
+                letters[-1].x0 - letters[0].x0,
+            ))
 
     # A piece that comes back can be the next one to another piece.
     is_new = True
@@ -658,9 +664,12 @@ def _with_whole_lines(boxes: Iterable[LTTextBox]) -> list[LTTextBox]:
                 lines[-1].append(piece)
             else:
                 lines.append([piece])
+        # Hebrew and Arabic begin at the right.
         box._objs = [
-            piece.line for line in lines
-            for piece in sorted(line, key=lambda piece: piece.line.x0)
+            piece.line for line in lines for piece in sorted(
+                line, key=lambda piece: piece.line.x0,
+                reverse=sum(piece.way for piece in line) < 0,
+            )
         ]
     return list(pieces)
 
