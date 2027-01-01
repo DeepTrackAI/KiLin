@@ -315,17 +315,21 @@ class TestShowSource(unittest.TestCase):
                 self.assertEqual(
                     _answer(text).split("\n")[1], f"> {shown or text}")
 
-    def test_numbers_in_a_passage_of_code_stay(self) -> None:
-        text = "for tone in [1, 2]: ring(tone, [3])"
-        for kind, stay in (
-            ("python_function", True), ("r_script", True), ("json_file", True),
-            ("notebook_code", True), ("html_element", True),
-            ("notebook_markdown", False), ("pdf_page", False),
-        ):
+    def test_code_is_a_block_as_in_the_file(self) -> None:
+        text = "for tone in [1, 2]:\n    ring(tone, **[3])\n\n    `stop`"
+        for kind in ("python_function", "r_script", "json_file",
+                     "notebook_code", "html_element"):
             for known in ({}, {"indexed": False}, {"kind_saved": False}):
                 with self.subTest(kind=kind, known=known):
-                    quoted = _answer(text, kind=kind, **known)
-                    self.assertEqual(f"\n> {text}\n" in quoted, stay)
+                    answer = _answer(text, kind=kind, **known)
+                    self.assertEqual(
+                        answer.split("\n", 1)[1],
+                        f"```\n{text}\n```\n\nIt is explained.")
+                    self.assertEqual(cited_numbers(answer), (1,))
+        for kind in ("notebook_markdown", "pdf_page"):
+            with self.subTest(kind=kind):
+                self.assertIn("\n> for tone in (1, 2): ring(",
+                              _answer(text, kind=kind))
 
 
 if __name__ == "__main__":

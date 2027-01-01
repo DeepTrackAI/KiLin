@@ -14,19 +14,22 @@ about?" It works on what the earlier answer cited, and searches nothing else.
 2. Each passage is looked up in the index, by its file, its place and its text.
    The meant sentence is marked and shown with the sentences before and after
    it, also across passages. A row of a table is a sentence of its own; rows
-   are shown below each other, under the header of their columns.
+   are shown below each other, under the header of their columns. Code has no
+   sentences: a passage of code is shown as a block with all of its lines, as
+   they stand in the file, without what is before and after it.
 3. The model explains what the shown text is about, from this text only. It
    gets the instructions of the project and of the intent, and what the user
    wishes for answers, such as their language. It does not get what the user
    has settled in the conversation: the explanation says what the source says.
 
-A passage is shown word for word, with the lines of its text joined. Some signs
-of the file would change how the answer looks or what it says:
+A text is shown word for word, with its lines joined. Some signs of the file
+would change how the answer looks or what it says:
 
 - The sign of a heading at the beginning is left out. It would make a heading
   of the whole quotation.
-- A block of code becomes code inside of the line, without the name of its
-  language. If only one end of the block is shown, its marks are left out.
+- A block of code in such a text becomes code inside of the line, without the
+  name of its language. If only one end of the block is shown, its marks are
+  left out.
 - Quotation marks and accents of a LaTeX file are shown as they are printed. In
   Markdown, their "`" would begin code. Commands stay.
 - The numbers that the file cites with get round brackets: "(7)" for "[7]". The
@@ -40,7 +43,8 @@ sentence with these marks, the explanation is shown without them. If it copies
 nothing but the passage, there is no explanation: the passage stands above.
 
 If the index no longer has a passage at its place, the text that was saved with
-the earlier answer is shown on its own, and the answer says so. If no sentence
+the earlier answer is shown on its own, and the answer says so. Code that only
+stands in other lines now gets their numbers. If no sentence
 shares a word with the question or the earlier answer, the whole passage is
 shown without a marked sentence.
 

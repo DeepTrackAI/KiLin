@@ -11,9 +11,9 @@ Key Features
 
     Know a passage of code by its kind, also in notebooks, JSON and HTML.
 
-- **Code in a line**
+- **Code in a line, and in a block**
 
-    Write a line of code into a line of the answer, whatever signs it has.
+    Write code into an answer, whatever signs it has.
 
 Module Structure
 ----------------
@@ -22,9 +22,9 @@ Module Structure
 
     Return whether passages of a kind are code.
 
-- ``code_in_line``
+- ``code_in_line`` and ``code_block``
 
-    Write code into a line of Markdown.
+    Write code into a line of Markdown, or as lines of their own.
 
 Examples
 --------
@@ -43,7 +43,7 @@ from typing import Final
 
 from kilin.sources.source_kinds import CODE_KIND_PREFIXES
 
-__all__ = ["code_in_line", "is_code"]
+__all__ = ["code_block", "code_in_line", "is_code"]
 
 # Beginnings of the kinds of passages that are code. A page that is read as
 # text has other kinds than HTML that is read as code.
@@ -95,3 +95,25 @@ def code_in_line(code: str) -> str:
         return f"`{code}`"
     marks = "`" * max(3, len(max(runs)) + 1)
     return f"{marks} {code} {marks}"
+
+
+def code_block(code: str) -> str:
+    """Write lines of code as a block of Markdown.
+
+    Parameters
+    ----------
+    code: str
+        Lines of a file.
+
+    Returns
+    -------
+    str
+        The lines with their indentation, without empty ones at the beginning
+        and at the end, between two lines with backticks. These are more than
+        the code has in a row, so that none of its lines ends the block.
+
+    """
+
+    code = re.sub(r"\A(?:[^\S\n]*\n)+", "", code).rstrip()
+    marks = "`" * max(3, len(max(re.findall(r"`+", code), default="")) + 1)
+    return f"{marks}\n{code}\n{marks}"

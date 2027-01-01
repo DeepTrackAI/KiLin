@@ -20,6 +20,9 @@ the answer says that it was saved earlier. When no sentence shares a word
 with the question or the earlier answer, the whole passage is shown without
 a marked sentence.
 
+Code has no sentences. A passage of code is shown as a block, line by line,
+as it stands in the file, without what is before and after it.
+
 Key Features
 ------------
 
@@ -31,6 +34,10 @@ Key Features
 
     The cited sentence is marked and shown with ``context_sentences``
     sentences on each side, across passage boundaries.
+
+- **Code as in the file**
+
+    A passage of code is a block with all of its lines.
 
 - **Explanation from the shown text**
 
@@ -101,8 +108,10 @@ from kilin.tools import (
     reject_unknown,
     require_source_services,
 )
-from kilin.tools._shared.code_text import is_code
-from kilin.tools._shared.earlier_turns import newest_listed, saved_passage
+from kilin.tools._shared.code_text import code_block, is_code
+from kilin.tools._shared.earlier_turns import (
+    SavedPassage, newest_listed, saved_passage,
+)
 from kilin.tools._shared.latex_text import LATEX_SUFFIXES, printed_marks
 from kilin.tools._shared.planning import number_of
 from kilin.tools._shared.sentences import Sentence, split_sentences
@@ -231,6 +240,7 @@ def parse_settings(data: dict, where: str) -> SourceSettings:
 
 def explain_prompt(
     question: str, windows: Sequence[tuple[int, str, str]], wishes: str = "",
+    *, marked: bool = True,
 ) -> tuple[str, str]:
     """Return the prompts that explain the shown source text.
 
@@ -244,6 +254,9 @@ def explain_prompt(
     wishes: str, optional
         The user's wishes about the answers, placed after the question.
         Defaults to ``""``.
+    marked: bool, optional
+        Whether a sentence is marked in one of the texts. In code, none is.
+        Defaults to ``True``.
 
     Returns
     -------
@@ -261,7 +274,8 @@ def explain_prompt(
     shown = "\n\n".join(
         f"[{number}] {name}:\n{text}" for number, name, text in windows
     )
-    user = f"""Source text (the cited sentence is between >> and <<):
+    marks = " (the cited sentence is between >> and <<)" if marked else ""
+    user = f"""Source text{marks}:
 
 {shown}
 
@@ -333,20 +347,24 @@ def run(
     historical: list[int] = []
     for index in items:
         saved = saved_passage(turn, index)
-        sentences, focus, matched = _window(
-            services.chunks, saved.path, saved.start_line, saved.text, clue,
-            settings.context_sentences, page=saved.page, cell=saved.cell,
-            kind=saved.kind, section=saved.section,
-            pdf_extraction=saved.pdf_extraction,
-        )
-        # Not every answer has saved the kind of its passages.
-        code = is_code(saved.kind or sentences[0].chunk.kind)
+        code = _is_code(services.chunks, saved)
+        if code:
+            saved, matched = _code_today(services.chunks, saved)
+            sentences, focus = [_alone(
+                saved.path, saved.start_line, saved.text)], None
+        else:
+            sentences, focus, matched = _window(
+                services.chunks, saved.path, saved.start_line, saved.text,
+                clue, settings.context_sentences, page=saved.page,
+                cell=saved.cell, kind=saved.kind, section=saved.section,
+                pdf_extraction=saved.pdf_extraction,
+            )
         numbers = []
         chunks = {
             chunk.identifier: chunk for sentence in sentences
             for chunk in (sentence.chunk, *sentence.continuation_chunks)
         }
-        if matched and any(
+        if matched and not code and any(
             _has_structural_location(chunk) or chunk.symbol
             for chunk in chunks.values()
         ):
@@ -371,7 +389,7 @@ def run(
             number = len(evidence) + 1
             numbers.append(number)
             # A saved excerpt that is no longer indexed keeps its place.
-            if matched:
+            if matched and not code:
                 # A plain-text window has file lines; keep a unit kind only
                 # if all contributing chunks have the same kind.
                 kinds = {chunk.kind for chunk in chunks.values()}
@@ -393,7 +411,8 @@ def run(
             )
         cites = ", ".join(map(str, numbers))
         lines.append(f"**{label}** [{cites}]")
-        lines.append(_quotation(sentences, focus, code))
+        lines.append(
+            code_block(saved.text) if code else _quotation(sentences, focus))
         quoted.append((sentences, focus))
         lines.append("")
 
@@ -403,7 +422,8 @@ def run(
         evidence_count=len(evidence),
     )
     system, prompt = explain_prompt(
-        request.question, windows, request.wishes)
+        request.question, windows, request.wishes,
+        marked=any(focus is not None for _, focus in quoted))
     if focus_windows:
         prompt += (
             "\n\nSelected sentence windows (focus between >> and <<):\n"
@@ -523,6 +543,101 @@ def _pick(turn: EarlierTurn, clue: set[str], limit: int) -> list[int]:
     return sorted(best[:limit])
 
 
+def _is_code(chunks: Sequence[Chunk], saved: SavedPassage) -> bool:
+    """Return whether a saved passage is code.
+
+    Parameters
+    ----------
+    chunks: Sequence[Chunk]
+        Indexed source chunks available for selection.
+    saved: SavedPassage
+        The passage.
+
+    Returns
+    -------
+    bool
+        What its kind tells. Not every answer has saved it; then that of the
+        place in the index counts.
+
+    """
+
+    return is_code(saved.kind or next(
+        (chunk.kind for chunk in chunks
+         if chunk.path.as_posix() == saved.path.as_posix()
+         and chunk.cell == saved.cell
+         and chunk.start_line <= saved.start_line <= chunk.end_line), None))
+
+
+def _code_today(
+    chunks: Sequence[Chunk], saved: SavedPassage,
+) -> tuple[SavedPassage, bool]:
+    """Find a saved passage of code in the index, by its lines.
+
+    Parameters
+    ----------
+    chunks: Sequence[Chunk]
+        Indexed source chunks available for selection.
+    saved: SavedPassage
+        The passage. It can have lines of two functions.
+
+    Returns
+    -------
+    tuple[SavedPassage, bool]
+        The passage with the numbers that its lines have today, and ``True``.
+        If the file no longer has all these lines in a row, the passage as it
+        was saved, and ``False``. Empty lines do not count, because the index
+        has none between two functions.
+
+    """
+
+    lines: dict[int, str] = {}
+    for chunk in chunks:
+        if (chunk.path.as_posix() == saved.path.as_posix()
+                and chunk.cell == saved.cell and is_code(chunk.kind)):
+            for number, line in enumerate(
+                    chunk.text.splitlines(), chunk.start_line):
+                if line.strip():
+                    lines.setdefault(number, line)
+    numbers = sorted(lines)
+    wanted = [line for line in saved.text.splitlines() if line.strip()]
+    places = [
+        (numbers[first], numbers[first + len(wanted) - 1])
+        for first in range(len(numbers) - len(wanted) + 1)
+        if wanted and wanted == [
+            lines[number] for number in numbers[first:first + len(wanted)]]
+    ]
+    if not places:
+        return saved, False
+    first, last = min(
+        places, key=lambda place: abs(place[0] - saved.start_line))
+    return replace(saved, start_line=first, end_line=last), True
+
+
+def _alone(path: Path, line: int, text: str) -> Sentence:
+    """Return a text that is shown without what is before and after it.
+
+    Parameters
+    ----------
+    path: Path
+        Its file.
+    line: int
+        Its first line.
+    text: str
+        The text.
+
+    Returns
+    -------
+    Sentence
+        The text as one sentence.
+
+    """
+
+    return Sentence(path, line, text, Chunk(
+        identifier="cited", path=path, text=text, start_line=line,
+        end_line=line, kind="text", symbol=None, section=None,
+    ))
+
+
 def _window(
     chunks: Sequence[Chunk],
     path: Path,
@@ -598,19 +713,10 @@ def _window(
     found = matches[0] if len(matches) == 1 else None
     if found is None:
         # No longer indexed as it was: show the cited text on its own.
-        alone = Chunk(
-            identifier="cited",
-            path=path,
-            text=text,
-            start_line=line,
-            end_line=line,
-            kind="text",
-            symbol=None,
-            section=None,
-        )
-        sentences = split_sentences([alone], min_words=_config.MIN_WORDS) or [
-            Sentence(path, line, " ".join(text.split()), alone)
-        ]
+        alone = _alone(path, line, text)
+        sentences = split_sentences(
+            [alone.chunk], min_words=_config.MIN_WORDS
+        ) or [replace(alone, text=" ".join(text.split()))]
         return sentences, None, False
 
     # The passages before and after give the surrounding sentences.
@@ -639,9 +745,7 @@ def _window(
     return sentences[start : focus + around + 1], focus - start, True
 
 
-def _quotation(
-    sentences: Sequence[Sentence], focus: int | None, code: bool = False,
-) -> str:
+def _quotation(sentences: Sequence[Sentence], focus: int | None) -> str:
     """Quote sentences in Markdown, with the focus sentence in bold.
 
     The lines of the file are joined here. The sign of a heading at the
@@ -657,9 +761,6 @@ def _quotation(
         The sentences in their order.
     focus: int | None
         Position of the sentence to mark, if any.
-    code: bool, optional
-        Whether the passage is code, where "[1]" is no citation. Defaults to
-        ``False``.
 
     Returns
     -------
@@ -674,7 +775,7 @@ def _quotation(
     quoted, cut = _LONE_FENCE.subn("", _BLOCK.sub(_as_code, quoted))
     quoted = _HEADING.sub(r"\1", quoted)
     # Nothing tells which part is code if a block of code is not shown whole.
-    if not code and not cut:
+    if not cut:
         quoted = _CITED.sub(
             lambda found: found[0] if found["numbers"] is None
             else found[0].replace("[", "(").replace("]", ")"), quoted)

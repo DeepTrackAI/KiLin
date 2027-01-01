@@ -9,7 +9,7 @@ from __future__ import annotations
 import unittest
 
 from kilin.sources import source_kinds
-from kilin.tools._shared.code_text import code_in_line, is_code
+from kilin.tools._shared.code_text import code_block, code_in_line, is_code
 
 
 class TestKinds(unittest.TestCase):
@@ -42,6 +42,21 @@ class TestCodeInLine(unittest.TestCase):
         ):
             with self.subTest(code=code):
                 self.assertEqual(code_in_line(code), shown)
+
+
+class TestCodeBlock(unittest.TestCase):
+
+    def test_block_has_the_lines_of_the_file(self) -> None:
+        for code, shown in (
+            ("    low = rows[1]\n\n    high = 2", "```\n{}\n```"),
+            ("text = `low`", "```\n{}\n```"),
+            ('"""\n```\nlow\n```\n"""', "````\n{}\n````"),
+            ("a `````", "``````\n{}\n``````"),
+        ):
+            for before, behind in (("", ""), ("\n  \n", "\n\n\t\n")):
+                with self.subTest(code=code, before=before):
+                    self.assertEqual(code_block(f"{before}{code}{behind}"),
+                                     shown.format(code))
 
 
 if __name__ == "__main__":
