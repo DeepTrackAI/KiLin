@@ -6,8 +6,9 @@ are found reliably by code:
 
 - **Acronyms**: used before they are defined, or defined twice. The
   abstract is read on its own, as journals expect it to define its
-  acronyms again; captions are not read for acronyms. Those without a
-  definition are listed apart, because code cannot tell them from names.
+  acronyms again; captions and lists of references are not read for
+  acronyms. Those without a definition are listed apart, because code
+  cannot tell them from names.
 - **Terms written several ways**: "data set", "data-set" and "dataset";
   the less frequent forms are reported, with the most frequent as the
   suggestion. URLs, file names and code names are not counted.
@@ -73,6 +74,7 @@ from dataclasses import dataclass, field
 import re
 from typing import Final
 
+from kilin.tools._shared.references import reference_lines
 from . import _configuration as _config
 from ._document import Document, Paragraph
 from .languages import DOCUMENTS as _PAPER, MESSAGES as _WORDS
@@ -251,7 +253,9 @@ def check_document(
 
     paragraphs = document.paragraphs
     abstract = _abstract_paragraphs(document)
-    acronyms, acronym_findings, undefined = _acronyms(paragraphs, abstract)
+    acronyms, acronym_findings, undefined = _acronyms(
+        paragraphs, abstract, _reference_paragraphs(document)
+    )
     terms, term_findings = _terms(paragraphs)
     spelling, spelling_findings = _spelling(paragraphs)
     findings = [
@@ -288,8 +292,48 @@ def _abstract_paragraphs(document: Document) -> frozenset[int]:
     )
 
 
+def _reference_paragraphs(document: Document) -> frozenset[int]:
+    """Return the paragraphs in lists of references.
+
+    Parameters
+    ----------
+    document: Document
+        The document.
+
+    Returns
+    -------
+    frozenset[int]
+        Paragraph indices. A list ends with the section that it stands in
+        at the latest, so that the text behind it is read.
+
+    """
+
+    lines = {
+        section.start_line: section.title for section in document.sections
+    }
+    for paragraph in document.paragraphs:
+        lines.update(enumerate(
+            paragraph.source.split("\n"), paragraph.start_line
+        ))
+    text = "\n".join(
+        lines.get(number, "") for number in range(1, max(lines, default=0) + 1)
+    )
+    listed: set[int] = set()
+    for first, last in reference_lines(text):
+        last = min([last, *(
+            section.end_line for section in document.sections
+            if section.start_line <= first <= section.end_line
+        )])
+        listed.update(range(first, last + 1))
+    return frozenset(
+        index for index, paragraph in enumerate(document.paragraphs)
+        if paragraph.start_line in listed
+    )
+
+
 def _acronyms(
-    paragraphs: Sequence[Paragraph], abstract: frozenset[int]
+    paragraphs: Sequence[Paragraph], abstract: frozenset[int],
+    unread: frozenset[int],
 ) -> tuple[dict[str, str], list[Finding], list[UndefinedAcronym]]:
     """Find acronyms used before definition, not defined, or redefined.
 
@@ -299,6 +343,9 @@ def _acronyms(
         The document's paragraphs.
     abstract: frozenset[int]
         Paragraphs of the abstract, checked on their own.
+    unread: frozenset[int]
+        Paragraphs that are left out, because nothing is defined there and
+        other capitals, such as initials, look like acronyms.
 
     Returns
     -------
@@ -315,7 +362,10 @@ def _acronyms(
     undefined = []
     # Captions are left out: a caption may define its acronyms again, and
     # where it is printed is not where it is read.
-    body = [i for i in range(len(paragraphs)) if not paragraphs[i].caption]
+    body = [
+        i for i in range(len(paragraphs))
+        if not paragraphs[i].caption and i not in unread
+    ]
     for part in (
         [i for i in body if i in abstract],
         [i for i in body if i not in abstract],

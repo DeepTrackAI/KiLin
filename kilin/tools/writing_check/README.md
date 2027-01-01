@@ -120,9 +120,11 @@ the long form have to give the acronym, where parts of a word with a hyphen can
 count and small words such as "of" can be skipped; or its letters stand in this
 order inside the words, as in "multilayer perceptron (MLP)". The abstract is
 checked on its own, because journals expect that it defines its acronyms again.
-Captions are not checked for acronyms. Addresses, file names and names from
-code do not count as terms. If two forms or spellings are equally frequent,
-nothing is reported.
+Captions are not checked for acronyms, and lists of references neither: the
+initials of authors look like acronyms. A list is found by its heading or by its
+numbered entries, and ends at the latest with its section. Addresses, file names
+and names from code do not count as terms. If two forms or spellings are equally
+frequent, nothing is reported.
 
 **An acronym without a definition is no finding.** It can be a name, a unit or a
 word in capitals, and no rule can tell them apart. So these are not counted, and

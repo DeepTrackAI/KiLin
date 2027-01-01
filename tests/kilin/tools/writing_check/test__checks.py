@@ -233,6 +233,39 @@ class TestChecks(unittest.TestCase):
             [f for f in findings if f.check.startswith("acronym")], [],
         )
 
+    def test_lists_of_references_are_not_read_for_acronyms(self) -> None:
+        # The initials of authors look like acronyms, and a title can
+        # define one.
+        entries = "".join(
+            f"{number}. Lind KT, Moe PB. Side-scan sonar (SSS) at night. "
+            f"Synthetic Nets {number}, 14-19 (2014).\n\n"
+            for number in range(1, 7))
+        text = "We used side-scan sonar (SSS) and the QV knot.\n\n"
+        for name, whole in (
+            ("heading.md", f"# Nets\n\n{text}## References\n\n{entries}"),
+            ("heading.txt", f"{text}REFERENCES\n{entries}"),
+            ("no_heading.txt", f"{text}We thank the crew.\n\n{entries}"),
+            ("typed.tex", f"\\section{{Nets}}\n{text}"
+                          f"\\section*{{References}}\n{entries}"),
+        ):
+            with self.subTest(name=name):
+                findings, undefined, glossary = check_document(
+                    read_document(Path(name), whole))
+                self.assertEqual(
+                    [f for f in findings if f.check == "acronym"], [])
+                self.assertEqual([one.short for one in undefined], ["QV"])
+                self.assertEqual(glossary.acronyms,
+                                 {"SSS": "side-scan sonar"})
+
+    def test_text_after_a_list_of_references_is_read(self) -> None:
+        # The list ends with its section, its own subsections included.
+        _, undefined, _ = check_document(read_document(Path("a.md"), (
+            "# Nets\n\n## References\n\n### Books\n\nLind KT (2014) Nets."
+            "\n\n### Articles\n\nMoe PB (2018) Knots.\n\n"
+            "## How to mend a net\n\nThe QV knot holds.\n"
+        )))
+        self.assertEqual([one.short for one in undefined], ["QV"])
+
     def test_caption_labels(self) -> None:
         document = read_document(Path("a.txt"), (
             "Figure 1. A.\n\nSupplementary Fig. 2b: B.\n\nTable 3 | C.\n\n"

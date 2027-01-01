@@ -65,6 +65,10 @@ Module Structure
     Every reference list of a paper (a main and a supplementary one),
     with its heading, its entries and the passages that cite it.
 
+- ``reference_lines``
+
+    Where the lists stand in a text, without reading their entries.
+
 - ``reference_entries`` and ``numbered_reference_entries``
 
     Split the paper's reference list into entries, as printed, with or
@@ -121,6 +125,7 @@ __all__ = [
     "numbered_reference_entries",
     "pdf_text",
     "reference_entries",
+    "reference_lines",
     "reference_lists",
 ]
 
@@ -943,6 +948,31 @@ def reference_lists(
             found.append(ReferenceList(
                 index, span.heading, tuple(entries), body,
             ))
+    return found
+
+
+def reference_lines(text: str) -> list[tuple[int, int]]:
+    """Return where a text has lists of references.
+
+    Parameters
+    ----------
+    text: str
+        The text of a paper.
+
+    Returns
+    -------
+    list[tuple[int, int]]
+        First and last line of each list, from one, with its heading. Lists
+        are found as for ``reference_lists``, also without a heading.
+
+    """
+
+    found = []
+    for span in _list_spans(text):
+        listed = text[span.start:span.stop].strip()
+        start = text.index(listed, span.start)
+        first = text.count("\n", 0, start) + 1
+        found.append((first, first + listed.count("\n")))
     return found
 
 
