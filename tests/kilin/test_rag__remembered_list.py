@@ -180,7 +180,7 @@ class TestRememberedList(unittest.TestCase):
         earlier = replace(self._ask("question_answering"), evidence=(
             _evidence(1, path="survey_plan.md", text=PLAN),))
         for intent, question, related, place in (
-            ("source_context", "Show the source of that.", (1,), (0, 1)),
+            ("source_context", "Explain the source of that.", (1,), (0, 1)),
             ("technical_summary", "Write a technical summary of "
              "survey_plan.md.", (), (1, 0)),
             ("templated_project_report", "Summarize this collection using "

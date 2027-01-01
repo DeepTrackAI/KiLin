@@ -1,8 +1,9 @@
 # `show_source`
 
-Shows the exact text behind an earlier answer, and explains it: "Show me that
-sentence", "Where exactly does it say that?", "What is that passage talking
-about?" It works on what the earlier answer cited, and searches nothing else.
+Shows the exact text behind an earlier answer, and explains it if the question
+wants more than to see it: "Show me that sentence", "Where exactly does it say
+that?", "What is that passage talking about?" It works on what the earlier
+answer cited, and searches nothing else.
 
 ## How it works
 
@@ -23,10 +24,13 @@ about?" It works on what the earlier answer cited, and searches nothing else.
    below each other, under the header of their columns. Code has no sentences: a
    passage of code is shown as a block with all of its lines, as they stand in
    the file, without what is before and after it.
-4. The model explains what the shown text is about, from this text only. It
-   gets the instructions of the project and of the intent, and what the user
-   wishes for answers, such as their language. It does not get what the user
-   has settled in the conversation: the explanation says what the source says.
+4. If the question only asks to see the text ("Show me that line."), this is
+   all, and no model is asked. Otherwise the model explains the shown text in
+   one to three sentences, from this text only, or answers what the question
+   wants to know about it. It gets the instructions of the project and of the
+   intent, and what the user wishes for answers, such as their language. It
+   does not get what the user has settled in the conversation: the explanation
+   says what the source says.
 
 A text is shown word for word, with its lines joined. Some signs of the file
 would change how the answer looks or what it says:

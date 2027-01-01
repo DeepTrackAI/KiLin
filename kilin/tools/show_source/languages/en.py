@@ -26,7 +26,7 @@ import re
 from typing import Final
 
 __all__ = [
-    "ASKING_WORDS", "EXPLANATION", "NAMES_ANSWER", "NO_SOURCES",
+    "ASKING_WORDS", "ASKS_MORE", "EXPLANATION", "NAMES_ANSWER", "NO_SOURCES",
     "SAVED_EARLIER",
 ]
 
@@ -46,6 +46,10 @@ ASKING_WORDS: Final[frozenset[str]] = frozenset((
     "relevant", "previous", "these", "those", "them", "they", "one", "did",
     "had", "been",
 ))
+# The user does not only want to see the text, although all words are among
+# those: "Tell me what it says.", "Is there such a line?"
+ASKS_MORE: Final[re.Pattern[str]] = re.compile(
+    r"\b(?:what|how)\b|\?", re.IGNORECASE)
 # The request tells which earlier answer it means: "your first answer", "the
 # question before that".
 NAMES_ANSWER: Final[re.Pattern[str]] = re.compile(

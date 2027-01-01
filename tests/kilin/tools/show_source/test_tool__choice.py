@@ -409,7 +409,7 @@ class TestCode(unittest.TestCase):
         ask = Mock(return_value="")
         result = tool.run(
             tool.SourceSettings(),
-            ToolRequest("Show me.", "Show me.", earlier=(turn,)),
+            ToolRequest("Explain it.", "Explain it.", earlier=(turn,)),
             run_context(passages, ask_model=ask))
         # Nothing is marked in code, and the model is not told so.
         self.assertIn(f"\n{text}\n", ask.call_args.args[1])

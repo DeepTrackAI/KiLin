@@ -12,8 +12,8 @@ shared words decide. Each sentence is shown word for word, with the sentences
 before and after it taken from the neighbouring passages in the index. Only
 signs of the file that would change how the quotation looks, such as that of
 a heading at its beginning, are written in another way. The model then
-explains what the shown text is talking about, from that text only. Nothing
-is searched again.
+explains the shown text, from that text only, unless the user only asks to
+see it. Nothing is searched again.
 
 A cited passage is found in the index by its file, its place and its text.
 When the index no longer holds it, the cited text is shown on its own, and
@@ -42,7 +42,8 @@ Key Features
 
 - **Explanation from the shown text**
 
-    The model explains only the text it is shown and cites it.
+    The model explains only the text it is shown and cites it. It is not
+    asked if the user only wants to see the text.
 
 Module Structure
 ----------------
@@ -281,9 +282,9 @@ def explain_prompt(
 
 {shown}
 
-Explain what the cited sentence is talking about, using the sentences
-around it. Keep it short unless the question asks for a length or format;
-then follow it exactly.
+The user already sees this text, so do not repeat it. Explain the cited part in
+one to three sentences, in the language of the question. If the question asks
+for more than to see the text, answer that first.
 
 Question: {question}"""
     return system, "\n\n".join(filter(None, (user, wishes)))
@@ -424,23 +425,25 @@ def run(
         f"Read {number_of(len(items), 'cited passage')}",
         evidence_count=len(evidence),
     )
-    system, prompt = explain_prompt(
-        request.question, windows, request.wishes,
-        marked=any(focus is not None for _, focus in quoted))
-    if focus_windows:
-        prompt += (
-            "\n\nSelected sentence windows (focus between >> and <<):\n"
-            + "\n".join(focus_windows)
-            + "\nUse their original numbered source passages as citations."
-        )
+    explanation = ""
     failures: list[dict[str, object]] = []
-    try:
-        explanation = context.ask_model(
-            context.instruct(system), prompt, None
-        )
-    except IncompleteModelResponse as error:
-        explanation = ""
-        failures.append({"item": _WORDS.EXPLANATION, **error.to_dict()})
+    # "Show me that line." asks for nothing but the text.
+    if about or _WORDS.ASKS_MORE.search(request.question):
+        system, prompt = explain_prompt(
+            request.question, windows, request.wishes,
+            marked=any(focus is not None for _, focus in quoted))
+        if focus_windows:
+            prompt += (
+                "\n\nSelected sentence windows (focus between >> and <<):\n"
+                + "\n".join(focus_windows)
+                + "\nUse their original numbered source passages as citations."
+            )
+        try:
+            explanation = context.ask_model(
+                context.instruct(system), prompt, None
+            )
+        except IncompleteModelResponse as error:
+            failures.append({"item": _WORDS.EXPLANATION, **error.to_dict()})
 
     services.validate()
     summary.update({"turn": turn.number, "passages": len(items),

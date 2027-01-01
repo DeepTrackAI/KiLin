@@ -122,7 +122,8 @@ class TestSourceScopes(unittest.TestCase):
         saved = "The original method gave a different measurement."
         for path in (self.parent, Path("removed.md")):
             with self.subTest(path=path):
-                request = ToolRequest("Show source", "Show source", earlier=(
+                question = "Explain the source"
+                request = ToolRequest(question, question, earlier=(
                     EarlierTurn(1, "Earlier question", (path,), (saved,),
                                 (1,)),
                 ))

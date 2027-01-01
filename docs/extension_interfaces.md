@@ -354,7 +354,7 @@ can miss:
 | `find_passages` | Lists every sentence, or every file, about a topic. | [README](../kilin/tools/find_passages/README.md) |
 | `find_fact` | Finds a fact or a complete list, in one document or in all. | [README](../kilin/tools/find_fact/README.md) |
 | `filter_results` | Narrows down what an earlier answer listed. | [README](../kilin/tools/filter_results/README.md) |
-| `show_source` | Shows the exact text behind an earlier answer, and explains it. | [README](../kilin/tools/show_source/README.md) |
+| `show_source` | Shows the exact text behind an earlier answer, and explains it if asked to. | [README](../kilin/tools/show_source/README.md) |
 | `batch_review` | Reads one whole document and answers a question about it. | [README](../kilin/tools/batch_review/README.md) |
 | `paper_overview` | Gives a short summary of one paper in the chat. | [README](../kilin/tools/paper_overview/README.md) |
 | `generate_paper_summary` | Writes a report on one paper from a template. | [README](../kilin/tools/generate_paper_summary/README.md) |
