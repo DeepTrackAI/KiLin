@@ -243,6 +243,7 @@ class TestChecks(unittest.TestCase):
             ("Two firms (LXQ, TRW) built it.", ["LXQ", "TRW"]),
             ("LXQ, a firm from Oslo, built it.", ["LXQ"]),
             ("The PT1, PT2 and PT3 rose.", ["PT1", "PT2", "PT3"]),
+            ("The NET (net-tools, version 2) held.", ["NET"]),
             ("The dive (e.g., TAX) was long.", ["TAX"]),
         ):
             with self.subTest(text=text):
@@ -250,6 +251,36 @@ class TestChecks(unittest.TestCase):
                     read_document(Path("a.txt"), text))
                 self.assertEqual([one.short for one in undefined], listed)
                 self.assertEqual((findings, glossary.acronyms), ([], {}))
+
+    def test_an_explanation_outside_the_prose_counts(self) -> None:
+        # A table of abbreviations, or commands that print long forms.
+        for name, text in (
+            ("a.md", "The ROV and the TTX sank.\n\n| Short | Long form |\n"
+             "| --- | --- |\n| **ROV** | remotely operated vehicle |\n"
+             "| TTX | tetrodotoxin |"),
+            ("a.md", "The TTX fell.\n\n| Poison | Fish |\n| --- | --- |\n"
+             "| Tetrodotoxin (TTX) | 3 |"),
+            ("a.tex", "\\newacronym{t}{TTX}{tetrodotoxin}\n"
+             "\\begin{document}\nThe TTX fell.\n\\end{document}"),
+            ("a.tex", "The TTX fell.\n\n\\begin{tabular}{ll}\n"
+             "TTX & tetrodotoxin \\\\\n\\end{tabular}"),
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(check_document(
+                    read_document(Path(name), text))[:2], ([], []))
+        # Not a comment, a cell with a number, or a title in a reference.
+        for name, text in (
+            ("a.tex", "The ROV dived.\n% ROV = remotely operated vehicle"),
+            ("a.md", "The ROV dived.\n\n| Boat | Depth |\n| --- | --- |\n"
+             "| ROV | 20 m |\n| Barge | 3 m (ROV) |"),
+            ("a.md", "The ROV dived.\n\n# References\n\n[1] K. Lind. ROV, "
+             "remotely operated vehicle. Ice 3, 1-9 (2020).\n[2] P. Moe. The "
+             "bay. Ice 4, 2-8 (2021)."),
+        ):
+            with self.subTest(text=text):
+                _, undefined, _ = check_document(
+                    read_document(Path(name), text))
+                self.assertEqual([one.short for one in undefined], ["ROV"])
 
     def test_an_explanation_anywhere_is_enough(self) -> None:
         text = ("# Nets\n\n{front}\n\n## Abstract\n\n{abstract}\n\n"

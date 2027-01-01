@@ -109,6 +109,9 @@ _BEHIND: Final[re.Pattern[str]] = re.compile(
     r"\s*(?P<sign>[,:=(\[–—]|-\s)?\s*(?P<words>[^;:=()\[\]—]+?)\s*"
     r"(?:[;:=()\[\]—]|\s–|[,.](?=\s|$)|$)"
 )
+# What stands between the cells of a table or the arguments of a command:
+# "| ROV | remotely operated vehicle |", "\acro{ROV}{remotely ...}".
+_CELLS: Final[re.Pattern[str]] = re.compile(r"\s*[|&{}*][\s|&{}*]*")
 _PIECES: Final[re.Pattern[str]] = re.compile(r"[A-Za-z][a-z]*|[A-Z]+")
 _WORD: Final[re.Pattern[str]] = re.compile(r"[A-Za-z]+(?:-[A-Za-z]+)*")
 # Not words for the terms check: URLs, file names and code names
@@ -499,6 +502,13 @@ def _acronyms(
     explained = set(front.defined).union(
         *(part.explained for part in (in_abstract, in_text, captions, front))
     )
+    # So can a table, or a command that prints the long forms.
+    for line in document.others:
+        cells = _CELLS.sub(" = ", line)
+        explained.update(
+            match["short"] for match in _ACRONYM.finditer(cells)
+            if _spelled_beside(cells, match)
+        )
     long_forms: dict[str, str] = {}
     findings = []
     undefined = []
@@ -623,9 +633,32 @@ def _explained(text: str, match: re.Match[str]) -> bool:
     Returns
     -------
     bool
-        True when it stands alone in brackets, even if the words in front do
-        not spell it ("die Kamera (MRT)"). Or when words right beside it
-        spell it: "a remotely operated vehicle, ROV,", "(ROV; built in
+        True when words right beside it spell it, or when it stands alone in
+        brackets, even if the words in front do not spell it ("die Kamera
+        (MRT)").
+
+    """
+
+    return _spelled_beside(text, match) or (
+        text[:match.start()].rstrip().endswith(("(", "["))
+        and text[match.end():].lstrip().startswith((")", "]"))
+    )
+
+
+def _spelled_beside(text: str, match: re.Match[str]) -> bool:
+    """Whether the words right beside an acronym spell it.
+
+    Parameters
+    ----------
+    text: str
+        The paragraph, or another line of the document.
+    match: re.Match[str]
+        One acronym in it.
+
+    Returns
+    -------
+    bool
+        True for "a remotely operated vehicle, ROV,", "(ROV; built in
         Oslo)", "SD, standard deviation;", "SD standard deviation,".
 
     """
@@ -634,23 +667,23 @@ def _explained(text: str, match: re.Match[str]) -> bool:
     most = len(short) + 3
     before, after = text[:match.start()].rstrip(), text[match.end():].lstrip()
     opened = before.endswith(("(", "["))
-    if opened and after.startswith((")", "]")):
-        return True
     # Letters from inside the words prove less. So they need the signs that
     # go with an explanation: not "Cadiz, CA" or "the striatum (SI 2)".
     beside = []
     if opened or before.endswith(","):
         words = before[:-1].split()[-most:]
-        inside = opened and after.startswith((",", ";"))
+        inside = opened and after.startswith((",", ";", ")", "]"))
         beside += [
             (" ".join(words[start:]), inside) for start in range(len(words))]
     behind = _BEHIND.match(text, match.end())
     if behind and len(behind["words"].split()) <= most:
         beside.append((behind["words"], bool(behind["sign"])))
-    # Other acronyms explain nothing: "PT1, PT2 and PT3".
+    # Names explain nothing: "PT1, PT2 and PT3", "NET (net-tools)".
     return any(
         _initials_match(found, short, inside=inside)
-        and not _ACRONYM.search(found) for found, inside in beside
+        and not _ACRONYM.search(found)
+        and short.casefold() not in re.split(r"\W", found.casefold())
+        for found, inside in beside
     )
 
 

@@ -244,12 +244,17 @@ class Document:
         Its headings, in order.
     paragraphs: tuple[Paragraph, ...]
         Its paragraphs of prose, in order.
+    others: tuple[str, ...]
+        Its lines that are not prose, as written, such as the rows of
+        tables; LaTeX without its comments. None for a PDF, where every line
+        is read as prose.
 
     """
 
     path: Path
     sections: tuple[Section, ...]
     paragraphs: tuple[Paragraph, ...]
+    others: tuple[str, ...] = ()
 
 
 def read_document(path: Path, text: str) -> Document:
@@ -294,7 +299,12 @@ def read_document(path: Path, text: str) -> Document:
         ))
         for paragraph in _paragraphs(prose, sections, lines)
     )
-    return Document(path, tuple(sections), paragraphs)
+    others = tuple(
+        line if captions is None else LATEX_COMMENT.sub("", line)
+        for number, line in enumerate(lines, start=1)
+        if not prose.get(number)
+    )
+    return Document(path, tuple(sections), paragraphs, others)
 
 
 def _read_pdf_document(source: SourceFile) -> Document:
