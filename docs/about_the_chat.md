@@ -56,6 +56,8 @@ that was saved with the answer for the router.
   direct answers, `find_fact` and `batch_review`, if the message asks something.
 - **`unanswered`:** the answer was not completed. What the user only states ("We use
   the 532 nm laser.") is never open: it stands there without a result.
+- **`told`** marks a message that KíLín only took
+  [note](answering_pipeline.md#what-the-user-only-tells) of.
 
 The numbers are positions in the saved conversation, so a branch has the same
 numbers and identities for the turns that it shares. An example with two topics:
@@ -127,9 +129,16 @@ documents say. `ask()` answers them with the saved turns, before the routing:
   recognizes by a shortcut or cue.
 - **A topic:** the turns in which it came up are quoted, at most six, oldest first. The
   user's words come first and in full (from 600 characters on, their beginning and the
-  part about the topic), then the sentence that KíLín saved with its answer.
-  `choose_turns()` in `kilin/topic_turns.py` finds them by the words of the topic, by
-  the relations that the routing saved, and by values that the user went on with.
+  part about the topic), then KíLín's answer without its citations. Of an answer with
+  more than 600 characters, or with a table, a title, code or a quote, only the sentence
+  that was saved with it is shown, and below a statement of the user only what a file
+  says about it. `choose_turns()` in `kilin/topic_turns.py` finds the turns by the words
+  of the topic, by the relations that the routing saved, and by values that the user went
+  on with.
+- **What the user told later** follows as a list if something that the user
+  [only told](answering_pipeline.md#what-the-user-only-tells) is quoted: "No, we take the
+  big one after all." changes it without naming the topic. These are all later statements
+  of the same chat, at most the last six.
 - **Several topics** in one question, divided by "and", "or" or commas ("the laser or
   the camera"), are looked for one by one, and the quotes stand in one list. Words that
   stand in the chat as the question has them ("black and white paint") are one topic.
@@ -164,7 +173,7 @@ The turn is saved with the intent `about_the_chat`, which no project type has, a
 - `chat_references`: for each quote or list item, in order, the `conversation_id`,
   `turn_uuid` and `number` of its turn, and for a quote its `timestamp`. The text itself
   has no dates. What KíLín always remembers has `remembered`, and no chat and position if
-  its chat is deleted or kept out.
+  its chat is deleted or kept out. What else the user told has `told` in a list.
 
 Such a turn is neither listed in outlines nor quoted again nor kept in the conversation
 memory, and regenerating it would give the same answer. The next question sees it like

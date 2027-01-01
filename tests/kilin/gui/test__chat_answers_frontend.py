@@ -116,6 +116,68 @@ assert.deepEqual(body.querySelectorAll(".chat-answer-said").map(text),
   ["The laser is chosen."]);
 """)
 
+    def test_short_answers_and_what_was_told_later(self) -> None:
+        self._run(r"""
+const told = ["**What was said about \u201claser\u201d**",
+  "**Question 2**", "> Which lasers are there?",
+  "- 488 nm\n- 532 nm", "Both are new.",
+  "**Question 3**", "> We use 532 nm.", "plan.md has 488 nm.",
+  "**What you told me after that**",
+  "- The lamp is broken. (question 5)\n- We take 488 nm. (question 8)",
+  "2 more not listed here.",
+  "*These are quotes from this chat. The documents were not searched.*",
+];
+const { body } = show(told.join("\n\n"), "topic", [2, 3, 5, 8]);
+assert.deepEqual(body.querySelectorAll(".chat-answer-said").map(text),
+  ["488 nm532 nm", "Both are new.", "plan.md has 488 nm."]);
+// A list right below a quote does not make a title of it.
+assert.deepEqual(body.querySelectorAll(".chat-answer-heading").map(text),
+  ["What you told me after that"]);
+// Only the last list has links.
+const linked = body.querySelectorAll("li").filter(
+  (line) => line.querySelector(".chat-answer-link"));
+assert.deepEqual(linked.map(text), ["The lamp is broken. (question 5)",
+  "We take 488 nm. (question 8)"]);
+body.querySelectorAll(".chat-answer-link").forEach((x) => x.click());
+assert.deepEqual(opened.sort(), [2, 3, 5, 8]);
+// Without such a list, the one of an answer stays as it is.
+const only = show([...told.slice(0, 4), told.at(-1)].join("\n\n"),
+  "topic", [2]).body;
+assert.ok(!only.querySelector("li").querySelector(".chat-answer-link"));
+assert.deepEqual(only.querySelectorAll(".chat-answer-said").map(text),
+  ["488 nm532 nm"]);
+""")
+
+    def test_an_arrow_in_an_answer_or_in_what_was_told_stays(self) -> None:
+        self._run(r"""
+const told = (number) => ({ conversation_id: "chat", told: true,
+  turn_uuid: `t${number}`, number });
+const list = "- Boxes: `old` \u2192 `new` shelf. (question 5)";
+const { body } = show(["**What was said about \u201cshelf\u201d**",
+  "**Question 2**", "> How do I print the list?", "Two steps:",
+  "- Open the menu \u2192 **Print**\n- Wait.",
+  "**Question 4**", "> The shelf is full.",
+  "**What you told me after that**", list,
+  "*These are quotes from this chat.*"].join("\n\n"), "topic",
+  [2, 4, told(5)]);
+assert.deepEqual(body.querySelectorAll("li").map(text),
+  ["Open the menu \u2192 Print", "Wait.",
+   "Boxes: old \u2192 new shelf. (question 5)"]);
+// What stands above a list in an answer is no title of ours.
+assert.deepEqual(body.querySelectorAll(".chat-answer-heading").map(text),
+  ["What you told me after that"]);
+assert.deepEqual(body.querySelectorAll(".chat-answer-said").map(text),
+  ["Two steps:", "Open the menu \u2192 PrintWait."]);
+// The same in a list of its own.
+const line = show(`**What you told me in this chat**\n\n${list}`,
+  "decided", [told(5)]).body.querySelector("li");
+assert.equal(text(line), "Boxes: old \u2192 new shelf. (question 5)");
+assert.equal(line.querySelectorAll(".chat-answer-outcome").length, 0);
+opened.length = 0;
+line.querySelector(".chat-answer-link").click();
+assert.deepEqual(opened, [5]);
+""")
+
     def test_lines_are_linked(self) -> None:
         self._run(r"""
 const list = ["**Outline of this chat**", [

@@ -91,6 +91,14 @@ class TestConversationOutline(unittest.TestCase):
                          (_uuid(3), "Which laser fits the dye?",
                           "An answer.", ANSWERED))
 
+    def test_what_the_user_only_told(self) -> None:
+        topics = self._outline([
+            _turn(1, "We use the 532 nm laser.", summary="Noted.",
+                  intent="statement"),
+            _turn(2, "Is it strong?", related=[1])]).topics
+        self.assertEqual([entry.told for entry in topics[0].entries],
+                         [True, False])
+
     def test_empty_conversation(self) -> None:
         outline = self._outline([])
         self.assertEqual((outline.topics, outline.left_out), ((), ()))

@@ -34,8 +34,8 @@ __all__ = [
     "NOT_SEARCHED", "OUTCOMES", "PLACES", "QUESTION", "QUESTIONS",
     "QUOTED_FROM", "QUOTED_INSTEAD", "REMEMBERED_ABOUT",
     "REMEMBERED_FOR_CHAT", "REMEMBERED_FOR_PROJECT", "SAID_ABOUT",
-    "SEVERAL_TOPICS", "THIS_CHAT", "TITLES", "TOO_MANY", "TOPIC", "TOPICS",
-    "UNCLEAR", "WHOLE_PROJECT", "WITHOUT_CHATS",
+    "SEVERAL_TOPICS", "THIS_CHAT", "TITLES", "TOLD_LATER", "TOO_MANY",
+    "TOPIC", "TOPICS", "UNCLEAR", "WHOLE_PROJECT", "WITHOUT_CHATS",
 ]
 
 # Which turns an answer is about: this chat, others, or the whole project.
@@ -100,6 +100,8 @@ NOT_QUOTED: Final[str] = (
 QUESTION: Final[str] = "question {number}"
 THIS_CHAT: Final[str] = "This chat"
 NOT_COMPLETE: Final[str] = "No complete answer."
+# The title of a list below the quotes. It can change what was quoted.
+TOLD_LATER: Final[str] = "What you told me after that"
 
 # The last lines of an answer: what it comes from.
 NOT_SEARCHED: Final[str] = "The documents were not searched."

@@ -23,6 +23,10 @@ Module Structure
 
     Whether a text concerns a topic.
 
+- ``answer_of``
+
+    What KíLín answered, in full if it is short.
+
 - ``passage_about``
 
     A long message shortened to its beginning and the part about the topic.
@@ -53,19 +57,26 @@ from dataclasses import dataclass
 import re
 from typing import Final
 
+from kilin._citation_text import remove_history_citations
+from kilin._model_completion import strip_thinking
 from kilin.about_chat import OTHER_CHATS, THIS_CHAT
 from kilin.languages import MESSAGES
 
 __all__ = [
-    "SavedChat", "SavedTurn", "choose_turns", "is_about", "passage_about",
-    "says",
+    "SavedChat", "SavedTurn", "answer_of", "choose_turns", "is_about",
+    "passage_about", "says",
 ]
 
 _WORDS: Final = MESSAGES.chats
 
-# Turns that one answer quotes, and characters of a message in it.
+# Turns that one answer quotes, and characters of a message or an answer in
+# it.
 _MOST: Final[int] = 6
 _LONGEST: Final[int] = 600
+# Markdown that cannot stand below a quote: another quote, a title, a table and
+# a block of code.
+_BLOCK: Final[re.Pattern[str]] = re.compile(
+    r"^\s*(?:>|#{1,6}\s|\||```|~~~)", re.M)
 # A turn whose user names at least half of the topic's words.
 _STRONG: Final[float] = 1.5
 _GOES_ON: Final[float] = 1.4
@@ -99,6 +110,8 @@ class SavedTurn:
         Positions of the earlier turns that the routing related it to.
     timestamp: str
         UTC time at which it was saved.
+    told: bool
+        Whether the message tells something and asks for nothing.
 
     """
 
@@ -110,6 +123,7 @@ class SavedTurn:
     complete: bool = True
     related: tuple[int, ...] = ()
     timestamp: str = ""
+    told: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -516,6 +530,31 @@ def says(turn: SavedTurn, phrase: str) -> bool:
     return re.search(
         rf"(?<!\w){words}", f"{turn.question}\n{turn.answer}", re.I
     ) is not None
+
+
+def answer_of(turn: SavedTurn) -> str:
+    """Return what KíLín answered, for the line below a quoted message.
+
+    Parameters
+    ----------
+    turn: SavedTurn
+        Turn with a complete answer.
+
+    Returns
+    -------
+    str
+        The answer without its citations, up to 600 characters. For a longer
+        one, and for one with a table, a title or the like, the sentence that
+        was saved with it. That is also all there is below something that the
+        user told. Empty without such a sentence.
+
+    """
+
+    if turn.told or not turn.result:
+        return turn.result
+    answer = remove_history_citations(strip_thinking(turn.answer)).strip()
+    return (answer if len(answer) <= _LONGEST and not _BLOCK.search(answer)
+            else turn.result)
 
 
 def passage_about(text: str, topic: str) -> str:
