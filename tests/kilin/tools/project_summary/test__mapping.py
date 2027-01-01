@@ -440,7 +440,7 @@ fixed reference target and assess the system's performance under controlled \
 conditions.
 QUOTE A: BIRCH uses a 52 ms exposure and 635 nm illumination.
 VALUE A2 Methods: BIRCH uses a 52 ms exposure and 635 nm illumination.
-VALUE A3 Data: not reported
+VALUE A3 Samples or data set: not reported
 VALUE A4 Main finding: The calibration process showed a mean drift of 2.4 \
 micrometers, indicating the system's stability under controlled conditions.
 
@@ -499,6 +499,28 @@ original research."""
             check.why, "not confirmed by the document: Aim, Main finding"
         )
 
+    def test_values_of_the_samples(self) -> None:
+        paper = """Forty soil samples were taken from eight gardens in Velden,
+five from each garden, at a depth of 10 cm. They were dried, sieved and
+measured by X-ray fluorescence. Lead was highest near roads.
+"""
+        for value, shown in (
+            # As recorded, then in other words, and with a wrong number.
+            ("Forty soil samples were taken from eight gardens in Velden, "
+             "five from each garden, at a depth of 10 cm.", None),
+            ("Soil samples from eight gardens in Velden", None),
+            ("Soil samples from nine gardens in Velden", "*not confirmed*"),
+            ("Samples or data set", "not reported"),
+        ):
+            with self.subTest(value=value):
+                check = parse_notes(
+                    "CHECK A: YES\nQUOTE A: Lead was highest near roads.\n"
+                    f"VALUE A3 Samples or data set: {value}\n"
+                    "VALUE A4 Main finding: Lead was highest near roads.",
+                    self.template, 1, paper,
+                ).checks["Studies"]
+                self.assertEqual(check.cells[2], shown or value)
+
     def test_row_needs_a_confirmed_value(self) -> None:
         reply = "\n".join(
             line for line in self.REPLY_B.splitlines()
@@ -521,7 +543,8 @@ original research."""
         )
         self.assertEqual(studies, (
             "1 of 2 documents. Not found in the text read: [1].\n\n"
-            "| Document | Aim | Methods | Data | Main finding |\n"
+            "| Document | Aim | Methods | Samples or data set | Main finding "
+            "|\n"
             "| --- | --- | --- | --- | --- |\n"
             "| Study B [2] | *not confirmed* | BIRCH uses a 52 ms exposure "
             "and 635 nm illumination. | not reported | The calibration "

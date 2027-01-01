@@ -44,8 +44,8 @@ project with `scope: project` at its top. How to write one is explained in the
   findings, gaps, where to start. Scope, themes and methods cover all
   documents.
 - **Literature Table** (`literature_table.md`): an overview that covers all
-  documents, a table with a row for each study (aim, methods, data, main
-  finding), and a line for each review or other document.
+  documents, a table with a row for each study (aim, methods, samples or data
+  set, main finding), and a line for each review or other document.
 
 A template has sections written from all documents
 (`## Main Themes (180-260 words)`), and it can have:

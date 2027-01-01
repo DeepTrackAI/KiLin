@@ -77,10 +77,12 @@ Do: name the architecture, the training data and the task (max 40 words).
 ```
 
 With `(per document, table)` and `Do: | Dataset | Size | Licence |`, each of
-these documents is a row of a table. The condition and each value have to be
-supported by the text that was read. A value without support says *not
-confirmed*. That nothing was found in this text does not mean that the document
-does not have it. A template can have at most 26 such sections.
+these documents is a row of a table. KíLín asks for each value by the name of
+its column alone, so let the name say what belongs there: `Samples or data set`
+and not `Data`, where results can end up as well. The condition and each value
+have to be supported by the text that was read. A value without support says
+*not confirmed*. That nothing was found in this text does not mean that the
+document does not have it. A template can have at most 26 such sections.
 
 **One-line fields**: `**Label:** instruction` puts a single line in the report.
 
