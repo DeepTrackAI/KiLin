@@ -373,7 +373,7 @@ class TestStatementsInSession(unittest.TestCase):
             ("Make it shorter.", {}, None),
             ("From now on, use SI units. Write a report on the ferry.", {},
              None),
-            ("Did we discuss the harbour office.", {}, None),
+            ("Did we discuss the harbour office in detail.", {}, None),
         ):
             with self.subTest(message=message, options=options):
                 route = Mock(side_effect=RuntimeError("routed"))

@@ -199,10 +199,23 @@ class TestQuotes(ChatAnswerFixture):
             "conversation_Laser", _uuid(2), "assistant", saved=False,
             reaction="disliked")
         self.assertNotIn("25 ms", self._answer(question, "Laser").text)
+        # Nothing else is about the exposure.
+        answer = self._answer("Did we talk about 25 ms or about a lens?",
+                              "Laser")
+        self.assertEqual(answer.text, "\n\n".join((
+            "\u201clens\u201d did not come up in the chats of this project. "
+            "\u201c25 ms\u201d only came up in messages that are not quoted "
+            "here, such as those that you disliked.", f"*{_NOT_SEARCHED}*")))
         RememberedStore(self.root).keep_out("conversation_Laser")
-        self.assertIsNone(self._answer(question, "New"))
+        answer = self._answer(question, "New")
+        self.assertEqual(answer.text, "\n\n".join((
+            "\u201claser\u201d did not come up in the chats of this project.",
+            "*Neither the documents nor 1 chat that you keep out of the "
+            "overview were searched.*")))
         # The chat itself still answers.
-        self.assertIsNotNone(self._answer(question, "Laser"))
+        answer = self._answer(question, "Laser")
+        self.assertIn("> Which lasers are there?", answer.text)
+        self.assertIn(f"from this chat. {_NOT_SEARCHED}*", answer.text)
 
     def test_questions_about_the_chat_are_not_quoted(self) -> None:
         self._save("Laser", [*self.laser[:2], *(
@@ -222,11 +235,93 @@ class TestQuotes(ChatAnswerFixture):
         self.assertIn("We take the laser.", answer.text)
 
     def test_nothing_was_said(self) -> None:
+        self._save("Laser", [*self.laser, _turn(
+            5, "Did we talk about a tea kitchen?", "No.")])
+        for name, where, place in (
+            ("Laser", "", "the chats"), ("New", "", "the chats"),
+            ("Laser", " in this project", "the chats"),
+            ("Laser", " in the other chats", "the other chats"),
+        ):
+            with self.subTest(chat=name, where=where):
+                answer = self._answer(
+                    f"What did we decide about the tea kitchen{where}?",
+                    name)
+                self.assertEqual(
+                    answer.text, "\u201ctea kitchen\u201d did not come up "
+                    f"in {place} of this project.\n\n*{_NOT_SEARCHED}*")
+                self.assertEqual((answer.references, answer.numbers,
+                                  answer.related), ((), (), ()))
+                self.assertEqual(answer.activity, "Searching the chats")
+                self.assertEqual(answer.record(), {
+                    "kind": "topic", "topic": "tea kitchen", "where":
+                    "other_chats" if "other" in where else "project"})
+                self.assertEqual(answer.summary, "Nothing about \u201ctea "
+                                 "kitchen\u201d was found in the chats.")
+
+    def test_topics_one_by_one(self) -> None:
+        """Name the topics that did not come up, and quote the others."""
         self._save("Laser", self.laser)
-        for name in ("Laser", "New"):
-            with self.subTest(chat=name):
-                self.assertIsNone(self._answer(
-                    "What did we decide about the coffee machine?", name))
+        self._save("Plan", [_turn(
+            5, "We buy a tripod.", "Noted.")], created=2)
+        answer = self._answer(
+            "Did we talk about the temperature, a mirror or a tripod?",
+            "Laser")
+        self.assertEqual(answer.text, "\n\n".join((
+            "\u201cmirror\u201d did not come up in the chats of this project.",
+            "**What was said about \u201ctemperature\u201d and "
+            "\u201ctripod\u201d**",
+            "**This chat, question 3**",
+            "> At which temperature do we measure?",
+            "The documents do not state it.",
+            "**Plan, question 1**", "> We buy a tripod.", "Noted.",
+            "*These are quotes from the chats of this project. "
+            f"{_NOT_SEARCHED}*")))
+        self.assertEqual((answer.where, answer.numbers), ("project", (3,)))
+        self.assertEqual(answer.record()["topic"],
+                         "temperature, mirror or a tripod")
+        self.assertEqual(answer.summary, "Earlier questions about "
+                         "\u201ctemperature\u201d and \u201ctripod\u201d were "
+                         "quoted.")
+        # None of them, and a turn that is about both.
+        self.assertIn(
+            "\u201cmirror\u201d, \u201clens\u201d and \u201cfilter\u201d did "
+            "not", self._answer("Did we discuss the mirror, the lens or the "
+                                "filter?", "Laser").text)
+        answer = self._answer("What did we say about the laser and the 25 ms?",
+                              "Laser")
+        self.assertEqual(answer.numbers, (1, 2))
+        self.assertEqual(answer.text.count("> We use the 532"), 1)
+
+    def test_numbers_and_names_of_code(self) -> None:
+        """Find them as they are written; nobody must hear they are not."""
+        self._save("Code", [
+            _turn(1, "We use 2.5 mm screws.", "Noted."),
+            _turn(2, "What does load_constants read?", "A file [1]."),
+            _turn(3, "Count the rest.", "Two of five, one of three.")])
+        for topic, number in (("2.5 mm screws", 1), ("load_constants", 2)):
+            with self.subTest(topic=topic):
+                answer = self._answer(f"Did we talk about {topic}?", "Code")
+                self.assertEqual(answer.numbers, (number,))
+                self.assertIn(f"about \u201c{topic}\u201d**", answer.text)
+        # A small word between those of a topic says nothing about it.
+        self.assertEqual(self._answer(
+            "Did we discuss the size of the field of view or the cost?",
+            "Code").references, ())
+
+    def test_one_topic_with_and(self) -> None:
+        """Do not divide what stands like this in the chat."""
+        self._save("Paint", [
+            _turn(1, "The black and  White paint is dry.", "Good."),
+            _turn(2, "Which paint is cheap?", "The white one [1].")])
+        for question, title in (
+            ("black and white paint", "\u201cblack and white paint\u201d"),
+            ("white or the black paint",
+             "\u201cwhite\u201d and \u201cblack paint\u201d"),
+        ):
+            with self.subTest(question=question):
+                self.assertTrue(self._answer(
+                    f"What did we say about the {question}?", "Paint",
+                ).text.startswith(f"**What was said about {title}**"))
 
 
 class TestLists(ChatAnswerFixture):
@@ -469,8 +564,26 @@ class TestAlwaysRemembered(ChatAnswerFixture):
         self.assertNotIn("Always remembered", answer.text)
         self.assertIn(f"> {self.GREEN}", answer.text)
         self.assertEqual(answer.where, "other_chats")
-        self.assertIsNone(self._answer(
-            "What do you remember about the coffee machine?", "Laser"))
+        # Each topic can have one or the other, or nothing.
+        answer = self._answer(
+            "What do you remember about a pass, the laser or the tea?",
+            "Bats")
+        self.assertEqual(answer.text, "\n\n".join((
+            "\u201ctea\u201d did not come up in the chats of this project.",
+            "**Always remembered about \u201cpass\u201d**",
+            f"- {self.PROJECT} *(whole project)*",
+            "**What was said about \u201claser\u201d**", "**Question 2**",
+            f"> {self.SHORT} Which laser scares them?", "No laser does.",
+            f"*These are quotes from this chat. {_NOT_SEARCHED}*")))
+        self.assertEqual(self._places(answer),
+                         [("Bats", 1, True), ("Bats", 2, False)])
+        self.assertTrue(self._answer(
+            "What do you remember about the tea kitchen?", "Laser",
+        ).text.startswith("\u201ctea kitchen\u201d did not come up"))
+        # An entry stays when its chat is kept out.
+        self.store.keep_out("conversation_Bats")
+        answer = self._answer("What do you remember about a pass?", "Laser")
+        self.assertTrue(answer.text.startswith("**Always remembered about"))
         # Asked for what was said, a confirmation is quoted as before.
         answer = self._answer("Which laser did we choose?", "Laser")
         self.assertNotIn("Always remembered", answer.text)

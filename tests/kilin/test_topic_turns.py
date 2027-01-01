@@ -15,7 +15,7 @@ import unittest
 
 from kilin.about_chat import OTHER_CHATS, PROJECT
 from kilin.topic_turns import (
-    SavedChat, SavedTurn, choose_turns, is_about, passage_about,
+    SavedChat, SavedTurn, choose_turns, is_about, passage_about, says,
 )
 
 
@@ -57,6 +57,18 @@ class TestWordsOfATopic(unittest.TestCase):
         ):
             with self.subTest(text=text, topic=topic):
                 self.assertFalse(is_about(text, topic))
+
+    def test_words_as_the_question_has_them(self) -> None:
+        for question, answer, stands in (
+            ("The black and  White\npaint is dry.", "", True),
+            ("Which paint is dry?", "Black and white paints are.", True),
+            ("The white and black paint is dry.", "", False),
+            ("A blackened pan", "and white paint", False),
+            ("Is pitchblack and white paint cheap?", "", False),
+        ):
+            with self.subTest(question=question, answer=answer):
+                self.assertIs(says(SavedTurn(1, "", question, answer),
+                                   "black and white paint"), stands)
 
     def test_enough_words_of_a_longer_topic(self) -> None:
         # One of two words, but two of three or four.

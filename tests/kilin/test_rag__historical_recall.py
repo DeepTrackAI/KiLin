@@ -1,7 +1,7 @@
 """Test verified historical lookups through the real answering state machine.
 
 No language model or project-source retrieval is needed by these fixtures. The
-memory is looked up if the quotes of ``chat_answers`` do not answer a question.
+memory is looked up if ``chat_answers`` leaves a question to the model.
 
 """
 
@@ -65,7 +65,7 @@ class TestRAGHistoricalRecall(unittest.TestCase):
         return mocks, self.session.chat_session.reply.call_args.args[0]
 
     def _look_up(self, question):
-        """Ask a question that quotes do not answer."""
+        """Ask a question that the saved turns do not answer."""
         with patch.object(rag, "answer_from_chats", return_value=None):
             return self._ask(question)
 
@@ -94,7 +94,7 @@ class TestRAGHistoricalRecall(unittest.TestCase):
             self.turn.conversation_turn_uuid, "assistant",
             saved=True, reaction="disliked",
         )
-        mocks, prompt = self._ask("Did we discuss optical tweezers?")
+        mocks, prompt = self._look_up("Did we discuss optical tweezers?")
         mocks.retrieve.assert_not_called()
         self.assertIn("optical tweezers", prompt)
         self.assertNotIn("without reaching a conclusion", prompt)
@@ -155,7 +155,7 @@ class TestRAGHistoricalRecall(unittest.TestCase):
             self.assertEqual(mocks.run.called, not reads)
 
     def test_no_match_means_unverified_not_never_discussed(self):
-        mocks, prompt = self._ask("Did we discuss laser cooling?")
+        mocks, prompt = self._look_up("Did we discuss laser cooling?")
         mocks.retrieve.assert_not_called()
         self.assertIn("No matching eligible saved messages", prompt)
         self.assertIn("cannot verify", prompt)

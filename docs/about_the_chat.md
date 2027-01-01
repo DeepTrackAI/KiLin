@@ -130,6 +130,13 @@ documents say. `ask()` answers them with the saved turns, before the routing:
   part about the topic), then the sentence that KíLín saved with its answer.
   `choose_turns()` in `kilin/topic_turns.py` finds them by the words of the topic, by
   the relations that the routing saved, and by values that the user went on with.
+- **Several topics** in one question, divided by "and", "or" or commas ("the laser or
+  the camera"), are looked for one by one, and the quotes stand in one list. Words that
+  stand in the chat as the question has them ("black and white paint") are one topic.
+- **A topic that nobody has mentioned** is named: "“camera” did not come up in the chats
+  of this project." Nothing else is done about it: no model answers, and the documents
+  are not searched. If it stands only in turns that are not quoted, such as disliked
+  ones, the answer says this.
 - **"What have we discussed?"** lists the topics of the outline, **"What is still
   open?"** the questions without an answer, and **"Summarize this conversation."** the
   whole outline. An answer has at most 60 lines, the latest ones.
@@ -142,10 +149,10 @@ documents say. `ask()` answers them with the saved turns, before the routing:
   used if the question names them or the project, if this chat does not mention the
   topic, or if it has no questions yet. The answer says which ones it shows. Chats that
   are kept out of the overview are only used in themselves.
-- **Answered like any other question** are those about a topic that nobody mentioned,
-  and those that want a length or form ("in two sentences"). So is "What have we decided?"
-  if KíLín remembers nothing there but wishes about its answers: a decision that was only
-  mentioned stands in the chat, and the model reads it there.
+- **Answered like any other question** are those that want a length or form ("in two
+  sentences"). So is "What have we decided?" if KíLín remembers nothing there but wishes
+  about its answers: a decision that was only mentioned stands in the chat, and the model
+  reads it there.
 
 `ask(question, from_documents=True)` answers such a question from the documents
 instead, as a turn of its own. The quotes do not count as an earlier answer to it.

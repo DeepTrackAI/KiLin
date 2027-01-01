@@ -15,6 +15,8 @@ Key Features
   project are used if the question names them, if this chat does not mention
   the topic, or if it has no questions yet. The answer tells which ones it
   shows.
+- Several topics in one question are looked for one by one. A topic that nobody
+  has mentioned is named, and nothing else is done about it.
 - A chat that the user keeps out of the project overview is quoted only in
   itself.
 - "What do you remember about the laser?" gives what KíLín always remembers
@@ -45,15 +47,16 @@ Examples
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
+from functools import cache, partial
 from pathlib import Path
 import re
 from typing import Final
 
 from kilin.about_chat import (
     DECIDED, OPEN, OTHER_CHATS, PROJECT, REMEMBERED, SUMMARY, THIS_CHAT,
-    TOPIC, ChatQuestion, about_chat,
+    TOPIC, ChatQuestion, about_chat, topic_words,
 )
 from kilin.conversation_format import _parse_utc_timestamp
 from kilin.conversation_memory.feedback import FeedbackSnapshot, FeedbackStore
@@ -68,7 +71,7 @@ from kilin.conversation_outline import (
 from kilin.conversations import ConversationStore
 from kilin.languages import MESSAGES, counted
 from kilin.topic_turns import (
-    SavedChat, SavedTurn, choose_turns, is_about, passage_about,
+    SavedChat, SavedTurn, choose_turns, is_about, passage_about, says,
 )
 from kilin.project_overview import OverviewChat, outline_project
 from kilin.remembering import ListedEntry
@@ -227,6 +230,8 @@ class ChatAnswer:
         quotes = sum(not item.remembered for item in self.references)
         if self.question.kind == TOPIC and quotes:
             return f"Quoting {counted(quotes, _TEXTS.QUESTIONS)}"
+        if self.question.kind == TOPIC and not self.references:
+            return "Searching the chats"
         if self.question.kind in (TOPIC, DECIDED, REMEMBERED):
             return "Reading what to remember"
         return f"Reading the outline of {_TEXTS.PLACES[self.where]}"
@@ -263,6 +268,27 @@ class ChatAnswer:
         }
 
 
+def _is_about_the_chat(question: str) -> bool:
+    """Tell whether an earlier question was about the chat itself.
+
+    Parameters
+    ----------
+    question: str
+        Message of the user.
+
+    Returns
+    -------
+    bool
+        True also if it was answered in another way. Its words say nothing
+        about a topic.
+
+    """
+
+    return (about_chat(question) is not None
+            or recall_topic(question) is not None
+            or _WORDS.RECALLS_IT.search(question) is not None)
+
+
 def _saved_chat(
     conversation_id: str, name: str, turns: Sequence[object],
     ratings: FeedbackSnapshot, remembered: RememberedSnapshot,
@@ -287,22 +313,22 @@ def _saved_chat(
     SavedChat
         The turns of the outline, except questions about the chat that were
         answered in another way, and the confirmations of what is still
-        remembered.
+        remembered. What the others say is kept as well.
 
     """
 
     saved = [turn if isinstance(turn, dict) else {
         name: getattr(turn, name) for name in (
-            "answer", "parameters", "timestamp", "conversation_turn_uuid")
+            "question", "answer", "parameters", "timestamp",
+            "conversation_turn_uuid")
     } for turn in turns]
     outline = outline_conversation(turns, ratings, remembered)
     entries = [
         *(entry for topic in outline.topics for entry in topic.entries
-          if about_chat(entry.question) is None
-          and recall_topic(entry.question) is None
-          and not _WORDS.RECALLS_IT.search(entry.question)),
+          if not _is_about_the_chat(entry.question)),
         *outline.confirmed,
     ]
+    numbers = {entry.number for entry in entries}
     quotable = []
     for entry in entries:
         turn = saved[entry.number - 1]
@@ -313,14 +339,19 @@ def _saved_chat(
             related=tuple(turn["parameters"].get("related_turn_ids") or ()),
             timestamp=turn["timestamp"],
         ))
-    return SavedChat(conversation_id, name, tuple(sorted(
-        quotable, key=lambda turn: turn.number)))
+    return SavedChat(
+        conversation_id, name,
+        tuple(sorted(quotable, key=lambda turn: turn.number)),
+        tuple(f"{turn['question']}\n{turn['answer']}"
+              for number, turn in enumerate(saved, 1)
+              if number not in numbers
+              and not _is_about_the_chat(turn["question"])))
 
 
 def _other_chats(
     project_directory: str | Path, conversation_id: str,
     ratings: FeedbackSnapshot, remembered: RememberedSnapshot,
-) -> list[SavedChat]:
+) -> tuple[list[SavedChat], int]:
     """Read the other chats of a project.
 
     Parameters
@@ -336,9 +367,9 @@ def _other_chats(
 
     Returns
     -------
-    list[SavedChat]
+    tuple[list[SavedChat], int]
         Chats that are neither deleted nor kept out of the overview, oldest
-        first.
+        first, and the number of those that are kept out.
 
     """
 
@@ -346,11 +377,12 @@ def _other_chats(
         (info, turns)
         for info, turns in ConversationStore(project_directory).saved_turns()
         if info.conversation_id != conversation_id
-        and info.conversation_id not in remembered.kept_out
     ), key=lambda item: (_parse_utc_timestamp(item[0].created_at_utc),
                          item[0].conversation_id))
-    return [_saved_chat(info.conversation_id, info.name, turns, ratings,
-                        remembered) for info, turns in saved]
+    chats = [_saved_chat(info.conversation_id, info.name, turns, ratings,
+                         remembered) for info, turns in saved
+             if info.conversation_id not in remembered.kept_out]
+    return chats, len(saved) - len(chats)
 
 
 def _references(entries: Sequence[ListedEntry]) -> list[ChatReference]:
@@ -523,12 +555,116 @@ def _numbers(
         if item.number and item.conversation_id == conversation_id}))
 
 
+def _named(topics: Sequence[str]) -> str:
+    """Name topics in a text.
+
+    Parameters
+    ----------
+    topics: Sequence[str]
+        At least one, in the words of the question.
+
+    Returns
+    -------
+    str
+        The topics in quotation marks.
+
+    """
+
+    names = [_TEXTS.TOPIC.format(topic=topic) for topic in topics]
+    if len(names) == 1:
+        return names[0]
+    return _TEXTS.SEVERAL_TOPICS.format(
+        topics=", ".join(names[:-1]), last=names[-1])
+
+
+def _words_of(topic: str) -> str:
+    """Return the words by which a topic is looked for.
+
+    Parameters
+    ----------
+    topic: str
+        Topic in the words of the question.
+
+    Returns
+    -------
+    str
+        The same without the words between them.
+
+    """
+
+    return " ".join(topic_words(topic))
+
+
+def _by_topic(
+    question: ChatQuestion, chat: SavedChat,
+    others: Callable[[], Sequence[SavedChat]],
+) -> dict[str, tuple[tuple[SavedChat, SavedTurn], ...]]:
+    """Look for what was said about each topic of a question.
+
+    Parameters
+    ----------
+    question: ChatQuestion
+        Question about one topic or several.
+    chat: SavedChat
+        Chat in which it is asked.
+    others: Callable[[], Sequence[SavedChat]]
+        Reads the other chats.
+
+    Returns
+    -------
+    dict[str, tuple[tuple[SavedChat, SavedTurn], ...]]
+        Turns with their chats, oldest first, for each topic in the words of
+        the question. An expression that stands in one of them as it is, such
+        as "black and white paint", is a single topic.
+
+    """
+
+    choose = partial(choose_turns, chat, others, where=question.where)
+    whole = choose(question.topic)
+    if not question.topics or any(
+            says(turn, question.phrase) for _, turn in whole):
+        return {question.phrase: whole}
+    return {topic: choose(_words_of(topic)) for topic in question.topics}
+
+
+def _nothing_about(
+    topics: Sequence[str], where: str, chats: Sequence[SavedChat],
+) -> str:
+    """Tell which topics did not come up.
+
+    Parameters
+    ----------
+    topics: Sequence[str]
+        At least one topic without a quote.
+    where: str
+        ``project`` or ``other_chats``.
+    chats: Sequence[SavedChat]
+        The chats that were searched.
+
+    Returns
+    -------
+    str
+        One sentence, and another one for topics that only turns mention
+        which are not quoted.
+
+    """
+
+    there = [topic for topic in topics if any(
+        is_about(text, _words_of(topic))
+        for chat in chats for text in chat.left_out)]
+    return " ".join(
+        text.format(topics=_named(group)) for text, group in (
+            (_TEXTS.NEVER_CAME_UP[where],
+             [topic for topic in topics if topic not in there]),
+            (_TEXTS.NOT_QUOTED, there)) if group)
+
+
 def _quoted(
     question: ChatQuestion, chat: SavedChat,
-    found: Sequence[tuple[SavedChat, SavedTurn]],
-    entries: Sequence[ListedEntry] = (),
+    others: Callable[[], tuple[Sequence[SavedChat], int]],
+    remembered: Sequence[ListedEntry] = (),
 ) -> ChatAnswer:
-    """Quote the turns that concern a topic.
+    """Quote the turns that concern a topic, or several.
 
     Parameters
     ----------
@@ -536,31 +672,64 @@ def _quoted(
         Question about the topic.
     chat: SavedChat
         Chat in which it is asked.
-    found: Sequence[tuple[SavedChat, SavedTurn]]
-        Turns with their chats, in the order of the answer.
-    entries: Sequence[ListedEntry], optional
-        What KíLín always remembers about the topic. Defaults to nothing.
+    others: Callable[[], tuple[Sequence[SavedChat], int]]
+        Gives the other chats, and how many are kept out of the overview.
+    remembered: Sequence[ListedEntry], optional
+        What KíLín always remembers, if the question asks for this. Defaults
+        to nothing.
 
     Returns
     -------
     ChatAnswer
-        The entries, then for each turn its place, the user's words as a
-        quote, and what KíLín saved about its answer.
+        Which topics did not come up; the entries about the others; then for
+        each turn its place, the user's words as a quote, and what KíLín
+        saved about its answer.
 
     """
 
-    here = sum(origin is chat for origin, _ in found)
-    where = (question.where if not found else
-             THIS_CHAT if here == len(found) else
+    found = _by_topic(question, chat, lambda: others()[0])
+    entries = {topic: [
+        item for item in remembered
+        if is_about(item.entry.text, _words_of(topic))] for topic in found}
+    parts, not_searched = [], _TEXTS.NOT_SEARCHED
+    missing = [topic for topic in found
+               if not found[topic] and not entries[topic]]
+    if missing:
+        chats, kept_out = others()
+        searched = OTHER_CHATS if question.where == OTHER_CHATS else PROJECT
+        parts.append(_nothing_about(missing, searched, (
+            chats if searched == OTHER_CHATS else (chat, *chats))))
+        if kept_out:
+            not_searched = _TEXTS.NEITHER_SEARCHED.format(
+                chats=counted(kept_out, _TEXTS.CHATS))
+        if len(missing) == len(found):
+            return ChatAnswer(
+                question, searched, f"{parts[0]}\n\n*{not_searched}*",
+                f"Nothing about {_named(missing)} was found in the chats.",
+                ())
+    listed = [item for item in remembered
+              if any(item in group for group in entries.values())]
+    if listed:
+        topics = _named([topic for topic in entries if entries[topic]])
+        summary = f"What KíLín remembers about {topics} was listed."
+        parts += [f"**{_TEXTS.REMEMBERED_ABOUT.format(topics=topics)}**",
+                  "\n".join(remembered_lines(listed))]
+        found = {topic: [item for item in group
+                         if not _only_says(item[1], listed)]
+                 for topic, group in found.items()}
+    quotes = sorted({
+        turn.turn_uuid: (origin, turn)
+        for group in found.values() for origin, turn in group
+    }.values(), key=lambda item: (item[1].timestamp, item[1].number))
+    if quotes:
+        topics = _named([topic for topic in found if found[topic]])
+        summary = f"Earlier questions about {topics} were quoted."
+        parts.append(f"**{_TEXTS.SAID_ABOUT.format(topics=topics)}**")
+    here = sum(origin is chat for origin, _ in quotes)
+    where = (question.where if not quotes else
+             THIS_CHAT if here == len(quotes) else
              PROJECT if here else OTHER_CHATS)
-    topic = f"about \u201c{question.phrase}\u201d"
-    parts = [
-        f"**{_TEXTS.REMEMBERED_ABOUT.format(topic=question.phrase)}**",
-        "\n".join(remembered_lines(entries))] if entries else []
-    if found:
-        parts.append(
-            f"**{_TEXTS.SAID_ABOUT.format(topic=question.phrase)}**")
-    for origin, turn in found:
+    for origin, turn in quotes:
         place = _TEXTS.QUESTION.format(number=turn.number)
         if where != THIS_CHAT:
             name = _TEXTS.THIS_CHAT if origin is chat else origin.name
@@ -576,20 +745,18 @@ def _quoted(
     source = _TEXTS.QUOTED_FROM[where]
     if where == OTHER_CHATS and question.where == THIS_CHAT:
         source = _TEXTS.QUOTED_INSTEAD
-    if not found:
+    if not quotes:
         source = _TEXTS.ASKED_TO_REMEMBER
-    parts.append(f"*{source} {_TEXTS.NOT_SEARCHED}*")
-    listed = _references(entries)
+    parts.append(f"*{source} {not_searched}*")
+    references = _references(listed)
     return ChatAnswer(
-        question, where, "\n\n".join(parts),
-        f"Earlier questions {topic} were quoted." if found else
-        f"What KíLín remembers {topic} was listed.",
-        (*listed, *(ChatReference(origin.conversation_id, turn.turn_uuid,
-                                  turn.number, turn.timestamp)
-                    for origin, turn in found)),
+        question, where, "\n\n".join(parts), summary,
+        (*references, *(ChatReference(origin.conversation_id, turn.turn_uuid,
+                                      turn.number, turn.timestamp)
+                        for origin, turn in quotes)),
         tuple(sorted({
-            *(turn.number for origin, turn in found if origin is chat),
-            *_numbers(listed, chat.conversation_id),
+            *(turn.number for origin, turn in quotes if origin is chat),
+            *_numbers(references, chat.conversation_id),
         })),
     )
 
@@ -765,7 +932,7 @@ def answer_from_chats(
     Returns
     -------
     ChatAnswer | None
-        The answer. None if nothing was said about the topic, if there is
+        The answer, also if nobody has mentioned the topic. None if there is
         nothing to list, and for a text of a wanted length or form. Such a
         question is answered like any other. So is one about the decisions if
         KíLín only remembers wishes about its answers: what was decided
@@ -792,18 +959,13 @@ def answer_from_chats(
             question, conversation_id,
             _entries(where, project_directory, here))
     if question.kind == TOPIC:
-        entries = tuple(
-            item for _, group in _entries(where, project_directory, here)
-            for item in group if is_about(item.entry.text, question.topic)
-        ) if question.remembers else ()
-        chat = _saved_chat(conversation_id, "", turns, ratings, remembered)
-        found = [(origin, turn) for origin, turn in choose_turns(
-            chat, lambda: _other_chats(
-                project_directory, conversation_id, ratings, remembered),
-            question.topic, where=where)
-            if not entries or not _only_says(turn, entries)]
-        return (_quoted(question, chat, found, entries)
-                if found or entries else None)
+        return _quoted(
+            question,
+            _saved_chat(conversation_id, "", turns, ratings, remembered),
+            cache(lambda: _other_chats(
+                project_directory, conversation_id, ratings, remembered)),
+            [item for _, group in _entries(where, project_directory, here)
+             for item in group] if question.remembers else ())
     # What the user only asked to remember is all there may be.
     said = question.kind == SUMMARY and any(
         item.number for item in here.outline.remembered)

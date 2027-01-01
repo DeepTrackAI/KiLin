@@ -233,8 +233,9 @@ contains the seed as well, so that a replay can hand it over.
 
 A question [about the chat](about_the_chat.md#questions-about-the-chat) adds
 `turn.about_chat.recognized` before the routing: `kind`, `where` and `formatted` tell what
-was recognized, `topic` what it is about, `answered` whether the saved turns could answer
-it, and `references` how many of them the answer shows. If they answer it,
+was recognized, `topic` what it is about, `answered` whether it was answered without a
+model, and `references` how many saved turns the answer shows, none if nobody has
+mentioned the topic. If it is answered like this,
 `intent.classification.decided` has the intent `about_the_chat` and a `shortcut` such as
 `about_chat:topic`, and there is no routing, retrieval or generation. `turn.started` has
 `from_documents` if the documents were asked for instead.

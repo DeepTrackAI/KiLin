@@ -3,8 +3,8 @@
 "What have we discussed?", "Summarize this chat." and "What did we decide about
 the laser?" ask for what was said, not for what the documents say. The saved
 turns answer them without a model. This module tells which kind of question a
-message is, whether it means this chat or the whole project, and which topic it
-names. The wordings are those of the language in ``kilin.languages``.
+message is, whether it means this chat or the whole project, and which topics
+it names. The wordings are those of the language in ``kilin.languages``.
 
 A question needs one of these signs:
 
@@ -85,6 +85,10 @@ _QUOTED: Final[re.Pattern[str]] = re.compile(
     r"|\u00ab[^\u00bb]*\u00bb"
     r"|(?<!\w)['\u2018][^'\u2019]*(?:\w['\u2019]\w[^'\u2019]*)*"
     r"['\u2019](?!\w)")
+# A word of a topic. Names and numbers such as "load_constants", "20-fold",
+# "Node.js", "2.5" and "1,200" are one.
+_WORD: Final[re.Pattern[str]] = re.compile(
+    r"[^\W_]+(?:(?:[-'.]|_+|(?<=\d),(?=\d))[^\W_]+)*")
 _SENTENCE: Final[re.Pattern[str]] = re.compile(
     r"(?<=[.!?])\s+(?=[A-Z\u00c0-\u00de0-9\"'\u201c(\[])")
 
@@ -108,6 +112,9 @@ class ChatQuestion:
     phrase: str
         The topic in the words of the question, such as "temperature of the
         samples".
+    topics: tuple[str, ...]
+        The same one by one, if the question names several topics, as in "the
+        laser or the camera". Otherwise empty.
     formatted: bool
         Whether it wants a length or a form, such as "in two sentences".
     remembers: bool
@@ -120,6 +127,7 @@ class ChatQuestion:
     where: str = THIS_CHAT
     topic: str = ""
     phrase: str = ""
+    topics: tuple[str, ...] = ()
     formatted: bool = False
     remembers: bool = False
 
@@ -143,10 +151,32 @@ def topic_words(text: str) -> list[str]:
     text = _WORDS.IN_THE_TALK.sub(" ", text)
     text = _WORDS.SHORT_FORM.sub("", text)
     return [
-        word for word in re.findall(r"[^\W_]+(?:[-'][^\W_]+)*", text)
+        word for word in _WORD.findall(text)
         if word.lower() not in _WORDS.FRAME
         and (len(word) > 1 or word.isdigit() or word.isupper())
     ]
+
+
+def _place(word: str, text: str, begin: int) -> re.Match[str] | None:
+    """Find a word of the topic in the question.
+
+    Parameters
+    ----------
+    word: str
+        One of the topic words.
+    text: str
+        Question.
+    begin: int
+        Where to begin, behind the word before.
+
+    Returns
+    -------
+    re.Match[str] | None
+        Its place, or None if the question has it in another form.
+
+    """
+
+    return re.compile(rf"(?<!\w){re.escape(word)}(?!\w)").search(text, begin)
 
 
 def _phrase(text: str, words: list[str]) -> str:
@@ -170,8 +200,7 @@ def _phrase(text: str, words: list[str]) -> str:
     parts: list[str] = []
     begin = end = 0
     for word in words:
-        found = re.compile(
-            rf"(?<!\w){re.escape(word)}(?!\w)").search(text, end)
+        found = _place(word, text, end)
         if found is None:
             return " ".join(words)
         if parts and _WORDS.BETWEEN.fullmatch(text, end, found.start()):
@@ -181,6 +210,41 @@ def _phrase(text: str, words: list[str]) -> str:
         end = found.end()
         parts.append(text[begin:end])
     return ", ".join(parts)
+
+
+def _topics(text: str, words: list[str]) -> tuple[str, ...]:
+    """Divide what a question is about into its topics.
+
+    Parameters
+    ----------
+    text: str
+        Question.
+    words: list[str]
+        Its topic words, in their order.
+
+    Returns
+    -------
+    tuple[str, ...]
+        Each topic as the question names it, divided at "and", "or" and
+        commas. Empty for a single one.
+
+    """
+
+    # "The laser in this chat, or the camera": where it was said is no topic.
+    text = _WORDS.IN_THE_TALK.sub(" ", text)
+    topics: list[list[str]] = []
+    end = 0
+    for word in words:
+        found = _place(word, text, end)
+        if found is None:
+            return ()
+        if not topics or _WORDS.DIVIDES.match(text, end):
+            topics.append([])
+        topics[-1].append(word)
+        end = found.end()
+    if len(topics) == 1:
+        return ()
+    return tuple(_phrase(text, topic) for topic in topics)
 
 
 def _sentences(message: str) -> list[str]:
@@ -402,7 +466,8 @@ def about_chat(message: str) -> ChatQuestion | None:
                      THIS_CHAT)
             first = ChatQuestion(
                 kind, where=where, topic=" ".join(words),
-                phrase=_phrase(whole, words), formatted=formatted,
+                phrase=_phrase(whole, words), topics=_topics(whole, words),
+                formatted=formatted,
                 remembers=kind in (TOPIC, REMEMBERED)
                 and _WORDS.REMEMBERS.search(part) is not None)
     return first

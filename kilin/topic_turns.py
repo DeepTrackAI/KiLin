@@ -27,6 +27,10 @@ Module Structure
 
     A long message shortened to its beginning and the part about the topic.
 
+- ``says``
+
+    Whether the words of a question stand in a turn.
+
 - ``SavedTurn``, ``SavedChat``
 
     What the choice needs to know of a turn and of a chat.
@@ -54,6 +58,7 @@ from kilin.languages import MESSAGES
 
 __all__ = [
     "SavedChat", "SavedTurn", "choose_turns", "is_about", "passage_about",
+    "says",
 ]
 
 _WORDS: Final = MESSAGES.chats
@@ -119,12 +124,16 @@ class SavedChat:
         Its name.
     turns: tuple[SavedTurn, ...]
         Turns that can be quoted, in their order.
+    left_out: tuple[str, ...]
+        Messages and answers of the others, such as those that the user
+        rejected.
 
     """
 
     conversation_id: str
     name: str
     turns: tuple[SavedTurn, ...] = ()
+    left_out: tuple[str, ...] = ()
 
 
 def _stem(word: str) -> str:
@@ -483,6 +492,30 @@ def is_about(text: str, topic: str) -> bool:
 
     stems = _topic_stems(topic)
     return bool(stems) and _share(stems, _words(text)) >= _enough(stems)
+
+
+def says(turn: SavedTurn, phrase: str) -> bool:
+    """Tell whether words stand in a turn as a question has them.
+
+    Parameters
+    ----------
+    turn: SavedTurn
+        Turn of a chat.
+    phrase: str
+        Words of the question, such as "black and white paint".
+
+    Returns
+    -------
+    bool
+        True if the message or its answer has them in this order, in any
+        case.
+
+    """
+
+    words = r"\s+".join(map(re.escape, phrase.split()))
+    return re.search(
+        rf"(?<!\w){words}", f"{turn.question}\n{turn.answer}", re.I
+    ) is not None
 
 
 def passage_about(text: str, topic: str) -> str:

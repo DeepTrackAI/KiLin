@@ -9278,8 +9278,8 @@ class RAGSession:
         -------
         ChatAnswer | None
             The answer. None for any other question, if an intent of the
-            project type has a shortcut or a cue for it, and if the saved
-            turns do not tell anything about it.
+            project type has a shortcut or a cue for it, and if it is left to
+            the model, such as one that wants a certain length.
 
         """
 

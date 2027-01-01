@@ -51,8 +51,9 @@ The tool API is not a Python sandbox.
    with the turn; see [What is remembered](about_the_chat.md#what-is-remembered).
 2. **It is a question about the chat or the project itself** ("What did we
    decide about the laser?"). The answer quotes what the saved turns tell
-   about it; see [Questions about the chat](about_the_chat.md#questions-about-the-chat). If
-   they tell nothing, the question goes on.
+   about it, or says that nobody has mentioned the laser; see
+   [Questions about the chat](about_the_chat.md#questions-about-the-chat). A
+   question that wants a certain length or form goes on.
 3. **It only tells something** ("The first ferry leaves at 7:10 now."). A model
    recognizes this, and KíLín takes note of it: with the user's words, and with
    what a file says about it; see
@@ -550,10 +551,11 @@ retains the complete router-generated answer summary independently of the
 bounded, saved routing representation. Neither memory notes nor generated
 summaries are independent source `Evidence`.
 Without memory hits, the prompt says nothing about the memory. For explicit conversation-history
-questions (such as *"Did we discuss optical tweezers?"*) that the saved turns do
-not [answer themselves](about_the_chat.md#questions-about-the-chat), the core selects a
-non-tool, memory-reading default intent when the routed intent cannot read
-memory, and skips documentary retrieval. It checks eligible indexed saved
+questions (such as *"Did we discuss optical tweezers?"*) that are not
+[answered with quotes](about_the_chat.md#questions-about-the-chat), because
+they want a certain length or form, the core selects a non-tool,
+memory-reading default intent when the routed intent cannot read memory, and
+skips documentary retrieval. It checks eligible indexed saved
 messages lexically, including recent turns that already appear in chat
 context, without another model call. A matching question establishes that
 the topic was raised, not that its answer was accepted. When there is no
