@@ -14,7 +14,11 @@ from __future__ import annotations
 import unittest
 
 from kilin.tools._shared.references import ReferenceList, reference_lists
-from tests.kilin.tools._shared._references_support import LAYOUT, pdf_page
+from tests.kilin.tools._shared._references_support import (
+    LAYOUT,
+    WORKS as TWELVE_WORKS,
+    pdf_page,
+)
 from tests.kilin.tools._shared._support import chunk
 
 
@@ -99,6 +103,42 @@ class TestLabels(unittest.TestCase):
                     self.assertEqual(
                         [(entry.label, entry.text) for entry in found.entries],
                         list(zip(labels, [work for _, work in works])))
+
+    def test_number_or_label_alone_on_its_line(self) -> None:
+        """TeX prints a wide space behind it, which can divide the line."""
+
+        # The third one has no clear end, and the fourth begins with a number.
+        works = [*TWELVE_WORKS[:2], "Cole, R. Rules for kites, with 12 maps.",
+                 "12. Kite Day of Skagen. Sand Press (2014).",
+                 *TWELVE_WORKS[4:6]]
+        for marks in (("[1]", "[2]", "[3]", "[4]", "[5]", "[6]"),
+                      ("1.", "2.", "3.", "4.", "5.", "6."),
+                      ("[Abe11]", "[Bro12]", "[CDE+13]", "[Dun]", "[Ek15]",
+                       "[Fal16]")):
+            for alone in ((1, 3, 4), (0, 5), range(5)):
+                lines = [f"{mark}{chr(10) if index in alone else ' '}{work}"
+                         for index, (mark, work) in enumerate(
+                             zip(marks, works))]
+                with self.subTest(marks=marks, alone=alone):
+                    found = _read("\n".join((
+                        "Kites fly.", "References", *lines)))
+                    self.assertEqual(
+                        [(entry.number, entry.text)
+                         for entry in found.entries],
+                        list(enumerate(works, start=1)))
+
+    def test_number_alone_inside_a_reference(self) -> None:
+        works = [TWELVE_WORKS[0], "Brook, R. Kites, volume\n3.\nSand Press, "
+                 "Skagen (2012).", *TWELVE_WORKS[2:6]]
+        for gap in (" ", "\n"):
+            with self.subTest(gap=gap):
+                found = _read("\n".join(("Kites fly.", "References", *(
+                    f"[{number}]{gap if number > 3 else ' '}{work}"
+                    for number, work in enumerate(works, start=1)))))
+                self.assertEqual(
+                    [entry.number for entry in found.entries],
+                    list(range(1, 7)))
+                self.assertTrue(found.entries[1].text.startswith("Brook"))
 
     def test_numbers_of_a_supplement(self) -> None:
         text = "\n".join((

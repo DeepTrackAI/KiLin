@@ -205,6 +205,8 @@ LABEL: Final[str] = (
     r"(?:[^\W\d_](?:[^\W\d_]|[’'-]){0,14}(?:\s?[+*]\s?)?\d{1,4}[a-z]?"
     r"|[A-Z][^\W\d_]{0,3}\+?)"
 )
+# A label on a line of its own.
+_LONE_LABEL: Final[re.Pattern[str]] = re.compile(rf"\s*\[{LABEL}\]\s*$")
 # Fewest labels of a list in which fewer than two of them have digits.
 _LABELS_MIN: Final[int] = 5
 # The year at the end of a label that has the authors as they are cited:
@@ -1761,6 +1763,8 @@ def _parse_entries(
         if part.strip()
     ]
     lines = lines[start:]
+    if paged:
+        lines = _marks_joined(lines)
 
     labelled, labels = _labels(lines)
     items = labelled or _items(lines)
@@ -2292,7 +2296,7 @@ def _first_reference(lines: Sequence[str]) -> int:
         if read_head(begin) or _name_alone(lines, index) or any(
                 pattern.match(begin) for pattern in (
                     _ENTRY_START, _LONE_NUMBER, _MARKDOWN_HEADING, _LABELLED,
-                    *_OTHER_NUMBERS)):
+                    _LONE_LABEL, *_OTHER_NUMBERS)):
             return index
         if has_date(begin):
             break
@@ -2383,6 +2387,56 @@ def _items(lines: Sequence[str]) -> list[str]:
             line = f"{number}. {line[len(mark[0]):]}"
         changed.append(line)
     return changed
+
+
+def _marks_joined(lines: list[str]) -> list[str]:
+    """Return lines with a number that stands alone in front of its text.
+
+    TeX prints a wide space behind "[5]" and "[CL95]". In some lines, a PDF
+    then has the number or the label as a line of its own.
+
+    Parameters
+    ----------
+    lines: list[str]
+        The list's lines below its heading.
+
+    Returns
+    -------
+    list[str]
+        "[5] J. Smith" for "[5]" and below it "J. Smith", when the list begins
+        with a number or a label, and each one that stands alone is between
+        a finished line and a text. Otherwise the numbers can stand in a
+        column of their own, and the lines are as they were.
+
+    """
+
+    filled = [line for line in lines if line.strip()]
+    alone, marks, last = [], [], 0
+    for index, line in enumerate(filled):
+        lone = _LONE_NUMBER.match(line)
+        if match := lone or _ENTRY_START.match(line):
+            number = int(match[1] or match[2])
+            if not 0 < number - last <= _NUMBER_STEP_MAX:
+                continue  # A number inside an entry, such as a page.
+            last = number
+        elif lone := _LONE_LABEL.match(line):
+            pass
+        elif not _LABELLED.match(line):
+            continue
+        marks.append(index)
+        if lone:
+            alone.append(index)
+    if not alone or marks[0] or any(
+        index + 1 in (*marks, len(filled))
+        or index and not _LINE_END.search(filled[index - 1])
+        for index in alone
+    ):
+        return lines
+    return [
+        f"{line.rstrip()} {filled[index + 1].lstrip()}"
+        if index in alone else line
+        for index, line in enumerate(filled) if index - 1 not in alone
+    ]
 
 
 def _labels(lines: Sequence[str]) -> tuple[list[str], dict[int, str]]:

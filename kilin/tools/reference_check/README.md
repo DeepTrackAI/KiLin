@@ -46,7 +46,8 @@ their own limits. They copy the entries of the paper and invent nothing.
   authors can follow without a known heading.
 - **Numbers.** In a numbered list, each entry begins with the next number:
   `[3]`, `3.`, `3)`, `(3)`, or `3` alone, also a raised one, with or without a
-  space in front of a name ("110.Smith"). A number that does not follow the one
+  space in front of a name ("110.Smith"). A number or label that stands alone
+  on its line belongs to the line below. A number that does not follow the one
   before, such as the second half of a range of pages ("…919–\n927."), stays
   inside its entry. Where Word or Markdown numbers the list, the text has only
   a mark for each entry; its number is then its place in the list. A "1)"

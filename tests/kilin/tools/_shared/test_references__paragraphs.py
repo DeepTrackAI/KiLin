@@ -21,7 +21,11 @@ from kilin.tools._shared.references import (
     reference_entries,
     reference_lists,
 )
-from tests.kilin.tools._shared._references_support import LAYOUT, pdf_page
+from tests.kilin.tools._shared._references_support import (
+    LAYOUT,
+    WORKS,
+    pdf_page,
+)
 from tests.kilin.tools._shared._support import chunk
 
 
@@ -228,6 +232,19 @@ class TestParagraphs(unittest.TestCase):
                       ABEL, "## Thanks", "We thank the archive.")
         self.assertEqual(_texts(found), [guild, hooke, ABEL])
         self.assertEqual(found.left_out, ())
+
+    def test_numbers_in_a_paragraph_of_their_own(self) -> None:
+        """A note between the references is still no part of one."""
+
+        for gap in ("\n", "\n\n"):
+            paragraphs = [f"{number}.{gap}{work}"
+                          for number, work in enumerate(WORKS[:6], start=1)]
+            paragraphs.insert(3, "The bakery paid for the string.")
+            with self.subTest(gap=gap):
+                found = _list(*paragraphs)
+                self.assertEqual(_texts(found), list(WORKS[:6]))
+                self.assertEqual(
+                    found.left_out, ("The bakery paid for the string.",))
 
     def test_empty_lines_on_a_page_say_nothing(self) -> None:
         """A manuscript with double spacing has one behind each line."""
