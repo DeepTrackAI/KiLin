@@ -59,8 +59,9 @@ from kilin.sources.pdf_marks import MARKS_KIND
 _COMMON: Final = DOCUMENTS.common_words
 _WORDS: Final = DOCUMENTS.papers
 
+# Not behind an initial in a citation: "(J. M. Smith, 2020; A. Smith, 2019)".
 _SENTENCE_END: Final[re.Pattern[str]] = re.compile(
-    r"(?<=[.!?])"
+    r"(?<=[.!?])(?<![(\[][A-Z]\.)(?<!;\s[A-Z]\.)(?<!\.\s[A-Z]\.)"
     + "".join(rf"(?<!\b{word}\.)" for word in _COMMON.ABBREVIATIONS)
     + r"\s+(?=[A-Z0-9\"'(\[])|\n\s*\n"
 )
@@ -69,11 +70,13 @@ _FRAGMENT: Final[re.Pattern[str]] = re.compile(r"^\s*[a-z]")
 _NUMBERS: Final[str] = r"\d{1,3}(?:\s*[,–-]\s*\d{1,3})*"
 # Text that goes on from an unfinished sentence: a lowercase word, or a
 # citation printed first on the next line or page ("45,46 in cells", "[45,
-# 46].", "(Smith, 2020)", and "& Lee (2020)", whose first author stands above).
+# 46].", "(Smith, 2020)", "& Lee (2020)", whose first author stands above, and
+# "Lee, 2020) show", whose bracket does).
 _CONTINUES: Final[re.Pattern[str]] = re.compile(
     rf"^\s*(?:(?:{_NUMBERS}\s+)?[a-z]|&\s"
     rf"|[(\[]{_NUMBERS}[)\]](?:[.,;:]|\s+[a-z])"
-    r"|[(\[](?:[^\W\d_][^()\[\]]{0,300}?)?\b(?:19|20)\d\d)"
+    r"|[(\[](?:[^\W\d_][^()\[\]]{0,300}?)?\b(?:19|20)\d\d"
+    r"|[^()\[\]]{0,300}?\b(?:19|20)\d\d[a-z]?[^()\[\]]{0,40}[)\]])"
 )
 # Recognizable footer lines, not arbitrary URLs, DOI links or table
 # cells. Running headers and repeated footers are handled separately.

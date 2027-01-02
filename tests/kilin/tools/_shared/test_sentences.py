@@ -50,6 +50,19 @@ class TestSplitSentences(unittest.TestCase):
             ],
         )
 
+    def test_initials_in_a_citation_do_not_end_a_sentence(self) -> None:
+        """Lists have two people of the same name: "J. Abel" and "R. Abel"."""
+
+        for text, count in (
+            ("Cells grow (J. M. Abel, 2019; R. Abel & Brook, 2018) fast.", 1),
+            ("Cells grow [R. Abel, 2019; J. Abel, 2018] fast.", 1),
+            ("Cells need vitamin D. Abel says so.", 2),
+            ("Cells grow as in panel B. They divide.", 2),
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(len(split_sentences(
+                    [chunk("a", text)], min_words=1)), count)
+
     def test_overlapping_passages_repeat_nothing(self) -> None:
         passages = [
             chunk("a", "First sentence here now. Second sentence here now."),
@@ -136,6 +149,22 @@ class TestSplitSentences(unittest.TestCase):
                     [s.text for s in split_sentences(
                         [chunk("a", above), chunk("b", below, line=2)],
                         min_words=1)], [above, below])
+
+    def test_citation_that_the_end_of_a_passage_divides(self) -> None:
+        above = "Cells respond to stress, as others (Ek, 2018;"
+        for below, joined in (
+            ("Lee, 2019) have shown.", True),
+            ("Lee & Wu, 2019a, p. 3) have shown.", True),
+            # Another sentence, and no year.
+            ("Lee (2019) has shown it.", False),
+            ("Cells of 20 plants) grow.", False),
+        ):
+            with self.subTest(below=below):
+                self.assertEqual(
+                    [s.text for s in split_sentences(
+                        [chunk("a", above), chunk("b", below, line=2)],
+                        min_words=1)],
+                    [f"{above} {below}"] if joined else [above, below])
 
     def test_page_number_between_the_halves_of_a_sentence(self) -> None:
         within = [

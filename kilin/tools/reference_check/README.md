@@ -205,9 +205,9 @@ a common word ("Phase 2020").
 A sentence that is broken by the end of a page is put together first, also
 around a page number, a running head, or the caption of a figure at the top of
 the next page. The caption keeps its own citations. A citation at the top of a
-page, "(Smith, 2020).", belongs to the sentence above it. This follows the
-pages and lines of the file; where they are missing or unclear, nothing is
-joined.
+page, "(Smith, 2020)." or the second half of one, "Smith, 2020).", belongs to
+the sentence above it. This follows the pages and lines of the file; where they
+are missing or unclear, nothing is joined.
 
 The answer names references that are never cited, and numbers that are cited
 but not in the list. The latter usually means that the list was divided
