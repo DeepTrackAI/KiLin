@@ -30,6 +30,7 @@ once, when you open a project, and without a download.
 | --- | --- | --- |
 | PDFs, in projects of every type | The order of the words in a printed line; letters that a font joins, such as the "fi" in "significant"; text that is printed sideways; what a publisher prints around a paper | All their passages |
 | Notebooks | What the cells have printed is read too, see [Notebooks](source_pipeline.md#notebooks) | The cells that have printed something |
+| LaTeX files | Þ, ð, đ and ŋ in titles and in the names of sections, as in "Guðmundur" | Only the sections with such a letter in their name |
 
 In a Literature project, a model also writes the
 [source card](retrieval_pipeline.md#source-cards) of a PDF again if its text has
