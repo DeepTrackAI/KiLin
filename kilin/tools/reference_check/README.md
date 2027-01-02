@@ -337,7 +337,7 @@ Only the tool uses these values; a project cannot change them.
 | `REFERENCES.NUMBERED_ENTRIES_MIN` | 5 | 1–1000 | Fewest numbered lines for dividing a list with a heading at its numbers. |
 | `REFERENCES.RUNNING_LINE_REPEATS` | 3 | 1–1000 | Repetitions that make a short line a running head or foot. |
 | `REFERENCES.RUNNING_LINE_WORDS` | 12 | 1–1000 | Most words of such a line. |
-| `REFERENCES.ENTRY_MIN_WORDS` | 5 | 1–1000 | Fewest words of an entry. A shorter one is kept if it has a number and a DOI or a place in a journal. |
+| `REFERENCES.ENTRY_MIN_WORDS` | 5 | 1–1000 | Fewest words of an entry. A shorter one is kept if each entry of the list has a number, or if it has a number and a DOI or a place in a journal. |
 | `MATCHING.FIRST_CHARACTERS` | 1500 | 100–100000 | Characters of a file that count as its first page. |
 | `MATCHING.TITLE_WORDS_MIN` | 3 | 1–100 | Fewest telling words of a title in the metadata. |
 | `MATCHING.TITLE_ON_PAGE` | 0.6 | 0–1 | Least share of them on the first page, so that the title counts. |

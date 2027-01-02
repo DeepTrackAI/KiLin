@@ -629,6 +629,32 @@ class TestReferenceEntries(unittest.TestCase):
         self.assertTrue(extended[0].printed)
         self.assertEqual(seen, ["Nature 2020;12:22."])
 
+    def test_short_references_of_a_numbered_list(self) -> None:
+        """Where every number begins an entry, short ones are kept.
+
+        """
+
+        text = (
+            "References\n"
+            "1. Lee, B. A study of cells in culture. Nature 1, 2-3 (2019).\n"
+            "2. arXiv:2001.01234\n"
+            "3. J. Rossi, private communication.\n"
+            "4. Ibid.\n"
+            "5. Smith, J. A study of tissue. Nature 4, 5-6 (2020).\n"
+        )
+        passages = (chunk("a", text),)
+        (found,) = reference_lists(
+            passages, LAYOUT, accept_short=lambda entry: False)
+        self.assertEqual([e.number for e in found.entries], [1, 2, 3, 5])
+        # With fewer numbers, and for other tools, the limit holds.
+        (found,) = reference_lists(
+            (chunk("a", text[:text.index("4. Ibid.")]),), LAYOUT,
+            accept_short=lambda entry: False)
+        self.assertEqual([e.number for e in found.entries], [1])
+        self.assertEqual(
+            [e.number for e in numbered_reference_entries(passages, LAYOUT)],
+            [1, 5])
+
     def test_lone_numbers_go_to_unnumbered_entries(self) -> None:
         # PLOS prints some numbers apart from their entries ("6.", "7."),
         # others inline ("8. Baggio"); a DOI broken after "2013." must not

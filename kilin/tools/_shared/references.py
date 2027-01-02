@@ -963,7 +963,9 @@ def reference_lists(
     accept_short: Callable[[str], bool] | None, optional
         Says whether an entry with a printed number, but fewer than
         ``layout.entry_min_words`` words, has enough about the work to
-        keep it ("Nature 2020;12:22."). Defaults to ``None``: none has.
+        keep it ("Nature 2020;12:22."). In a list that is split at its
+        numbers, two words or an identifier are always enough. Defaults to
+        ``None``: no short entry is kept.
     cached_pdf: SourceFile | None, optional
         Accepted indexed PDF representation, when available. Defaults to
         None; OCR pages are then reconstructed from indexed passages.
@@ -1285,12 +1287,17 @@ def _parse_entries(
             kept.append(item)
             continue
         joined = re.sub(r"-\s+(?=[a-z])", "", _lines_joined(item[1]))
-        joined = " ".join(joined.split())
+        words = joined.split()
+        joined = " ".join(words)
+        # Where every number begins an entry, a short one is an entry too:
+        # "J. Rossi, private communication."
+        whole = by_number and (
+            len(words) > 1 or _REFERENCE_IDENTIFIER.search(joined))
         if (
-            len(joined.split()) >= layout.entry_min_words
+            len(words) >= layout.entry_min_words
             or (
-                item[0] is not None
-                and accept_short is not None and accept_short(joined)
+                item[0] is not None and accept_short is not None
+                and (whole or accept_short(joined))
             )
         ):
             kept.append((item[0], joined))
