@@ -19,6 +19,11 @@ Key Features
     It is read as if the turned text were not there. The label of an axis
     then stands next to what is printed closest to it.
 
+- **Whole lines**
+
+    ``pdfminer.six`` cuts a line of print at a wide space, and at a raised or
+    lowered sign. The pieces are put beside each other again.
+
 - **Words in figures**
 
     ``pdfminer.six`` does not look for words in the figures of a PDF, and
@@ -64,11 +69,14 @@ Examples
 from __future__ import annotations
 
 from collections import Counter
+from collections.abc import Iterable
 import math
 from typing import Final, NamedTuple
 
 from pdfminer.converter import PDFPageAggregator
-from pdfminer.layout import LTChar, LTContainer, LTPage, LTTextBox
+from pdfminer.layout import (
+    LTChar, LTContainer, LTPage, LTTextBox, LTTextLine,
+)
 from pdfminer.pdffont import PDFFont
 from pdfminer.pdfinterp import PDFTextState
 from pdfminer.pdfpage import PDFPage
@@ -93,6 +101,11 @@ _CURVE: Final[float] = 20
 # A space is hidden if the letters beside it leave no more than this part of it
 # free.
 _NO_ROOM: Final[float] = 0.15
+# The letters in two pieces of a line of print stand at the same height and
+# have the same size. Both can differ by this part of the size. The space
+# between the pieces is narrower than this many times the size.
+_ALIKE: Final[float] = 0.1
+_WIDEST_SPACE: Final[float] = 3
 # How a PDF names text that is not printed, as behind the picture of a scan.
 _INVISIBLE: Final[int] = 3
 # A page is printed sideways if it has at least this many lines that are.
@@ -184,6 +197,75 @@ class _Letter(NamedTuple):
     direction: int
     start: Point
     end: Point
+
+
+class _Piece(NamedTuple):
+    """A line of print, or the part of it that ``pdfminer.six`` has found.
+
+    Attributes
+    ----------
+    line: LTTextLine
+        The piece.
+    base: float
+        The height at which its largest letter stands.
+    size: float
+        The size of this letter.
+    way: float
+        How far it goes from its first letter to its last one: to the right,
+        or to the left if this is negative.
+
+    """
+
+    line: LTTextLine
+    base: float
+    size: float
+    way: float
+
+    def is_in_line_with(self, other: _Piece) -> bool:
+        """Tell whether another piece stands at the same height.
+
+        Parameters
+        ----------
+        other: _Piece
+            The other piece, anywhere to the left or to the right.
+
+        Returns
+        -------
+        bool
+            True if it does. The ends of the letters do not count, because
+            they differ from font to font.
+
+        """
+
+        return abs(self.base - other.base) <= _ALIKE * max(
+            self.size, other.size,
+        )
+
+    def is_beside(self, other: _Piece) -> bool:
+        """Tell whether another piece is the next one in a line of print.
+
+        Parameters
+        ----------
+        other: _Piece
+            The other piece.
+
+        Returns
+        -------
+        bool
+            True if it stands at the same height, has letters of the same size
+            and is as close as a word.
+
+        """
+
+        size = max(self.size, other.size)
+        space = max(
+            self.line.x0 - other.line.x1, other.line.x0 - self.line.x1,
+        )
+        return (
+            self.is_in_line_with(other)
+            and abs(self.size - other.size) <= _ALIKE * size
+            and space < _WIDEST_SPACE * size
+        )
 
 
 class PageDevice(PDFPageAggregator):
@@ -426,9 +508,9 @@ class PageDevice(PDFPageAggregator):
             for direction, sheet in sheets.items():
                 if sheet.page is not self.result:
                     sheet.page.analyze(self.laparams)
-                boxes = [
+                boxes = _with_whole_lines(
                     box for box in sheet.page if isinstance(box, LTTextBox)
-                ]
+                )
                 if direction:
                     turned += [
                         TurnedBox(box, direction, sheet.back) for box in boxes
@@ -519,6 +601,77 @@ def main_direction(page: LTPage) -> int:
         ):
             return direction
     return 0
+
+
+def _with_whole_lines(boxes: Iterable[LTTextBox]) -> list[LTTextBox]:
+    """Put the pieces of each line of print beside each other.
+
+    ``pdfminer.six`` sorts the pieces in a text box by their upper end, which
+    differs a little from font to font. It joins only what begins, ends or has
+    its middle at the same place. So a line can be divided between boxes.
+
+    Parameters
+    ----------
+    boxes: Iterable[LTTextBox]
+        The text boxes of a sheet in reading order.
+
+    Returns
+    -------
+    list[LTTextBox]
+        The boxes with their lines from the left to the right, or from the
+        right if the letters go to the left. Boxes that share a line are one
+        now, at the place of the one that begins higher, if the narrower one
+        shares more than half of its width with the other one. So two columns
+        stay apart.
+
+    """
+
+    pieces: dict[LTTextBox, list[_Piece]] = {}
+    for box in boxes:
+        pieces[box] = []
+        for line in box:
+            letters = [item for item in line if isinstance(item, LTChar)]
+            largest = max(letters, key=lambda letter: letter.size)
+            pieces[box].append(_Piece(
+                line, largest.matrix[5], largest.size,
+                letters[-1].x0 - letters[0].x0,
+            ))
+
+    # A piece that comes back can be the next one to another piece.
+    is_new = True
+    while is_new:
+        is_new = False
+        for box in list(pieces):
+            whole = next((
+                other for other, others in pieces.items()
+                if other is not box and other.y0 < box.y1 <= other.y1
+                and box.hoverlap(other) > min(box.width, other.width) / 2
+                and any(
+                    piece.is_beside(near)
+                    for piece in pieces[box] for near in others
+                )
+            ), None)
+            if whole is not None:
+                for piece in pieces[box]:
+                    whole.add(piece.line)
+                pieces[whole] += pieces.pop(box)
+                is_new = True
+
+    for box, parts in pieces.items():
+        lines: list[list[_Piece]] = []
+        for piece in sorted(parts, key=lambda piece: -piece.line.y1):
+            if lines and piece.is_in_line_with(lines[-1][-1]):
+                lines[-1].append(piece)
+            else:
+                lines.append([piece])
+        # Hebrew and Arabic begin at the right.
+        box._objs = [
+            piece.line for line in lines for piece in sorted(
+                line, key=lambda piece: piece.line.x0,
+                reverse=sum(piece.way for piece in line) < 0,
+            )
+        ]
+    return list(pieces)
 
 
 def _in_order(

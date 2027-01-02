@@ -129,6 +129,9 @@ Marks need the turned text of a page in one piece, and so do other things:
   as words. The label of an axis stands behind the text that is closest to it.
 - **A page that is printed sideways** is turned first. So the rows of a wide table
   are read like those of any [table](source_pipeline.md#tables).
+- **A printed line** is read from one end to the other, also if it has a wide space,
+  a raised number or another font in it. Two columns stay apart. If its letters go
+  to the left, as in Hebrew, it begins at the right.
 - **Words in a figure** are read behind the text of the page, each figure by itself,
   so that they do not come between its lines. Some publishers store whole pages as
   figures; these are read like any page.
@@ -147,6 +150,9 @@ needs no entry.
   when a sentence goes on behind them.
 - **Pictures.** A stamp or a watermark that is a picture has no letters. On a page
   that is [recognized](source_pipeline.md#pdf-ocr), it can come into the text.
+- **Hebrew and Arabic.** Most PDFs have the letters of a line as they are drawn, from
+  the left. KíLín reads them in this order, so each word stands backwards, and a
+  search does not find it.
 - **A cover page** that a library or a publisher puts before the paper is read like
   a page of it.
 

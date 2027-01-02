@@ -137,10 +137,11 @@ provides the primary layout-aware extraction. The same PDF always gives the
 same text: text boxes at equal distances, as in tables, keep the order in
 which they are found. Some PDFs lose signs such as "−" and "≤", or give another
 one; a [table](pdf_signs.md) that everybody can extend tells what the page shows.
-Text that is printed upwards, downwards or slanting is read as words, and a
-page that is printed sideways is turned first. Words in a figure stand behind
-the text of the page, and what a reader cannot see of a page or a figure is
-left out. What publishers print around the text, such as the date of a
+The words of a printed line stay together and in order, also at a wide space or
+a raised number. Text that is printed upwards, downwards or slanting is read as
+words, and a page that is printed sideways is turned first. Words in a figure
+stand behind the text of the page, and what a reader cannot see of a page or a
+figure is left out. What publishers print around the text, such as the date of a
 download, is taken out of the pages and written once;
 [Paper formats](paper_formats.md) also tells how to add one.
 Tables with a caption are written row by row; see [Tables](#tables).

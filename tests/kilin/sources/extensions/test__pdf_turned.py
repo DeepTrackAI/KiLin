@@ -363,7 +363,7 @@ class TestWhatThePageShows(unittest.TestCase):
                    (611.5, 300, "er")]), "lowe\n\n"),
             # Spaces fill the line, also below what stands at its end.
             (Page([(300, 300, "low" + 30 * " "), (430, 300, "tide")]),
-             f"low{30 * ' '}\n\ntide\n\n"),
+             f"low{30 * ' '}\ntide\n\n"),
             # They begin the line again: printed twice, it looks bold.
             (Page([(300, 300, "low "), (300, 300, "low ")]),
              "low \nlow \n\n"),
@@ -477,6 +477,229 @@ class TestOrder(unittest.TestCase):
             _texts(Page([(300, 300, "Low tide", 10, 0, 90),
                          (400, 300, "High tide", 10, 0, 90)])),
             ["Low tide\n\nHigh tide\n\n"],
+        )
+
+
+@unittest.skipIf(_pdf_layout is None, "Optional PDF reader unavailable")
+class TestWholeLines(unittest.TestCase):
+    """Read each line of print from one end to the other.
+
+    The letters are half as wide as they are high, so a space that is wider
+    than one size cuts a line into pieces.
+
+    """
+
+    # Two lines of a paragraph, 45 and 44 letters long.
+    first, last = _LINE[:45], _LINE[:44]
+
+    def _boxes(self, *words: tuple, **page: object) -> list[list[str]]:
+        """Return the lines of each text box of a page.
+
+        The letters of the second font do not go as deep as those of the
+        first. So their pieces have a higher upper end in the same line.
+
+        """
+
+        [text] = _texts(Page(words, **page), fonts=(
+            Font("ABCDEF+Harbour"), Font("ABCDEF+Island", lowest=-150),
+        ))
+        return [box.split("\n") for box in text.strip("\n").split("\n\n")]
+
+    def test_pieces_go_from_the_left_to_the_right(self) -> None:
+        """Do not begin with the piece whose upper end is higher."""
+
+        pieces = (
+            (0, 0, "The ferry left the town at"), (0, 12, "early in"),
+            (75, 12, "the morning", 1), (0, 24, "and came back at eight"),
+        )
+        for direction in (0, 45, 90, 180, 270):
+            angle = math.radians(direction)
+            words = [
+                (300 + across * math.cos(angle) + down * math.sin(angle),
+                 400 + across * math.sin(angle) - down * math.cos(angle),
+                 text, 10, font[0] if font else 0, direction)
+                for across, down, text, *font in pieces
+            ]
+            for page in ({"figure": words}, {}):
+                with self.subTest(direction=direction, in_figure=bool(page)):
+                    self.assertEqual(
+                        self._boxes(*([] if page else words), **page),
+                        [[text for _, _, text, *_ in pieces]],
+                    )
+
+    def test_piece_with_a_box_of_its_own_comes_back(self) -> None:
+        """Keep the words of a sentence together, however many are loose."""
+
+        for pieces in (
+            ((72, "The ferry"), (132, "was"), (162, "late because of fog")),
+            ((72, "At"), (97, "noon"), (132, "the"), (162, "tide"),
+             (197, "was low again")),
+            # The first line of a paragraph begins further to the right.
+            ((90, "Then"), (122, "all"), (149, "of"),
+             (178, "them went home together")),
+            # Behind the number of a heading, the space is even wider.
+            ((72, "7.1"), (108, "Tides that nobody expects")),
+            # A line can be longer than the others.
+            ((72, "It was a quiet evening in the town,"), (262, "they said")),
+        ):
+            words = [(x, 688, text) for x, text in pieces]
+            with self.subTest(pieces=pieces):
+                self.assertEqual(
+                    self._boxes((72, 700, self.first), *words,
+                                (72, 676, self.last)),
+                    [[self.first, *(text for _, text in pieces), self.last]],
+                )
+
+    def test_box_with_several_pieces_comes_back(self) -> None:
+        self.assertEqual(self._boxes(
+            (72, 700, self.first),
+            (72, 688, "The ferry"), (132, 688, "boat"),
+            (167, 688, "was late because of"),
+            (72, 676, "the storm"), (132, 676, "that"),
+            (167, 676, "came from the west"),
+            (72, 664, self.last),
+        ), [[
+            self.first, "The ferry", "boat", "was late because of",
+            "the storm", "that", "came from the west", self.last,
+        ]])
+
+    def test_line_that_is_divided_between_two_boxes(self) -> None:
+        """Join them if the other lines of a reference are in both."""
+
+        entry = [
+            # Its end is above that of the next line, whose beginning is
+            # above that of the last one.
+            (72, 700, "18. Ahl A, Berg B. On the tides of an"),
+            (90, 688, "old harbour. Its"), (182, 688, "boats"),
+            (222, 688, "and fog"), (90, 676, "before noon. J Sea 7:1."),
+        ]
+        self.assertEqual(
+            self._boxes(*entry), [[text for _, _, text in entry]],
+        )
+
+    def test_small_sign_does_not_count(self) -> None:
+        """Take the height and the size of a piece from its largest letter."""
+
+        self.assertEqual(self._boxes(
+            (72, 700, self.first),
+            (72, 688, "The ferry"), (117, 691, "3", 7), (135, 688, "was late"),
+            (72, 676, self.last),
+        ), [[self.first, "The ferry3", "was late", self.last]])
+
+    def test_paragraphs_stay_in_their_order(self) -> None:
+        """Do not move a paragraph to the place of its loose word."""
+
+        above = [
+            *((72, 700 - 8 * number, _LINE[:40]) for number in range(3)),
+            (72, 676, "It was"), (115, 676, "a"),
+            (132, 676, "quiet evening, they all said"),
+        ]
+        # It touches the other paragraph, so the word is found behind both.
+        below = [(78, 668, _LINE[:40]), (78, 660, _LINE[:40])]
+        self.assertEqual(self._boxes(*above, *below), [
+            [text for _, _, text in above], [text for _, _, text in below],
+        ])
+
+    def test_line_goes_where_its_letters_go(self) -> None:
+        """Begin at the right if they go to the left, as in Hebrew.
+
+        Some PDFs have such letters as they are read, and others as they are
+        drawn, from the left. There, the whole line is a mirror image.
+
+        """
+
+        harbour = Font("ABCDEF+Harbour", unicode={
+            code: bytes([code]).decode("cp1255") for code in range(224, 251)
+        })
+        island = replace(harbour, name="ABCDEF+Island", lowest=-150)
+        boat, came, port = "הסירה", "הגיעה", "לנמל"
+        rest = "ועגנה שם עד הבוקר."
+        for name, pieces, below in (
+            ("as read", [
+                (400, -5, boat), (363, -5, came, 1), (326, -5, port),
+            ], (400, -5, rest)),
+            ("with a year", [
+                (400, -5, boat), (348, 5, "1995", 1), (331, -5, port),
+            ], (400, -5, rest)),
+            ("as drawn", [
+                (311, 5, port[::-1]), (343, 5, came[::-1], 1),
+                (380, 5, boat[::-1]),
+            ], (315, 5, rest[::-1])),
+            ("in an English line", [
+                (72, 5, "The sign"), (139, -5, "שלום", 1), (156, 5, "hangs"),
+            ], (72, 5, "over the old harbour.")),
+        ):
+            words = [
+                (x + step * number, y, letter.encode("cp1255"), 10, *font)
+                for y, parts in ((700, pieces), (688, [below]))
+                for x, step, text, *font in parts
+                for number, letter in enumerate(text)
+            ]
+            with self.subTest(name=name):
+                [found] = _texts(Page(words), fonts=(harbour, island))
+                self.assertEqual(
+                    found.strip().split("\n"),
+                    [text for _, _, text, *_ in (*pieces, below)],
+                )
+
+    def test_columns_stay_apart(self) -> None:
+        """Do not read on over the space between two columns of a page."""
+
+        right = _LINE[24:]
+        for space in (12, 15, 30):
+            words = [
+                (x, 700 - 12 * number, text)
+                for x, text in ((72, self.last), (292 + space, right))
+                for number in range(4)
+            ]
+            with self.subTest(space=space):
+                self.assertEqual(
+                    self._boxes(*words), [[self.last] * 4, [right] * 4],
+                )
+                # A line of the left column has loose words.
+                words[1:2] = [(72, 688, "All"), (102, 688, "ferries"),
+                              (152, 688, "waited for the high tide")]
+                self.assertEqual(self._boxes(*words), [
+                    [self.last, "All", "ferries", "waited for the high tide",
+                     self.last, self.last], [right] * 4,
+                ])
+
+    def test_cells_stay_apart(self) -> None:
+        """Keep two texts beside each other whole if one is a little wider."""
+
+        self.assertEqual(self._boxes(
+            (72, 700, "Boats in the"), (72, 688, "harbour"),
+            (147, 700, "Ferries"), (127, 688, "on one evening"),
+        ), [["Boats in the", "harbour"], ["Ferries", "on one evening"]])
+
+    def test_other_text_stays_out_of_a_line(self) -> None:
+        """Do not put a label into a sentence that stands beside it."""
+
+        for label in (
+            # It is further away than a word, a little lower, or smaller.
+            (140, 688, "High"), (122, 685, "High"), (122, 688, "High", 7),
+        ):
+            with self.subTest(label=label):
+                self.assertEqual(
+                    self._boxes((72, 700, self.first),
+                                (72, 688, "Fig. 1."), label,
+                                (72, 676, self.last)),
+                    [[self.first, "Fig. 1.", self.last], ["High"]],
+                )
+
+    def test_text_that_goes_around_a_quotation(self) -> None:
+        """Keep both columns of a page and the quotation between them whole."""
+
+        column = [self.last, *[_LINE[:24]] * 4, self.last]
+        words = [
+            (x if text == self.last else edge, 700 - 12 * number, text)
+            for x, edge in ((72, 72), (304, 404))
+            for number, text in enumerate(column)
+        ]
+        quotation = [(204, 676, "Low tide", 18), (214, 652, "at noon", 18)]
+        self.assertCountEqual(
+            self._boxes(*words, *quotation),
+            [column, column, ["Low tide", "at noon"]],
         )
 
 
