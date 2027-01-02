@@ -30,8 +30,8 @@ __all__ = [
     "ACCESSED", "ADVERB_END", "AFTER_REFERENCES", "AND_COLLEAGUES",
     "BEFORE_A_TABLE_NUMBER",
     "CAPTION", "CAPTION_AFTER_REFERENCES", "CARD_QUERIES", "CITED_THINGS",
-    "CRITICAL_WORDS", "EDITORS", "FIGURE_CAPTION", "JUNIOR", "MONTHS",
-    "NAMED_HEADING",
+    "CRITICAL_WORDS", "EDITORS", "FIGURE_CAPTION", "JUNIOR",
+    "LITERATURE_HEADING", "MONTHS", "NAMED_HEADING",
     "NOTES_AFTER_REFERENCES", "NOT_NAMES", "OF", "ORGANIZATION_LINKS",
     "ORGANIZATION_SMALL_WORDS", "ORGANIZATION_WORDS", "PAGE_NUMBER",
     "PLACEHOLDER_TITLE", "PLACES_IN_A_WORK", "REFERENCES_HEADING",
@@ -110,10 +110,18 @@ REFERENCES_HEADING: Final[re.Pattern[str]] = re.compile(
     r"(?:(?:(?:[1-9]\d?\.)+|[1-9]\d?|[IVX]+\.)[ \t]*(?-i:(?=[A-Z])))?"
     r"(?:(?:supplementary|supplemental|additional|online|si|methods?)\s+)?"
     rf"({_REFERENCES}(?:\s+{_AND}\s+{_NOTES})?|notes\s+and\s+references"
+    r"|bibliographic(?:al)?\s+references"
     r"|references\s+and\s+(?:recommended|further|suggested)\s+reading"
     r"|references\s+cited|reference\s+list|list\s+of\s+references"
     r"|bibliography|literature\s+cited|works\s+cited)[\s:*]*$",
     flags=re.I | re.M,
+)
+# A heading that is one only where the text has none of the others: inside a
+# list it can stand above some of the references ("Printed sources" and then
+# "Literature").
+LITERATURE_HEADING: Final[re.Pattern[str]] = re.compile(
+    r"^\s*#*\s*\**(?:(?:[1-9]\d?\.)+[ \t]*|[1-9]\d?[ \t]+)?"
+    r"(literature)[\s:*]*$", flags=re.I | re.M,
 )
 # Headings behind a reference list, where it ends. They can also begin a line
 # in the middle of a title. Not "Methods", which is a part of journal names

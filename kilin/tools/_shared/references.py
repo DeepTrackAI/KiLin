@@ -160,6 +160,9 @@ __all__ = [
 _PAPERS: Final = DOCUMENTS.papers
 _LISTS: Final = MESSAGES.reports
 
+# What begins a list. The second one counts where the first is not found.
+_HEADINGS: Final[tuple[re.Pattern[str], ...]] = (
+    _PAPERS.REFERENCES_HEADING, _PAPERS.LITERATURE_HEADING)
 # What ends a list: a heading alone on a line, or with a text behind it
 # ("Acknowledgements This work ...", "Appendix A"), or the note of a publisher.
 # Some journals print headings as "S U P P O R T I N G I N F O R M AT I O N".
@@ -474,7 +477,8 @@ def _list_spans(
 
     """
 
-    headings = list(_PAPERS.REFERENCES_HEADING.finditer(text))
+    headings = next(filter(None, (
+        list(heading.finditer(text)) for heading in _HEADINGS)), [])
     runs = _untitled_runs(text)
     if not runs and not headings:
         runs = _other_runs(text)
@@ -1323,7 +1327,13 @@ def _lists_in(
     for index, span in enumerate(_list_spans(text, titled_only=not passages)):
         entries, left_out = _parse_entries(
             text, span, layout, accept_short, _paged(passages))
-        if entries:
+        heads = [read_head(entry.text) for entry in entries]
+        if entries and (
+            # A section about the work of others can have this heading, too.
+            not _PAPERS.LITERATURE_HEADING.match(span.heading)
+            or 2 * sum(head is not None and head.form != "group"
+                       for head in heads) >= len(heads)
+        ):
             found.append(ReferenceList(
                 index, span.heading, tuple(entries), (), left_out))
     return found
@@ -2676,7 +2686,7 @@ def _with_list(preferred: str, fallback: str, indexed: str) -> str:
 
     if not indexed:
         return next((text for text in (preferred, fallback)
-                     if _PAPERS.REFERENCES_HEADING.search(text)), "")
+                     if any(words.search(text) for words in _HEADINGS)), "")
     spans = _list_spans(indexed)
     if not spans:
         return indexed

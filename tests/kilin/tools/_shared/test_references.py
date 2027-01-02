@@ -67,6 +67,10 @@ class TestReferenceList(unittest.TestCase):
             "# Literature cited",
             "Works Cited",
             "Bibliography",
+            "Bibliographical references",
+            "Literature",
+            "LITERATURE:",
+            "7. Literature",
         ):
             with self.subTest(heading=heading):
                 passages = (chunk("a", f"{heading}\n{ENTRY}\n"),)
@@ -106,6 +110,17 @@ class TestReferenceList(unittest.TestCase):
             with self.subTest(line=line):
                 passages = (chunk("a", f"Text.\n{line}\n{ENTRY}\n"),)
                 self.assertEqual(reference_lists(passages, LAYOUT), [])
+
+    def test_literature_counts_without_another_heading(self) -> None:
+        """A section about the work of others can have this name as well."""
+
+        text = (f"Kites.\n2. Literature\nThey fly.\nReferences\n{ENTRY}\n")
+        (found,) = reference_lists((chunk("a", text),), LAYOUT)
+        self.assertEqual(found.heading, "References")
+        self.assertIn("2. Literature", joined_text(found.body))
+        text = ("Kites.\n2. Literature\nAbel (2019) has written about kites "
+                "that fly.\nBrook has more of them.\n")
+        self.assertEqual(reference_lists((chunk("a", text),), LAYOUT), [])
 
     def test_number_of_a_page_above_the_heading(self) -> None:
         text = f"Text.\n12\nReferences\n{ENTRY}\n"
