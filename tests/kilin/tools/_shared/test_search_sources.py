@@ -238,6 +238,24 @@ class TestSearchSources(unittest.TestCase):
                     self.context.progress.assert_called_with(
                         "Looking in a.md first")
 
+    def test_question_names_another_study_by_its_subject(self) -> None:
+        self.context = tool_context(
+            chunks=[chunk("a", "Mice in summer", path="a.md"),
+                    chunk("b", "Mice in winter", path="b.md")],
+            ask_router=Mock(return_value="ALL"), ask_judge=Mock(),
+            record_source_resolution=Mock(), progress=Mock(), card=None,
+        )
+        bind_sources(self.context)
+        question = "What are the limits of the study on winter?"
+        services, decision = resolved_search_sources(
+            ToolRequest(question, question, earlier=(EarlierTurn(
+                1, "How many mice are there?", paths=(Path("a.md"),),
+                source_resolution=DocumentResolution("project").record()),)),
+            self.context, answers=True)
+        self.assertEqual(decision.status, "project")
+        self.assertEqual(len(services.chunks), 2)
+        self.context.ask_judge.assert_not_called()
+
     def test_user_wants_another_answer(self) -> None:
         """The document alone has not given the right one."""
 

@@ -81,7 +81,16 @@ _USE: Final = MESSAGES.document_use
 _WORDS: Final = MESSAGES.document_choice
 _TEXTS: Final = MESSAGES.incomplete_answers
 
+# The title of a document stands in its first characters.
+_BEGINNING: Final[int] = 400
+# A document is about what stands in this part of its passages.
+_ABOUT_IT: Final[float] = 0.1
+# These tell nothing of a subject: "the whole paper", "the study on it".
+_NO_SUBJECT: Final[frozenset[str]] = (
+    _NAMES.SMALL_WORDS | _NAMES.IGNORED | _NAMES.OLDEST | _NAMES.NEWEST)
+
 if TYPE_CHECKING:
+    from kilin.chunking import Chunk
     from kilin.tools._contract import EarlierTurn, ToolRequest
 
 __all__ = []
@@ -1175,9 +1184,82 @@ def _discussed(
     return named if named.resolved else _without_names(request, documents)
 
 
+def _is_another(
+    named: re.Match[str], last: Sequence[Path],
+    texts: Mapping[Path, Sequence[str]],
+) -> bool:
+    """Tell whether a study that is named by its subject is not the last one.
+
+    Parameters
+    ----------
+    named: re.Match[str]
+        "The study on pine" or "the pine study", from ``STUDY_ON``.
+    last: Sequence[pathlib.Path]
+        The documents that the last answer was about.
+    texts: Mapping[pathlib.Path, Sequence[str]]
+        The passages of each document, in their order.
+
+    Returns
+    -------
+    bool
+        True if another document has words of the subject in its title or its
+        file name, and if these words stand in at least a tenth of its
+        passages and in twice as many as in the last ones, in relation to the
+        length. If no document is called so, True for "the study on pine" if
+        the last ones do not have these words at all.
+
+    """
+
+    def words(text: str) -> set[str]:
+        """Return the words of a text that can tell a subject.
+
+        Parameters
+        ----------
+        text: str
+            Any text.
+
+        Returns
+        -------
+        set[str]
+            Without small words and the endings of a plural.
+
+        """
+        return {_stem(word) for word in _tokens(text)
+                if word not in _NO_SUBJECT}
+
+    def share(path: Path) -> float:
+        """Return how much of a document is about the subject.
+
+        Parameters
+        ----------
+        path: pathlib.Path
+            The document.
+
+        Returns
+        -------
+        float
+            The part of its passages that has a word, as the average of all
+            words of the subject.
+
+        """
+        passages = texts.get(path, ())
+        return sum(len(subject & words(text)) for text in passages) / (
+            len(passages) * len(subject) or 1)
+
+    subject = words(named["behind"] or named["before"])
+    here = max(map(share, last), default=0)
+    called = [share(path) for path, passages in texts.items()
+              if subject & words(
+                  f"{path.stem} {' '.join(passages)[:_BEGINNING]}")]
+    if called:
+        return max(called) >= max(2 * here, _ABOUT_IT)
+    return bool(subject and named["behind"] and not named["of"]) and not here
+
+
 def _with_other_studies(
     text: str, request: ToolRequest, known: Sequence[Path],
     cards: Mapping[Path, Mapping[str, str]], documents: Sequence[Path],
+    chunks: Sequence[Chunk],
 ) -> str:
     """Replace a study that a request names itself by "another study".
 
@@ -1193,19 +1275,24 @@ def _with_other_studies(
         Accepted document-identifying metadata.
     documents: Sequence[pathlib.Path]
         The documents that belong to no other file, if they are known.
+    chunks: Sequence[Chunk]
+        The passages of the project. Without any, a subject counts for
+        nothing.
 
     Returns
     -------
     str
-        The text without "study by Brink", so that this study is not taken
-        for the document of an earlier turn. The text stays as it is if the
-        author or the year stands on the card of the document that the last
-        answer was about: then it is this one.
+        The text without "study by Brink" or "the study on pine", so that
+        this study is not taken for the document of an earlier turn. The text
+        stays as it is if the last answer was about this one: if the author or
+        the year stands on its card, or if the subject fits no other document
+        better.
 
     """
-    found = [*_NAMES.STUDY_OF.finditer(
-        unicodedata.normalize("NFC", request.question))]
-    if not found:
+    question = unicodedata.normalize("NFC", request.question)
+    found = [*_NAMES.STUDY_OF.finditer(question)]
+    subjects = [*_NAMES.STUDY_ON.finditer(question)]
+    if not found and not subjects:
         return text
     last = _discussed(
         replace(request, earlier=request.earlier or request.related),
@@ -1217,6 +1304,14 @@ def _with_other_studies(
         name = _tokens(match[match.lastgroup])[-1:]
         if not _resolve_candidates(name, described):
             text = text.replace(_normalize(match[0]), _NAMES.OTHER_STUDY)
+    if subjects and chunks:
+        own, texts = set(documents or known), {}
+        for chunk in chunks:
+            if chunk.path in own:
+                texts.setdefault(chunk.path, []).append(chunk.text)
+        for match in subjects:
+            if _is_another(match, last, texts):
+                text = text.replace(_normalize(match[0]), _NAMES.OTHER_STUDY)
     return text
 
 
@@ -1287,6 +1382,7 @@ def resolve_documents(
     cards: Mapping[Path, Mapping[str, str]] | None = None,
     documents: Sequence[Path] = (), authors: bool = True, route: bool = True,
     allow_revision: bool = True, widen: bool = False,
+    chunks: Sequence[Chunk] = (),
 ) -> DocumentResolution:
     """Resolve documentary intent using the typed question, not search text.
 
@@ -1323,6 +1419,10 @@ def resolve_documents(
         Whether "Compare our draft with A" searches the project, A first,
         because the draft can be anywhere. Defaults to ``False``, for what
         reads documents: it takes the named ones alone.
+    chunks: Sequence[Chunk], optional
+        The passages of the project, each document in its order. They tell
+        whether "the study on pine" is that of an earlier turn. Defaults to
+        an empty tuple: then it can be this one.
 
     Returns
     -------
@@ -1472,7 +1572,7 @@ def resolve_documents(
     # "The study by Brink" is not the one of an earlier turn. In a question
     # about code, a name is no author.
     plain = text if named or not authors else _with_other_studies(
-        text, request, known, cards, documents)
+        text, request, known, cards, documents, chunks)
     # Behind a cited document, "it" is this document.
     before = plain[:named[0].start] if cited else plain
     pronoun = bool(

@@ -6539,6 +6539,7 @@ class RAGSession:
                 documents=project_view.targets,
                 authors=not intent.prefer_source_code,
                 route=route_scope and not whole, widen=route_scope,
+                chunks=self.chunks,
             )
             if route_scope and not whole and not intent.prefer_source_code:
                 resolution = with_documents_by_kind(

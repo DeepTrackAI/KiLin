@@ -75,6 +75,6 @@ PLUGIN = Tool(
     run=run,
     second_opinion=True,
     repetitive_replies=True,
-    version="0.2.2",
+    version="0.3.0",
     api_version=1,
 )

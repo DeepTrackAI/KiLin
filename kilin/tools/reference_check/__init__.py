@@ -78,6 +78,6 @@ PLUGIN = Tool(
     parse_settings=parse_settings,
     run=run,
     source_policies=source_policies,
-    version="0.3.1",
+    version="0.4.0",
     api_version=1,
 )
