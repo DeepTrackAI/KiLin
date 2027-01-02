@@ -288,6 +288,11 @@ _BARE_DIGITS: Final[re.Pattern[str]] = re.compile(r"^\s*\d+\s*$")
 _NUMBERS_LINE: Final[re.Pattern[str]] = re.compile(
     r"\s*(?:[\d\s().,;:–-]+|[A-Za-z]?\d[\w–-]*)[.)]\s*$"
 )
+# The year alone, which can be the last line of many references in a narrow
+# column: "(2016).".
+_YEAR_LINE: Final[re.Pattern[str]] = re.compile(
+    r"\s*\(?(?:1[5-9]|20)\d\d[a-z]?\)?[.,;]?\s*$"
+)
 # Accents printed apart from their letter, after it ("Fu¨ rth", "Rı´o",
 # "Carle´ n") or before it ("Bostr¨om", "Fern´andez"). "Alzheimer´s", "5´UTR"
 # and "`Omics" have none.
@@ -1635,6 +1640,7 @@ def _parse_entries(
     repeats = Counter(
         " ".join(line.split()) for line in text.splitlines()
         if 0 < len(line.split()) <= layout.running_line_words
+        and not _YEAR_LINE.match(line)
     )
     if span.untitled:
         raw = "\n".join(_usual_numbers(raw.splitlines(), span.number))

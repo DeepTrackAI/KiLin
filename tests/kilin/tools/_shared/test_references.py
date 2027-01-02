@@ -390,6 +390,20 @@ class TestReferenceEntries(unittest.TestCase):
             ],
         )
 
+    def test_years_that_stand_alone(self) -> None:
+        # In narrow columns, many references can have the same last line. It
+        # is no running head, as the name of a journal on each page is.
+        for year in ("(2016).", "2016.", "(2016)", "2016;"):
+            works = [f"{name}, R. Kites of the north. J. Wind {number}, 4–5 "
+                     f"{year}" for number, name in enumerate(
+                         ("Abel", "Brook", "Cole", "Dunn", "Ek"), start=1)]
+            text = "References\n" + "The Wind\n".join(
+                f"{number}. {work}\n".replace(f" {year}", f"\n{year}")
+                for number, work in enumerate(works, start=1))
+            with self.subTest(year=year):
+                self.assertEqual(
+                    reference_entries((chunk("a", text),), LAYOUT), works)
+
     def test_layout_thresholds_are_the_callers(self) -> None:
         # With fewer numbered lines than required, entries split at their
         # ends instead; a high word minimum drops every entry.
