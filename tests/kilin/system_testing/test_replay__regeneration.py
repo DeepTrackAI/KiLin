@@ -208,13 +208,14 @@ class TestRegenerationReplay(ReplayFixture):
         page = render_transcript(self.experiment.workspace)
         sections = page.split("\n### ")[1:]
         self.assertEqual([section.split("\n")[0] for section in sections],
-                         [f"Turn {number}" for number in range(1, 6)])
+                         [f"Turn {n} · Q0{n}" for n in range(1, 6)])
         notes = [next((line for line in section.split("\n")
                        if "eplace" in line), None) for section in sections]
         self.assertEqual(notes, [
-            None, "*Replaced by Turn 3.*",
-            "*Regenerated answer, replaces Turn 2. Replaced by Turn 4.*",
-            "*Regenerated answer, replaces Turn 3.*", None])
+            None, "*Replaced by Turn 3 · Q03.*",
+            "*Regenerated answer, replaces Turn 2 · Q02. "
+            "Replaced by Turn 4 · Q04.*",
+            "*Regenerated answer, replaces Turn 3 · Q03.*", None])
 
     def test_records_that_disagree_are_no_reference(self):
         second = self._record()[0]

@@ -269,10 +269,12 @@ uv run python -m kilin.system_testing.transcripts --check
 - Without `stems`, pages are removed whose reference no longer exists. Only files
   whose first line is KíLín's marker (`generated_marker`) are ever removed.
 
-The labels `Q01`, `Q02` … come from the recipe: from literal calls of `Recorder.ask`
-and `recipe_support.ask_report`. What a suite can add: `question_helpers` for its own
-functions that ask a question, and `script`, its own script that writes the pages,
-named in them.
+`Turn 3 · Q03` is the third question of the reference, in the order in which they were
+asked, with a replay or without. A regenerated answer has a number of its own. The
+comments use the same numbers. Number the questions of a recipe in this order too, so
+that its notes name the same questions.
+
+If a suite has its own script that writes the pages, `script` names it in them.
 
 ### Reviewers' comments
 

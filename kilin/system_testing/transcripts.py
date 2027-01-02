@@ -28,8 +28,8 @@ Key Features
 - Reviewers' comments are shown at the original question and answer, and
   marked when the answer has changed since. ``COMMENTS.md`` lists all of
   them, each with a link to its question.
-- Everything that belongs to one test suite is an argument: its folders, the
-  helpers in its recipes and its own script.
+- Everything that belongs to one test suite is an argument: its folders and its
+  own script.
 - A command writes the pages again, for example after new comments::
 
       python -m kilin.system_testing.transcripts            # all
@@ -60,11 +60,8 @@ Module Structure
 
 Notes
 -----
-Question labels such as ``Q03`` come from the experiment's recipe, a notebook
-named ``<stem>_generator.ipynb``. When the comparison report shows that every
-question was saved, turn N is question N, as in the analysis reports.
-Otherwise a label is shown only where the saved question is the literal text
-of an ``ask`` call; questions built in loops or from variables have none.
+The number of a question, such as ``Q03``, is the place of its turn in the
+reference, with a replay or without. The comments count in the same way.
 
 Examples
 --------
@@ -112,10 +109,7 @@ _INDEX = "README.md"
 _COMMENTS = "COMMENTS.md"
 _TURNS = "Turns"  # heading of the list to which each turn links back
 _COMMAND: Final[str] = "python -m kilin.system_testing.transcripts"
-# recipe_support.ask_report(recorder, label, question, ...)
-_HELPERS: Final[Mapping[str, int]] = {"ask_report": 1}
 
-_LABEL = re.compile(r"Q\d+")
 # A block of code stands between two lines with marks, or goes on to the end of
 # the text. Code inside a line stands between two marks of the same length.
 _CODE_BLOCK = re.compile(
@@ -141,9 +135,6 @@ class _Suite:
         Folder of the pages. Links to the workspaces start here.
     comments: pathlib.Path
         Folder with the reviewers' comments; it need not exist.
-    helpers: Mapping[str, int]
-        Functions in the suite's recipes that ask a question, with the
-        position of the question's label among their arguments.
     script: str | None
         The suite's own script that writes the pages.
     command: str | None
@@ -154,15 +145,12 @@ class _Suite:
 
     output: Path
     comments: Path
-    helpers: Mapping[str, int]
     script: str | None
     command: str | None
 
 
 def _suite(workspaces: Path, *, output: str | Path | None,
-           comments: str | Path | None,
-           question_helpers: Mapping[str, int] | None,
-           script: str | None) -> _Suite:
+           comments: str | Path | None, script: str | None) -> _Suite:
     """Collect a suite's choices, with the usual folders as defaults.
 
     Parameters
@@ -173,8 +161,6 @@ def _suite(workspaces: Path, *, output: str | Path | None,
         Folder of the pages; ``transcripts`` beside the workspaces if None.
     comments: str | pathlib.Path | None
         Folder with the comments; ``comments`` beside the workspaces if None.
-    question_helpers: Mapping[str, int] | None
-        See ``export_transcripts``.
     script: str | None
         See ``export_transcripts``.
 
@@ -190,7 +176,6 @@ def _suite(workspaces: Path, *, output: str | Path | None,
     return _Suite(
         output=beside / "transcripts" if output is None else Path(output),
         comments=beside / "comments" if comments is None else Path(comments),
-        helpers={**_HELPERS, **(question_helpers or {})},
         script=script,
         command=f"python {script}" if script else _COMMAND if usual
         else None,
@@ -283,64 +268,6 @@ def load_chats(original: Path) -> list[Chat]:
             turns=tuple(state.get("turns", ())),
         ))
     return sorted(chats, key=lambda c: (c.created_at_utc, c.conversation_id))
-
-
-def _recipe_labels(
-    recipe: Path, helpers: Mapping[str, int],
-) -> dict[str, list[str]]:
-    """Map literal recipe questions to their labels, in recipe order.
-
-    Parameters
-    ----------
-    recipe: pathlib.Path
-        Notebook that recorded the experiment. A missing one has no labels.
-    helpers: Mapping[str, int]
-        The suite's own functions that ask a question, with the position of
-        the label among their arguments. The question follows the label.
-
-    Returns
-    -------
-    dict[str, list[str]]
-        Question text to the labels of every call that asks it.
-
-    """
-
-    if not recipe.is_file():
-        return {}
-    notebook = json.loads(recipe.read_text(encoding="utf-8"))
-    labels: dict[str, list[str]] = {}
-    for cell in notebook["cells"]:
-        if cell["cell_type"] != "code":
-            continue
-        try:
-            tree = ast.parse("".join(cell["source"]))
-        except SyntaxError:
-            continue
-        calls = []
-        for node in ast.walk(tree):
-            if not isinstance(node, ast.Call):
-                continue
-            # Recorder.ask(label, question, ...), or a helper of the suite.
-            position = (
-                0 if isinstance(node.func, ast.Attribute)
-                and node.func.attr == "ask"
-                else helpers.get(node.func.id)
-                if isinstance(node.func, ast.Name) else None
-            )
-            if position is not None and len(node.args) >= position + 2:
-                calls.append((node.lineno, node.col_offset, position,
-                              node.args))
-        for *_, position, arguments in sorted(
-                calls, key=lambda call: call[:2]):
-            try:
-                label = ast.literal_eval(arguments[position])
-                question = ast.literal_eval(arguments[position + 1])
-            except ValueError:
-                continue
-            if (isinstance(label, str) and _LABEL.fullmatch(label)
-                    and isinstance(question, str)):
-                labels.setdefault(question, []).append(label)
-    return labels
 
 
 def _quote(text: str) -> str:
@@ -509,60 +436,6 @@ def ordered_turns(chats: Sequence[Chat]) -> list[dict]:
         first_seen.values(), key=lambda value: value[:3])]
 
 
-def _titles(ordered: Sequence[dict], labels: Mapping[str, list[str]], *,
-            numbered: bool = False) -> Callable[[str], str]:
-    """Build turn titles with numbers and question labels.
-
-    Parameters
-    ----------
-    ordered: Sequence[dict]
-        Distinct turns in chronological order.
-    labels: Mapping[str, list[str]]
-        Labels of the recipe's literal questions, from ``_recipe_labels``.
-    numbered: bool, optional
-        Label turn N as question QNN, as the analysis reports do, when
-        questions and saved turns correspond one to one. Otherwise only
-        literal recipe questions are labelled. Defaults to False.
-
-    Returns
-    -------
-    Callable[[str], str]
-        Function mapping a turn UUID to a title such as ``Turn 3 · Q03``.
-
-    """
-
-    pending = {question: list(names) for question, names in labels.items()}
-    numbers, shown = {}, {}
-    for number, turn in enumerate(ordered, start=1):
-        uuid = turn["conversation_turn_uuid"]
-        numbers[uuid] = number
-        queue = pending.get(turn["question"])
-        if numbered:
-            shown[uuid] = f"Q{number:02d}"
-        # A regenerated answer repeats a question that has its label already.
-        elif queue and REPLACES_FIELD not in turn["parameters"]:
-            shown[uuid] = queue.pop(0)
-
-    def title(uuid: str) -> str:
-        """Return the display title of one turn.
-
-        Parameters
-        ----------
-        uuid: str
-            Saved turn identifier.
-
-        Returns
-        -------
-        str
-            Turn number with its recipe label, when known.
-
-        """
-        label = shown.get(uuid)
-        return f"Turn {numbers[uuid]}" + (f" · {label}" if label else "")
-
-    return title
-
-
 def _replacement_note(turn: dict, chat: Chat,
                       title: Callable[[str], str]) -> str:
     """Say which answer a turn replaces and which one replaced it.
@@ -575,7 +448,7 @@ def _replacement_note(turn: dict, chat: Chat,
         Chat that shows it. A branch made before an answer was regenerated
         still uses the earlier one.
     title: Callable[[str], str]
-        Title of a turn by its identifier, from ``_titles``.
+        Title of a turn by its identifier, from ``_TurnIndex``.
 
     Returns
     -------
@@ -1021,6 +894,24 @@ class _TurnIndex:
     ordered: tuple[dict, ...]
     numbers: dict[str, int]
     chats: dict[str, tuple[str, ...]]
+
+    def title(self, uuid: str) -> str:
+        """Name a turn and its question, which have the same number.
+
+        Parameters
+        ----------
+        uuid: str
+            Saved turn identifier.
+
+        Returns
+        -------
+        str
+            Title such as ``Turn 3 · Q03``.
+
+        """
+
+        number = self.numbers[uuid]
+        return f"Turn {number} · Q{number:02d}"
 
 
 def _index_turns(chats: Sequence[Chat]) -> _TurnIndex:
@@ -1566,6 +1457,9 @@ def _compact_review(message: str) -> str:
 
     """
 
+    # Only a record is data. Python would warn of a backslash in a sentence.
+    if not message.startswith("{"):
+        return message
     try:
         data = ast.literal_eval(message)
     except (ValueError, SyntaxError, TypeError, RecursionError):
@@ -1992,8 +1886,8 @@ def _workspace_links(original: Path, replay: Path | None, output: Path, *,
     return "Workspaces: " + " · ".join(links)
 
 
-def _transcript(original: Path, recipe: Path | None, replay: Path | None,
-                suite: _Suite, *, current: dict | None = None,
+def _transcript(original: Path, replay: Path | None, suite: _Suite, *,
+                current: dict | None = None,
                 comparison_data: dict | None = None,
                 ) -> tuple[str, dict, list[str]]:
     """Render an experiment's reference and replay side by side.
@@ -2002,8 +1896,6 @@ def _transcript(original: Path, recipe: Path | None, replay: Path | None,
     ----------
     original: pathlib.Path
         Reference project directory ending in ``_original``.
-    recipe: pathlib.Path | None
-        Notebook that recorded it, for the question labels, or None.
     replay: pathlib.Path | None
         Replay project directory. None shows the reference alone.
     suite: _Suite
@@ -2037,8 +1929,7 @@ def _transcript(original: Path, recipe: Path | None, replay: Path | None,
             replay_index = _TurnIndex((), {}, {})
     info = _run_info(original.parent, stem, reference, replay_index,
                      current=current, comparison_data=comparison_data)
-    labels = _recipe_labels(recipe, suite.helpers) if recipe else {}
-    title = _titles(ordered, labels, numbered=info.numbered)
+    title = reference.title
     counts = {key: 0 for key in _STATUS_TEXT}
     counts.update(extra=0, facts=0, review=0, turns=len(ordered),
                   replayed=replay is not None)
@@ -2198,10 +2089,8 @@ def _transcript(original: Path, recipe: Path | None, replay: Path | None,
 
 
 def render_transcript(
-    original: str | Path, recipe: str | Path | None = None,
-    replay: str | Path | None = None, *, output: str | Path | None = None,
-    comments: str | Path | None = None,
-    question_helpers: Mapping[str, int] | None = None,
+    original: str | Path, replay: str | Path | None = None, *,
+    output: str | Path | None = None, comments: str | Path | None = None,
     script: str | None = None,
 ) -> str:
     """Render one experiment's transcript without writing it.
@@ -2210,8 +2099,6 @@ def render_transcript(
     ----------
     original: str | pathlib.Path
         Reference project directory ending in ``_original``.
-    recipe: str | pathlib.Path | None, optional
-        Notebook that recorded it, for the question labels. Defaults to None.
     replay: str | pathlib.Path | None, optional
         Replay project directory. Defaults to None, which shows the reference
         alone.
@@ -2221,8 +2108,6 @@ def render_transcript(
     comments: str | pathlib.Path | None, optional
         Folder with the reviewers' comments. Defaults to None, for
         ``comments`` beside the folder of the workspaces.
-    question_helpers: Mapping[str, int] | None, optional
-        See ``export_transcripts``. Defaults to None.
     script: str | None, optional
         See ``export_transcripts``. Defaults to None.
 
@@ -2240,9 +2125,9 @@ def render_transcript(
 
     original = Path(original)
     suite = _suite(original.parent, output=output, comments=comments,
-                   question_helpers=question_helpers, script=script)
-    return _transcript(original, None if recipe is None else Path(recipe),
-                       None if replay is None else Path(replay), suite)[0]
+                   script=script)
+    return _transcript(original, None if replay is None else Path(replay),
+                       suite)[0]
 
 
 def _index(rows: Sequence[tuple[str, dict]], comments: Mapping[str, str],
@@ -2426,17 +2311,15 @@ def export_transcripts(
     stems: Iterable[str] | None = None, check: bool = False,
     results: Iterable[dict] | None = None,
     comparisons: Mapping[str, dict] | None = None,
-    errors: list[dict] | None = None,
-    question_helpers: Mapping[str, int] | None = None,
-    script: str | None = None,
+    errors: list[dict] | None = None, script: str | None = None,
 ) -> list[Path]:
     """Write or check the transcripts of the recorded experiments.
 
     Parameters
     ----------
     workspaces: str | pathlib.Path
-        Folder with the ``<stem>_original`` and ``<stem>_replay`` workspaces,
-        their reports and recipes.
+        Folder with the ``<stem>_original`` and ``<stem>_replay`` workspaces
+        and their reports.
     output: str | pathlib.Path | None, optional
         Folder for the pages. Defaults to None, for ``transcripts`` beside
         the folder of the workspaces.
@@ -2460,12 +2343,6 @@ def export_transcripts(
         Receives ``experiment`` and ``error`` of every page that could not be
         made, and the others are still written. Defaults to None, which
         raises the first error.
-    question_helpers: Mapping[str, int] | None, optional
-        The suite's own recipe functions that ask a question, with the
-        position of the label among their arguments; the question follows it.
-        ``{"ask_twice": 1}`` stands for ``ask_twice(recorder, "Q01",
-        "Which ...?")``. ``Recorder.ask`` and ``recipe_support.ask_report``
-        are always known. Defaults to None.
     script: str | None, optional
         The suite's own script that writes the pages, named in them so that
         readers know how to renew them. Defaults to None, which names KíLín.
@@ -2484,7 +2361,7 @@ def export_transcripts(
 
     workspaces = Path(workspaces)
     suite = _suite(workspaces, output=output, comments=comments,
-                   question_helpers=question_helpers, script=script)
+                   script=script)
     selected = None if stems is None else set(stems)
     current_rows = None if results is None else {
         experiment_name(row["experiment"]): row
@@ -2504,8 +2381,7 @@ def export_transcripts(
             data = None
         try:
             text, counts, comment_rows = _transcript(
-                original, files.recipe,
-                files.replay if _shows_replay(current)
+                original, files.replay if _shows_replay(current)
                 and files.replay.is_dir() else None,
                 suite, current=current, comparison_data=data,
             )

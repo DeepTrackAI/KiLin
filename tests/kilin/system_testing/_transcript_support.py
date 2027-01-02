@@ -123,7 +123,7 @@ def save(store: ConversationStore, conversation: ConversationInfo,
 
 
 class TranscriptRepository(unittest.TestCase):
-    """A test repository with one recorded experiment and its recipe.
+    """A test repository with one recorded experiment.
 
     The reference has four turns: two in the main chat, one in a branch of it
     and one in a deleted chat.
@@ -139,7 +139,6 @@ class TranscriptRepository(unittest.TestCase):
         self.workspaces = self.root / "workspaces"
         self.original = self.workspaces / f"{STEM}_original"
         self.replay = self.workspaces / f"{STEM}_replay"
-        self.recipe = self.workspaces / f"{STEM}_generator.ipynb"
         self.page = self.root / "transcripts" / f"{STEM}.md"
         self.index = self.page.with_name("README.md")
         self.overview = self.page.with_name("COMMENTS.md")
@@ -160,13 +159,6 @@ class TranscriptRepository(unittest.TestCase):
         scratch = store.create()
         save(store, scratch, [turn(3, "Discarded?", "Yes.")])
         store.archive(scratch.conversation_id)
-        self.write_recipe(
-            'r.ask("Q01", "Which method "\n',
-            '      "is used?")\n',
-            'for i in range(1):\n',
-            '    r.ask(f"Q0{i + 2}", f"Generated question {i + 1}")\n',
-            'r.ask("Q03", "And the alternative?")\n',
-        )
 
     @staticmethod
     def cited_turn() -> ConversationTurn:
@@ -185,21 +177,6 @@ class TranscriptRepository(unittest.TestCase):
              evidence(2, "notes.md", 1, 1)],
             model_summary="Model: test (T=0.0)", finish_reason="stop",
         )
-
-    def write_recipe(self, *lines: str) -> None:
-        """Write the recipe notebook with one code cell.
-
-        Parameters
-        ----------
-        *lines: str
-            Source lines of the cell.
-
-        """
-
-        self.recipe.write_text(json.dumps({"cells": [
-            {"cell_type": "markdown", "source": ["# Recipe"]},
-            {"cell_type": "code", "source": list(lines)},
-        ]}), encoding="utf-8")
 
     def add_replay(self, *turns: ConversationTurn) -> None:
         """Create a replay whose turns partly differ from the reference.
