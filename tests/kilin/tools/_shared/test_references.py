@@ -818,6 +818,30 @@ class TestReferenceEntries(unittest.TestCase):
         self.assertEqual([e.number for e in entries], [46, 47, 48])
         self.assertIn("919– 927. https://doi.org", entries[1].text)
 
+    def test_one_in_the_middle_of_a_reference(self) -> None:
+        """It begins no second list."""
+
+        names = ("Abel", "Brook", "Cole", "Dunn", "Ek", "Falk")
+        for title in ("A (4, 6,\n1) design of strings", "Kites and sand –\n"
+                      "1. A review of the north"):
+            # Without a date, nothing but the heading tells the list.
+            for heading, end in (
+                ("References\n", "J. Wind 3, 10–19 (2019)."),
+                ("References\n", "Sand Press."),
+                ("", "J. Wind 3, 10–19 (2019)."),
+            ):
+                works = [f"{name}, R. {title} by {name}. {end}"
+                         for name in names]
+                text = f"Kites fly [1–6].\n{heading}" + "\n".join(
+                    f"{number}. {work}"
+                    for number, work in enumerate(works, start=1))
+                with self.subTest(title=title, heading=heading, end=end):
+                    (found,) = reference_lists(
+                        (replace(chunk("a", text), kind="pdf_page"),), LAYOUT)
+                    self.assertEqual([entry.text for entry in found.entries],
+                                     [" ".join(work.split())
+                                      for work in works])
+
     def test_headings_and_notes_behind_the_list(self) -> None:
         works = ["Abel, R. Kites of the north. J. Wind 1, 2–3 (2019).",
                  "Brook, M. The book of kites. J. Wind 4, 5–6 (2020)."]

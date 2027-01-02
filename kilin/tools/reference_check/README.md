@@ -49,7 +49,9 @@ their own limits. They copy the entries of the paper and invent nothing.
   space in front of a name ("110.Smith"). A number that does not follow the one
   before, such as the second half of a range of pages ("…919–\n927."), stays
   inside its entry. Where Word or Markdown numbers the list, the text has only
-  a mark for each entry; its number is then its place in the list.
+  a mark for each entry; its number is then its place in the list. A "1)"
+  behind a comma, a bracket or a dash, "a (4, 6," / "1) design", does not begin
+  a second list.
 - **Labels.** Some lists print a label in place of a number: "[LDS+02] J.
   Liphardt, …" in mathematics, "[Liphardt et al., 2002] Jan Liphardt, …" in
   computer science, "[S3]" in a supplement. The entries are then numbered in

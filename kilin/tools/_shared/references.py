@@ -275,6 +275,9 @@ _HEAD_LINES: Final[int] = 12
 _LINE_END: Final[re.Pattern[str]] = re.compile(
     r"(?:[.)\]\d]|https?://\S+|\b10\.\d{4,9}/\S+)\s*$"
 )
+# A line behind which the next number is a part of a reference: "a (4, 6," and
+# "1) design".
+_IN_A_LINE: Final[re.Pattern[str]] = re.compile(r"[,(–-]\s*$")
 # What begins a title in quotation marks.
 _QUOTES: Final[tuple[str, ...]] = ("“", "„", "«", '"', "‘")
 # A heading in a Word or Markdown file: "## Books".
@@ -580,7 +583,8 @@ def _headed_stop(
     last, last_offset = 0, None
     for match in numbers:
         number = int(match.group(1) or match.group(2))
-        if number == 1 and last >= 2 and last_offset is not None:
+        if number == 1 and last >= 2 and last_offset is not None and not (
+                _IN_A_LINE.search(text, last_offset, match.start())):
             # A confirmed next bibliography, or the customary restart
             # after a complete numbered list (possibly a table).
             if last >= _UNTITLED_ENTRIES_MIN or any(
@@ -683,7 +687,8 @@ def _numbered_runs(text: str, begin: int = 1) -> list[list[re.Match[str]]]:
     last = 0
     for match in _NUMBERED_MARKER.finditer(text):
         number = int(match.group(1) or match.group(2))
-        if number == begin:
+        if number == begin and not (runs and _IN_A_LINE.search(
+                text, runs[-1][-1].start(), match.start())):
             runs.append([match])
             last = begin
         elif runs and last < number <= last + _NUMBER_STEP_MAX:
@@ -1804,7 +1809,8 @@ def _parse_entries(
         match = None if by_name else _ENTRY_START.match(line)
         if match and last_printed is not None:
             number = int(match.group(1) or match.group(2))
-            if number == 1 and last_printed >= layout.numbered_entries_min:
+            if (number == 1 and last_printed >= layout.numbered_entries_min
+                    and not _IN_A_LINE.search(lines[index - 1])):
                 break  # Numbering starts again: another list.
             if not last_printed < number <= last_printed + _NUMBER_STEP_MAX:
                 match = None  # A number inside the entry.
