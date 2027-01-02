@@ -91,10 +91,12 @@ their own limits. They copy the entries of the paper and invent nothing.
   removed, the latter only if it is confirmed by several pages. Lines that two
   indexed passages share are read once.
 - **PDF.** Two columns can be mixed in the extracted text, so the pages are
-  read again column by column. This text is used only if it has the same list
-  in the same order and belongs to the same pages. Pages from text recognition
-  keep their order, and a page that is not indexed adds nothing. In doubt, the
-  indexed text counts.
+  read again column by column. A page is used in this way only if it has the
+  same lines, in any order. The text by columns counts if more of its
+  references have a date, a usual length and the next number. The lines of the
+  list are then taken out of the text that cites it. Pages from text
+  recognition keep their order, and a page that is not indexed adds nothing. In
+  doubt, the indexed text counts.
 
 If the text of the paper cannot be separated safely from an earlier list, it is
 not used, and the answer says that citations and claims could not be checked.

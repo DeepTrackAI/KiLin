@@ -5,29 +5,32 @@ tool copies some into a briefing, and a citation checker matches them
 against other files. This private implementation keeps the layout rules
 in one place, so tools do not import one another to reuse them.
 
-The rules are deterministic and model-free. They identify bounded reference
-lists and split them at entry numbers, in the forms that journals print, or
-(for two-column PDFs, which print the numbers apart from the entries) at the
-ends of entries; numbers printed alone are given back to their entries. A
-list without numbers is split where authors begin, in any usual style.
-Indexed passages overlap, so their shared lines are read once. Extracted
-PDF text can interleave the two columns of a reference list, so when the
-caller passes the PDF, its pages are read again in column order. Every
-entry is the paper's own text; an unusual layout can still split or join
-entries wrongly. A paper whose list has no heading at all (Physical Review
-Letters prints it right after the acknowledgments) has it found by its
-shape instead: a run of entries numbered 1, 2, 3, ... at line starts that
-read like references (not merely contain dates). Numbering may use
-brackets, a full stop or a closing parenthesis, and in a text without any
-of these the other forms of numbers. Compact interior notes
-can be bounded by successive numbers but do not provide evidence by
-themselves. Explicit headings take precedence over a run in their
-own list. Index-derived list bounds isolate
-the corresponding citing passages. Alternate PDF representations must
-contain the same identifiable lists, and recorded native or OCR page
-provenance restricts the allowed replacement text. Uncertain unheaded
-runs are not inferred; when a plausible earlier bibliography cannot be
-bounded, the later citing text is withheld rather than guessed.
+The rules are deterministic and model-free. They identify bounded
+reference lists and split them at entry numbers, in the forms that
+journals print, or (for two-column PDFs, which print the numbers apart
+from the entries) at the ends of entries; numbers printed alone are
+given back to their entries. A list without numbers is split where
+authors begin, in any usual style. Indexed passages overlap, so their
+shared lines are read once. Extracted PDF text can interleave the two
+columns of a reference list, so when the caller passes the PDF, its
+pages are read again in column order, and the text in which more
+references are read well counts. Every entry is the paper's own text; an
+unusual layout can still split or join entries wrongly. A paper whose
+list has no heading at all (Physical Review Letters prints it right
+after the acknowledgments) has it found by its shape instead: a run of
+entries numbered 1, 2, 3, ... at line starts that read like references
+(not merely contain dates). Numbering may use brackets, a full stop or a
+closing parenthesis, and in a text without any of these the other forms
+of numbers. Compact interior notes can be bounded by successive numbers
+but do not provide evidence by themselves. Explicit headings take
+precedence over a run in their own list. Index-derived list bounds
+isolate the corresponding citing passages. Alternate PDF representations
+must contain the same identifiable lists, or the same lines on each
+page; then these tell the citing passages from the list. Recorded native
+or OCR page provenance restricts the allowed replacement text. Uncertain
+unheaded runs are not inferred; when a plausible earlier bibliography
+cannot be bounded, the later citing text is withheld rather than
+guessed.
 
 The numeric thresholds are not owned here: each caller passes a
 ``ReferenceLayout`` built from its own validated ``defaults.json``.
@@ -115,7 +118,7 @@ Examples
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from itertools import accumulate
 from functools import lru_cache
@@ -1053,22 +1056,147 @@ def reference_lists(
 
     """
 
-    parts, _ = _reference_parts(passages)
+    parts, furniture = _reference_parts(passages)
     indexed = "\n".join(kept for _, kept in parts)
     indexed_spans = _list_spans(indexed)
     text = _source_text(passages, file, cached_pdf=cached_pdf)
-    found: list[ReferenceList] = []
-    for index, span in enumerate(
-        _list_spans(text, titled_only=not passages)
-    ):
+    found = _lists_in(text, passages, layout, accept_short)
+    # Where both texts have the same lists, the one by columns is read already.
+    if text == indexed and any(
+            chunk.pdf_extraction is not None for chunk in passages):
+        columns = _by_columns(passages, furniture, file, cached_pdf)
+        better = _lists_in(columns, passages, layout, accept_short)
+        if _worth(better) > _worth(found):
+            spans = _list_spans(columns)
+            return [replace(item, body=_body_by_lines(
+                passages, parts, columns, spans, item.index,
+            )) for item in better]
+    return [replace(item, body=_body_for_span(
+        passages, parts, indexed_spans, item.index)) for item in found]
+
+
+def _lists_in(
+    text: str, passages: Sequence[Chunk], layout: ReferenceLayout,
+    accept_short: Callable[[str], bool] | None,
+) -> list[ReferenceList]:
+    """Return the reference lists of one text, without what cites them.
+
+    Parameters
+    ----------
+    text: str
+        The indexed text of a paper, or its text by columns.
+    passages: Sequence[Chunk]
+        The paper's passages.
+    layout: ReferenceLayout
+        The caller's thresholds.
+    accept_short: Callable[[str], bool] | None
+        As in ``reference_lists``.
+
+    Returns
+    -------
+    list[ReferenceList]
+        The lists with entries, in order.
+
+    """
+
+    found = []
+    for index, span in enumerate(_list_spans(text, titled_only=not passages)):
         entries, left_out = _parse_entries(
             text, span, layout, accept_short, _paged(passages))
         if entries:
-            body = _body_for_span(passages, parts, indexed_spans, index)
             found.append(ReferenceList(
-                index, span.heading, tuple(entries), body, left_out,
-            ))
+                index, span.heading, tuple(entries), (), left_out))
     return found
+
+
+def _worth(lists: Sequence[ReferenceList]) -> tuple[int, int]:
+    """Return how many references of some lists are read well.
+
+    Parameters
+    ----------
+    lists: Sequence[ReferenceList]
+        The lists of one text.
+
+    Returns
+    -------
+    tuple[int, int]
+        The number of references with a date that are not as long as two,
+        whose printed number, if they have one, follows the one before, and
+        which do not begin with the number of another one. In a text with
+        mixed columns, lists end early, and references have pieces of others.
+        Then the number of those that end as references do.
+
+    """
+
+    worth = ends = 0
+    for item in lists:
+        before = 0
+        for entry in item.entries:
+            worth += (has_date(entry.text)
+                      and len(entry.text) <= _UNTITLED_ENTRY_CHARACTERS
+                      and not _ENTRY_START.match(entry.text)
+                      and (not entry.printed or entry.number == before + 1))
+            before = entry.number
+            ends += _ends_entry(entry.text)
+    return worth, ends
+
+
+def _body_by_lines(
+    passages: Sequence[Chunk], parts: Sequence[tuple[int, str]],
+    columns: str, spans: Sequence[_ListSpan], which: int,
+) -> tuple[Chunk, ...]:
+    """Return the passages that cite a list which the columns show.
+
+    The passages have the lines of each page in another order, so they have
+    no place where the list begins.
+
+    Parameters
+    ----------
+    passages: Sequence[Chunk]
+        The original indexed passages, in order.
+    parts: Sequence[tuple[int, str]]
+        Their overlap-free text with skipped-head lengths.
+    columns: str
+        The text by columns, with the same lines on each page
+        (``_by_columns``).
+    spans: Sequence[_ListSpan]
+        The lists of this text.
+    which: int
+        The selected list.
+
+    Returns
+    -------
+    tuple[Chunk, ...]
+        The passages with the lines between the list before and this one.
+        Empty lines stand for all others, so each line keeps its number.
+
+    """
+
+    begin = spans[which - 1].stop if which else 0
+    end = spans[which].start
+    numbers = sorted({chunk.pdf_extraction.page for chunk in passages
+                      if chunk.pdf_extraction is not None})
+    others, position = {}, 0
+    for number, page in zip(numbers, columns.split("\n\f\n")):
+        first = min(max(begin - position, 0), len(page))
+        last = min(max(end - position, first), len(page))
+        others[number] = _layout_lines(f"{page[:first]}\n{page[last:]}")
+        position += len(page) + 3
+    body = []
+    for passage, (dropped, kept) in zip(passages, parts):
+        lines = []
+        left = others.get(getattr(passage.pdf_extraction, "page", None), {})
+        for line in kept.splitlines(keepends=True):
+            words = " ".join(unicodedata.normalize("NFKC", line).split())
+            if left.get(words):
+                left[words] -= 1
+                line = "\n"
+            lines.append(line)
+        if "".join(lines).strip():
+            body.append(replace(
+                passage, text="".join(lines), start_line=passage.start_line
+                + passage.text[:dropped].count("\n")))
+    return tuple(body)
 
 
 def reference_lines(text: str) -> list[tuple[int, int]]:
@@ -1189,12 +1317,8 @@ def numbered_reference_entries(
 
     """
 
-    text = _source_text(passages, file)
-    spans = _list_spans(text, titled_only=not passages)
-    if not spans:
-        return []
-    return _parse_entries(
-        text, spans[-1], layout, None, _paged(passages))[0]
+    lists = reference_lists(passages, layout, file)
+    return list(lists[-1].entries) if lists else []
 
 
 def _paged(passages: Sequence[Chunk]) -> bool:
@@ -2137,45 +2261,15 @@ def _source_text(
     joined = "\n".join(kept for _, kept in parts)
     if passages and not joined.strip():
         return joined
+    if any(chunk.pdf_extraction is not None for chunk in passages):
+        return _with_list(
+            _by_columns(passages, furniture, file, cached_pdf),
+            joined, joined)
     text = pdf_text(file) if file is not None else ""
     native = text.split("\f")
-    # Recover layout only on pages actually represented by the index.
-    indexed: dict[int, list[Chunk]] = {}
-    for chunk in passages:
-        page = chunk.pdf_extraction
-        if page is not None:
-            indexed.setdefault(page.page, []).append(chunk)
     cached = (
         authors_text(cached_pdf.text).split("\f") if cached_pdf else []
     )
-    if indexed:
-        pages = []
-        for number, chunks in sorted(indexed.items()):
-            page_text = joined_text(chunks)
-            record = chunks[0].pdf_extraction
-            if (record is not None and record.method == "native"
-                    and text and number <= len(native)):
-                preferred = native[number - 1]
-            elif record is not None and number <= len(cached):
-                preferred = cached[number - 1]
-            else:
-                preferred = page_text
-            # The physical page number is not sufficient when the
-            # cached or alternate extraction contains different text.
-            if record is not None and record.method == "native":
-                matches = _layout_lines(preferred) == _layout_lines(
-                    page_text
-                )
-            else:
-                # The accepted OCR order is part of the indexed text.
-                matches = " ".join(preferred.split()) == " ".join(
-                    page_text.split()
-                )
-            page = preferred if matches else page_text
-            pages.append(_mask_page_lines(
-                page, furniture.get(number, set()),
-            ))
-        return _with_list("\n\f\n".join(pages), joined, joined)
     if cached_pdf is not None and cached_pdf.pdf_pages:
         if passages:
             # Indexed page identities are absent; do not reconstruct an
@@ -2191,6 +2285,65 @@ def _source_text(
             ]
         return _with_list("\n\f\n".join(pages), "\n".join(cached), joined)
     return _with_list(text, joined, joined)
+
+
+def _by_columns(
+    passages: Sequence[Chunk], furniture: Mapping[int, set[str]],
+    file: Path | bytes | None, cached_pdf: SourceFile | None,
+) -> str:
+    """Return the text of the indexed pages by columns.
+
+    Parameters
+    ----------
+    passages: Sequence[Chunk]
+        The paper's passages, in order, with their physical pages.
+    furniture: Mapping[int, set[str]]
+        The lines that are no text, by page (``_reference_parts``).
+    file: pathlib.Path | bytes | None
+        The paper on disk, or None.
+    cached_pdf: SourceFile | None
+        Accepted indexed representation with physical page metadata.
+
+    Returns
+    -------
+    str
+        The pages in order, with a form feed on a line between them. A page
+        whose lines are not those of the passages is the indexed one.
+
+    """
+
+    text = pdf_text(file) if file is not None else ""
+    native = text.split("\f")
+    cached = (
+        authors_text(cached_pdf.text).split("\f") if cached_pdf else []
+    )
+    # Recover layout only on pages actually represented by the index.
+    indexed: dict[int, list[Chunk]] = {}
+    for chunk in passages:
+        if chunk.pdf_extraction is not None:
+            indexed.setdefault(chunk.pdf_extraction.page, []).append(chunk)
+    pages = []
+    for number, chunks in sorted(indexed.items()):
+        page_text = joined_text(chunks)
+        method = chunks[0].pdf_extraction.method
+        if method == "native" and text and number <= len(native):
+            preferred = native[number - 1]
+        elif number <= len(cached):
+            preferred = cached[number - 1]
+        else:
+            preferred = page_text
+        # The physical page number is not sufficient when the
+        # cached or alternate extraction contains different text.
+        if method == "native":
+            matches = _layout_lines(preferred) == _layout_lines(page_text)
+        else:
+            # The accepted OCR order is part of the indexed text.
+            matches = " ".join(preferred.split()) == " ".join(
+                page_text.split())
+        pages.append(_mask_page_lines(
+            preferred if matches else page_text, furniture.get(number, set()),
+        ))
+    return "\n\f\n".join(pages)
 
 
 def _layout_lines(text: str) -> Counter[str]:
