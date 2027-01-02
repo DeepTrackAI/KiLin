@@ -242,6 +242,27 @@ class TestReferenceLists(ReferenceCheckFixture):
                       report)
         self.assertIn("implements these measures **⁽²,³⁾**.", report)
 
+    def test_numbered_list_that_is_cited_by_author_and_year(self) -> None:
+        for text, style, citations, uncited in (
+            ("Kites fly (Abel, 2019; Brook and Cole 2018).", "author_year", 1,
+             [3]),
+            # Names behind which the numbers stand.
+            ("Abel (2019) [1] and Brook and Cole (2018) [2] fly them [3].",
+             "brackets", 3, []),
+        ):
+            self.chunks[0] = chunk(
+                "p1", f"# Kites\n\n{text}\n\n## References\n\n"
+                "1. Abel, R. (2019). Kites in spring. J. Wind 3, 4–5.\n"
+                "2. Brook, M., & Cole, S. (2018). Sand. J. Wind 2, 3–4.\n"
+                "3. Dunn, I. (2017). Silk. J. Wind 1, 2–3.\n",
+                path="paper.md")
+            with self.subTest(text=text):
+                result, _ = self._run((Path("paper.md"), "named"),
+                                      verify=False, max_listed=5)
+                self.assertEqual(result.summary["citation_style"], style)
+                self.assertEqual(result.summary["citations"], citations)
+                self.assertEqual(result.summary["uncited"], uncited)
+
     def test_raised_number_in_a_paper_with_labels(self) -> None:
         lines = ("Kites fly well in spring [Abe19]. Their long tails",
                  "help them [BC16]. They are old.", "References",

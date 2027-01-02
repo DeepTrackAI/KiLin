@@ -723,13 +723,13 @@ def check_references(
         max((entry.number for entry in entries), default=0),
         superscripts,
         _config.CITATION_RULES,
-        # An unnumbered list may be cited by author and year.
+        # They can be cited by author and year.
         entries=(
             tuple((entry.number, _labelled(entry)) for entry in entries)
-            if latex is None and not any(entry.printed for entry in entries)
-            else ()
+            if latex is None else ()
         ),
         behind=behind,
+        printed=any(entry.printed for entry in entries),
     )
 
     source_note = latex.note if latex is not None else ""

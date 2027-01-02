@@ -381,6 +381,39 @@ class TestAuthorYear(unittest.TestCase):
                     (scan.unresolved, scan.unsure), (unresolved, unsure))
                 self.assertEqual(len(scan.citations), 2)
 
+    def test_the_style_that_cites_more_references_wins(self) -> None:
+        """Equations, steps and paragraphs can have numbers as well."""
+
+        named = ("Nets grow (Brown 2018; Lee 2019a). Smith et al. (2020) and "
+                 "Lee (2019b) agree. ")
+        steps = "See [1]. Then [2] as in [1]. [3] and [4], [1], [2], [1]. "
+        raised = {"1": ("ofbrown",), "2": ("ofnets",), "3": ("ofgraphs",),
+                  "5": ("ofwind",)}
+        numbers = "As those of Brown1, of nets2, of graphs3 and of wind5. "
+        for text, printed, superscripts, style, works in (
+            # More than half of the list is enough if it has no numbers.
+            (named + steps, False, None, STYLE_AUTHOR_YEAR, 4),
+            (named + steps, True, None, STYLE_BRACKETS, 4),
+            (named + "See [1] and [2].", True, None, STYLE_AUTHOR_YEAR, 4),
+            (named + "See step (1) to (3).", True, None, STYLE_AUTHOR_YEAR, 4),
+            # Equations beyond the list.
+            (named + "See (21), (22), (23), (24) and (25).", True, None,
+             STYLE_AUTHOR_YEAR, 4),
+            (named + numbers, True, raised, STYLE_SUPERSCRIPT, 4),
+            (named + "As those of Brown1.", True, raised, STYLE_AUTHOR_YEAR,
+             4),
+            (steps + "Brown (2018) agrees.", False, None, STYLE_BRACKETS, 4),
+            ("Nets grow (1), fly (2) and last (3-5). See those of Brown1.",
+             True, raised, STYLE_PARENTHESES, 5),
+        ):
+            with self.subTest(text=text, printed=printed):
+                scan = find_citations(
+                    (chunk("a", text),), 7, superscripts, RULES, self.ENTRIES,
+                    printed=printed)
+                self.assertEqual(scan.style, style)
+                self.assertEqual(
+                    len({n for c in scan.citations for n in c.numbers}), works)
+
     def test_numbered_citations_win(self) -> None:
         passages = (chunk(
             "a", "Brains are networks [1]. Graphs [2]. Again [4].\n"

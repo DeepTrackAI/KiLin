@@ -160,14 +160,16 @@ another list, such as the other papers of a series (`_citations.py`):
   as Word prints endnotes that stand together: "⁸⁹¹⁰" for 8, 9 and 10.
 - **Written numbers**: `Ref. 50`, `refs. 12,13`, `refs 8,19,20`, also in a
   paper that has no others.
-- **Author and year**, if the list has no printed numbers. Then the entries are
-  numbered in their order, and these forms are looked for: "(Smith 2020)",
+- **Author and year**, also if the list has numbers. Entries without one are
+  numbered in their order. These forms are looked for: "(Smith 2020)",
   "(Smith et al., 2020; Lee and Wu 2019a, b)", with "e.g.", "see" or a page
   ("2020, p. 17" or "2020: 17"), and "Smith and Lee (2020)" or "Smith et al.
   (2020a, 2021)" in a sentence, also "Smith/Lee (2020)" and "Smith and
   colleagues (2020)", all of them also in square brackets
-  (`kilin/tools/_shared/author_year.py`). This form is used if more of its
-  citations fit entries than numbers are found.
+  (`kilin/tools/_shared/author_year.py`). This form is used if it cites more
+  entries than the numbers do, or, in a list without printed numbers, more than
+  half of them: brackets can also have the numbers of equations, steps or
+  paragraphs.
 
 A citation by author and year means the entry with the same first author and
 year. A label in front of the entry says both. Otherwise, the list can print

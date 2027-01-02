@@ -604,6 +604,8 @@ def find_citations(
     rules: CitationRules,
     entries: Sequence[tuple[int, str]] = (),
     behind: Sequence[Chunk] = (),
+    *,
+    printed: bool = False,
 ) -> CitationScan:
     """Find every citation in a paper's text.
 
@@ -620,21 +622,22 @@ def find_citations(
     rules: CitationRules
         The caller's thresholds.
     entries: Sequence[tuple[int, str]], optional
-        The reference list's numbers and texts, given when the list prints
-        no numbers, so author-year citations can be resolved. Defaults to
-        none.
+        The reference list's numbers and texts, so author-year citations can
+        be resolved. Defaults to none.
     behind: Sequence[Chunk], optional
         The passages behind the list, such as the methods in some journals.
         They are searched for citations in the same style; a table or a
         supplement can have other numbers. Defaults to none.
+    printed: bool, optional
+        Whether the list prints its numbers. Defaults to False.
 
     Returns
     -------
     CitationScan
-        Author-year citations (style ``author_year``) when ``entries`` are
-        given and more author-year markers resolve than bracketed or
-        parenthesized markers are found; otherwise bracketed (or, when
-        they are more, parenthesized) markers when there are at least
+        Author-year citations (style ``author_year``) when more ``entries``
+        are cited by author and year than by number, or, in a list without
+        printed numbers, more than half of them; otherwise bracketed (or,
+        when they are more, parenthesized) markers when there are at least
         ``rules.bracket_markers_min`` of them, or any
         when there are no superscripts to look for; otherwise
         font-confirmed superscripts; otherwise written-out citations
@@ -644,41 +647,33 @@ def find_citations(
     """
 
     sentences = split_sentences(passages, min_words=1)
-    brackets = sum(len(_BRACKET.findall(s.text)) for s in sentences)
-    parentheses = sum(
-        _parenthesized(s.text, match)
-        for s in sentences
-        for match in _PARENTHESIS.finditer(s.text)
-    )
     others = split_sentences(behind, min_words=1)
-    if entries:
-        scan = _author_year(sentences, entries)
-        if len(scan.citations) > max(brackets, parentheses):
-            return _author_year(sentences, entries, others)
+    in_brackets, in_parentheses = ([
+        (sentence, match) for sentence in sentences
+        for match in pattern.finditer(sentence.text)
+        if pattern is _BRACKET or _parenthesized(sentence.text, match)
+    ] for pattern in (_BRACKET, _PARENTHESIS))
+    brackets, parentheses = len(in_brackets), len(in_parentheses)
     superscript_found = (
         _superscripts(sentences, superscripts, rules) if superscripts else []
     )
+    # A paper can also number its equations, steps or paragraphs: the style
+    # that cites more references wins, not the one with more markers.
+    works = [len({
+        number for _, match in markers
+        for number in cited_numbers(match.group("n"), rules.max_range) or ()
+        if number <= entry_count
+    }) for markers in (in_brackets, in_parentheses, superscript_found)]
+    if entries:
+        scan = _author_year(sentences, entries)
+        cited = {number for item in scan.citations for number in item.numbers}
+        if len(cited) > (
+            max(works) if printed else min(max(works[:2]), entry_count // 2)
+        ):
+            return _author_year(sentences, entries, others)
     enclosed = max(brackets, parentheses)
-    if brackets < parentheses and superscript_found:
-        # Superscript papers also number equations and steps in
-        # parentheses: the style citing more references wins.
-        cited = {
-            number
-            for sentence in sentences
-            for match in _PARENTHESIS.finditer(sentence.text)
-            if _parenthesized(sentence.text, match)
-            for number in cited_numbers(match.group("n"), rules.max_range)
-            or ()
-            if number <= entry_count
-        }
-        raised = {
-            number
-            for _, match in superscript_found
-            for number in cited_numbers(match.group("n"), rules.max_range)
-            or ()
-        }
-        if len(raised) >= len(cited):
-            enclosed = 0
+    if brackets < parentheses and superscript_found and works[2] >= works[1]:
+        enclosed = 0
     if enclosed >= rules.bracket_markers_min or (
         enclosed and not superscripts
     ):
