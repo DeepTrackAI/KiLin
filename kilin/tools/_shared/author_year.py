@@ -457,9 +457,10 @@ def normalized_name(name: str) -> str:
     -------
     str
         Its last word, without accents (also printed apart from the
-        letter, "Fu¨ rth"), apostrophes or case ("heuvel", "garcia-lopez",
-        "obrien", "furth"); a hyphen broken over lines is joined
-        ("Arganda- Carreras"). ``""`` for an empty name.
+        letter, "Fu¨ rth"), apostrophes, hyphens or case ("heuvel",
+        "garcialopez", "obrien", "furth"). A line can end at a hyphen
+        ("García- López") and put one into a name ("Mc- Lennan").
+        ``""`` for an empty name.
 
     """
 
@@ -471,7 +472,7 @@ def normalized_name(name: str) -> str:
     plain = unicodedata.normalize("NFKD", words[-1].replace("ı", "i"))
     plain = re.sub(r"[¨´`ˆ˜¸]", "", plain)
     plain = "".join(c for c in plain if not unicodedata.combining(c))
-    return re.sub(r"['’.]", "", plain).casefold()
+    return re.sub(r"['’.-]", "", plain).casefold()
 
 
 def _normalized_organization(name: str) -> str:
@@ -688,6 +689,8 @@ def _works(
 
     """
 
+    # A line can divide a name: "Heu- vel", "García- López".
+    authors = re.sub(r"-\s+", "-", re.sub(r"-\s+(?=[a-zß-ÿ])", "", authors))
     if organization:
         first = _normalized_organization(authors)
         second, count = "", 1

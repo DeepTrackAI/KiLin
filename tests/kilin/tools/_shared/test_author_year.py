@@ -82,7 +82,7 @@ class TestMarkers(unittest.TestCase):
              [("winnubst", "", 3, "2019", ""), ("ascoli", "", 3, "2007", "")]),
             ("(Oh et al., 2014; Arganda-\nCarreras et al., 2018)",
              [("oh", "", 3, "2014", ""),
-              ("arganda-carreras", "", 3, "2018", "")]),
+              ("argandacarreras", "", 3, "2018", "")]),
             ("(Tyson et al., 2020a; Fu¨rth et al., 2018)",
              [("tyson", "", 3, "2020", "a"), ("furth", "", 3, "2018", "")]),
             ("(In Tyson et al., 2020a)", [("tyson", "", 3, "2020", "a")]),
@@ -526,13 +526,13 @@ class TestEntries(unittest.TestCase):
 
     def test_normalized_name(self) -> None:
         self.assertEqual(normalized_name("van den Heuvel"), "heuvel")
-        self.assertEqual(normalized_name("García-López"), "garcia-lopez")
+        self.assertEqual(normalized_name("García-López"), "garcialopez")
         self.assertEqual(normalized_name("O’Brien"), "obrien")
         self.assertEqual(normalized_name("Fu¨rth"), "furth")
         self.assertEqual(normalized_name("Fu¨ rth"), "furth")
         self.assertEqual(normalized_name("Rı´o"), "rio")
         self.assertEqual(normalized_name("Arganda-\nCarreras"),
-                         "arganda-carreras")
+                         "argandacarreras")
         self.assertEqual(normalized_name(""), "")
 
 
@@ -562,6 +562,29 @@ class TestResolve(unittest.TestCase):
         ):
             with self.subTest(work=work):
                 self.assertEqual(resolve(work, self.keys), numbers)
+
+    def test_names_that_a_line_divides(self) -> None:
+        keys = entry_keys([
+            (1, "McAbel, R., & Brookström, M. (2019). Kites."),
+            (2, "Abel-Brook, R., Ek, L., & Falk, N. (2020). Tails."),
+            (3, "Danish Kite Society. (2018). Rules."),
+        ])
+        for text, number, cited_as in (
+            ("(Mc-\nAbel and Brook-\nström, 2019)", 1,
+             "Mc-Abel and Brookström, 2019"),
+            ("McAbel and Brookstr-\nöm (2019)", 1,
+             "McAbel and Brookström, 2019"),
+            ("(Abel-\nBrook et al., 2020)", 2, "Abel-Brook et al., 2020"),
+            ("(Ab-\nel-Brook et al., 2020)", 2, "Abel-Brook et al., 2020"),
+            ("(Dan-\nish Kite Society, 2018)", 3,
+             "Danish Kite Society, 2018"),
+        ):
+            with self.subTest(text=text):
+                (marker,) = find_markers(text)
+                self.assertEqual(marker.text, text)
+                self.assertEqual(
+                    [work.cited_as for work in marker.works], [cited_as])
+                self.assertEqual(resolve(marker.works[0], keys), (number,))
 
     def test_author_disagreements_do_not_resolve(self) -> None:
         keys = entry_keys([
