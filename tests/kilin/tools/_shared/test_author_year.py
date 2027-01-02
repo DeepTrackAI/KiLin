@@ -85,6 +85,9 @@ class TestMarkers(unittest.TestCase):
             ("(Hooke 1678; Euler, 1744)",
              [("hooke", "", 1, "1678", ""), ("euler", "", 1, "1744", "")]),
             ("(Smith n.d.)", [("smith", "", 1, "n.d.", "")]),
+            ("(Abel, 1950/2019; Brook 1990a)",
+             [("abel", "", 1, "1950/2019", ""),
+              ("brook", "", 1, "1990", "a")]),
             ("(Smith, in press)", [("smith", "", 1, "in press", "")]),
             ("(data from Wang et al., 2020)", [("wang", "", 3, "2020", "")]),
             ("(e.g. the unified atlas, Chon et al.,\n2019)",
@@ -584,7 +587,8 @@ class TestEntries(unittest.TestCase):
                      found.suffix), key,
                 )
                 self.assertEqual(found.number, 7)
-        self.assertIsNone(entry_key(1, "Smith, J. Title without a year."))
+        key = entry_key(1, "Abel, R. (1950/2019b). Kites. Sand Press.")
+        self.assertEqual((key.year, key.suffix), ("1950/2019", "b"))
 
     def test_label_in_front_of_an_entry(self) -> None:
         for label, cited in (
@@ -623,7 +627,8 @@ class TestEntries(unittest.TestCase):
                 key = entry_key(1, entry)
                 self.assertEqual((key.first, key.year + key.suffix),
                                  ("abel", year))
-        self.assertIsNone(entry_key(1, "Abel, R. Kites. Wind 3, 1999–2004."))
+        key = entry_key(1, "Abel, R. Kites. Wind 3, 1999–2004.")
+        self.assertEqual((key.first, key.year), ("abel", ""))
 
     def test_one_name_in_a_list_of_another_form(self) -> None:
         keys = entry_keys([
@@ -792,6 +797,41 @@ class TestResolve(unittest.TestCase):
         ):
             with self.subTest(work=work):
                 self.assertEqual(resolve(work, keys), ())
+
+    def test_years_of_two_editions(self) -> None:
+        """A new edition is cited by its year, by the first one, or both."""
+
+        keys = entry_keys([
+            (1, "Abel, R. (1950/2019). Kites. Sand Press."),
+            (2, "Brook, M. (2018). Sand. (Original work published 1940)"),
+            (3, "Cole, S. (1940/2017). Wind. Sand Press."),
+        ])
+        for text, found in (
+            ("(Abel 1950/2019)", (1,)), ("(Abel 2019)", (1,)),
+            ("(Abel 1950)", (1,)), ("(Brook, 1940/2018)", (2,)),
+            ("(Cole 1940/2016)", (3,)), ("(Abel 1940/2018)", ()),
+        ):
+            with self.subTest(text=text):
+                (marker,) = find_markers(text)
+                self.assertEqual(resolve(marker.works[0], keys), found)
+
+    def test_reference_without_a_year(self) -> None:
+        """A citation with any year means it, if no other reference fits."""
+
+        keys = entry_keys([
+            (1, "Abel, R., & Brook, M. Kites. https://kites.example/abel"),
+            (2, "Cole, S. Sand. https://kites.example/cole"),
+            (3, "Cole, S. (2017). Wind. Sand Press."),
+            (4, "Cole, S. Water. https://kites.example/water"),
+        ])
+        for text, found in (
+            ("(Abel and Brook 2019)", (1,)), ("(Abel and Dunn 2019)", ()),
+            ("(Cole 2017)", (3,)), ("(Cole 2018)", (2, 4)),
+        ):
+            with self.subTest(text=text):
+                (marker,) = find_markers(text)
+                self.assertEqual(resolve(marker.works[0], keys), found)
+        self.assertEqual([key.suffix for key in keys], ["", "", "", ""])
 
     def test_authors_behind_the_first_one(self) -> None:
         """The second one and their number count as far as they are known."""

@@ -162,9 +162,9 @@ def _authors(name: str) -> str:
     )
 
 
-_YEAR: Final[str] = (
-    rf"(?:(?:1[5-9]|20)\d\d[a-z]?|{_WORDS.UNDATED})"
-)
+# "2020", also with the year of the first edition: "1950/2020".
+_YEAR_NUMBER: Final[str] = r"(?:1[5-9]|20)\d\d(?:/(?:1[5-9]|20)\d\d)?"
+_YEAR: Final[str] = rf"(?:{_YEAR_NUMBER}[a-z]?|{_WORDS.UNDATED})"
 _YEARS: Final[str] = rf"{_YEAR}(?:\s*,\s*(?:{_YEAR}|[a-z]\b(?!\.)))*"
 _LOCATOR: Final[str] = (
     rf"(?:\s*[,:]\s*(?i:{_WORDS.PLACES_IN_A_WORK})\s*"
@@ -215,7 +215,7 @@ _NAME_SPLIT: Final[re.Pattern[str]] = re.compile(
     rf"|\s*,?\s+(?:{_COMMON.AND}|&)\s+"
 )
 _YEAR_ITEM: Final[re.Pattern[str]] = re.compile(
-    rf"(?P<year>(?:1[5-9]|20)\d\d|{_WORDS.UNDATED})?"
+    rf"(?P<year>{_YEAR_NUMBER}|{_WORDS.UNDATED})?"
     r"(?P<suffix>[a-z])?$"
 )
 
@@ -340,7 +340,7 @@ _DATE: Final[re.Pattern[str]] = re.compile(
     rf"(?!\s+{_COMMON.AND}\s+(?!{_YEAR}))"
 )
 _YEAR_AND_SUFFIX: Final[re.Pattern[str]] = re.compile(
-    rf"(?P<year>(?:1[5-9]|20)\d\d|{_WORDS.UNDATED})(?P<suffix>[a-z]?)",
+    rf"(?P<year>{_YEAR_NUMBER}|{_WORDS.UNDATED})(?P<suffix>[a-z]?)",
     re.I,
 )
 # Otherwise the last year in the entry. In a number, a range or an address it
@@ -1160,9 +1160,7 @@ def entry_key(number: int, entry: str, form: str = "") -> EntryKey | None:
     year, suffix = head.year, head.suffix
     if not year:
         dates = _ENTRY_YEAR.findall(_OTHER_DATES.sub(" ", entry))
-        if not dates:
-            return None
-        year, suffix = _year(dates[-1])
+        year, suffix = _year(dates[-1]) if dates else ("", "")
     first = (
         _normalized_organization(head.names[0])
         if head.form == "group" and (
@@ -1202,8 +1200,9 @@ def entry_keys(entries: Sequence[tuple[int, str]]) -> list[EntryKey]:
     groups: dict[tuple[str, int | None, str], list[int]] = defaultdict(list)
     for index, key in enumerate(keys):
         groups[(key.first, key.authors, key.year)].append(index)
-    for indexes in groups.values():
-        if len(indexes) > 1 and not any(keys[i].suffix for i in indexes):
+    for (_, _, year), indexes in groups.items():
+        if year and len(indexes) > 1 and not any(
+                keys[i].suffix for i in indexes):
             for letter, index in zip("abcdefghijklmnopqrstuvwxyz", indexes):
                 keys[index] = replace(keys[index], suffix=letter)
     return keys
@@ -1222,21 +1221,25 @@ def resolve(work: CitedWork, keys: Sequence[EntryKey]) -> tuple[int, ...]:
     Returns
     -------
     tuple[int, ...]
-        The numbers of entries with the same first author, year and
-        suffix (when printed). Known author counts and second authors
-        must agree; unknown author counts remain possible candidates.
-        Empty when no entry is compatible with the citation.
+        The numbers of entries with the same first author, year (one of
+        two, as in "1950/2020") and suffix (when printed), or of those
+        without a year. Known author counts and second authors must agree;
+        unknown author counts remain possible candidates. Empty when no
+        entry is compatible with the citation.
 
     """
 
-    found = [
-        key for key in keys
-        if _same_author(work, key) and key.year == work.year
-        and (not work.suffix or key.suffix == work.suffix)
+    same = [
+        key for key in keys if _same_author(work, key)
         and (None in (key.authors, work.authors)
              or key.authors == work.authors)
         and (not work.second or not key.second or key.second == work.second)
     ]
+    years = set(work.year.split("/"))
+    found = [
+        key for key in same if years.intersection(key.year.split("/"))
+        and (not work.suffix or key.suffix == work.suffix)
+    ] or [key for key in same if not key.year]
     return tuple(key.number for key in found)
 
 
