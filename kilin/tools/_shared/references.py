@@ -123,7 +123,7 @@ from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from functools import lru_cache, partial
-from itertools import accumulate, takewhile
+from itertools import accumulate, chain, product, takewhile
 from pathlib import Path
 import re
 from typing import Final
@@ -3001,12 +3001,16 @@ def _in_columns(lines: list[_PrintedLine]) -> list[_PrintedLine]:
     edges = _columns(lines)
     if not edges:
         return lines
+    columns = [[
+        line for line in lines
+        if sum(line.left >= edge for edge in edges) == column
+    ] for column in range(len(edges) + 1)]
+    top = _list_top(columns)
     ordered: list[_PrintedLine] = []
-    for column in range(len(edges) + 1):
+    for below, column in product((False, True), columns):
         level: list[_PrintedLine] = []
         for line in sorted((
-            line for line in lines
-            if sum(line.left >= edge for edge in edges) == column
+            line for line in column if (line.bottom < top) == below
         ), key=lambda line: -line.top):
             if level and (line.bottom + line.top) / 2 < level[0].bottom:
                 ordered += sorted(level, key=lambda line: line.left)
@@ -3014,6 +3018,38 @@ def _in_columns(lines: list[_PrintedLine]) -> list[_PrintedLine]:
             level.append(line)
         ordered += sorted(level, key=lambda line: line.left)
     return ordered
+
+
+def _list_top(columns: Sequence[Sequence[_PrintedLine]]) -> float:
+    """Return the height at which a list begins in all columns of a page.
+
+    Parameters
+    ----------
+    columns: Sequence[Sequence[_PrintedLine]]
+        The lines of each column.
+
+    Returns
+    -------
+    float
+        The top of a heading such as "References" with a free space above
+        it that goes through all columns: the text ends above it in each of
+        them, and the list goes on below it. 0 if there is none.
+
+    """
+
+    for heading in chain.from_iterable(columns):
+        if not any(words.fullmatch("".join(heading.pieces))
+                   for words in _HEADINGS):
+            continue
+        above = [[line.bottom for line in column
+                  if line.bottom >= heading.top] for column in columns]
+        below = [[line.top for line in column
+                  if line.bottom < heading.top] for column in columns]
+        if all(above) and all(below) and (
+                min(map(min, above)) - max(map(max, below))
+                >= heading.top - heading.bottom):
+            return heading.top
+    return 0
 
 
 def _columns(lines: Sequence[_PrintedLine]) -> list[float]:

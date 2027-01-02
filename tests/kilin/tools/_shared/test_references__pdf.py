@@ -130,6 +130,42 @@ class TestPdfText(unittest.TestCase):
                         pdf_text(make_pdf(page)).split("\n"),
                         [line[2] for line in (*above, *lines)])
 
+    def test_list_below_a_text_in_columns(self) -> None:
+        """A journal can end the text in both columns above the list."""
+
+        left, right = 72, 322
+        names = ("Ahl", "Berg", "Cho", "Dahl", "Eck", "Fors", "Gill", "Hald")
+        works = [f"{name} A. Tides and bells at a harbour." for name in names]
+        text = [(left, 700, "The harbour master counts the tides,"),
+                (left, 688, "and the boats that wait for them."),
+                (right, 700, "He thanks the office for its bells,"),
+                (right, 688, "and the town for its fog.")]
+        for heading, place, top, divided in (
+            ("References", left, 650, True), ("Literature", left, 650, True),
+            # A heading of the text; too little space; a line beside it, as
+            # in most papers; nothing above it in the other column.
+            ("Our old bells", left, 650, False),
+            ("References", left, 672, False),
+            ("References", left, 640, False),
+            ("References", right, 650, False),
+        ):
+            above = text if place == left else text[:2]
+            other = top if divided or top == 672 else top + 16
+            page = [*above, (place, top, heading),
+                    *((left, top - 14 - 12 * row, work)
+                      for row, work in enumerate(works[:4])),
+                    *((right, (other if place == left else top - 14)
+                       - 12 * row, work)
+                      for row, work in enumerate(works[4:]))]
+            by_column = [line[2] for column in (left, right)
+                         for line in page if line[0] == column]
+            by_part = [line[2] for line in page]
+            with self.subTest(heading=heading, place=place, top=top):
+                lines = pdf_text(make_pdf(Page(sorted(
+                    page, key=lambda line: (-line[1], line[0])
+                )))).split("\n")
+                self.assertEqual(lines, by_part if divided else by_column)
+
     def test_numbers_beside_their_references(self) -> None:
         """Put a number in front of the line that stands at its height."""
 

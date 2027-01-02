@@ -100,12 +100,14 @@ their own limits. They copy the entries of the paper and invent nothing.
   indexed passages share are read once.
 - **PDF.** The columns can be mixed in the extracted text, so pages with two or
   three columns of the same width are read again column by column, and a number
-  that is printed beside a reference comes in front of it. A page is used in
-  this way only if it has the same lines, in any order. The text by columns
-  counts if more of its references have a date, a usual length and the next
-  number, or end as references do. The lines of the list are then taken out of
-  the text that cites it. Pages from text recognition keep their order, and a
-  page that is not indexed adds nothing. In doubt, the indexed text counts.
+  that is printed beside a reference comes in front of it. If the text ends in
+  all columns above the heading of the list, it is read before the list. A page
+  is used in this way only if it has the same lines, in any order. The text by
+  columns counts if more of its references have a date, a usual length and the
+  next number, or end as references do. The lines of the list are then taken
+  out of the text that cites it. Pages from text recognition keep their order,
+  and a page that is not indexed adds nothing. In doubt, the indexed text
+  counts.
 
 If the text of the paper cannot be separated safely from an earlier list, it is
 not used, and the answer says that citations and claims could not be checked.
