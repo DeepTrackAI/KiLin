@@ -251,6 +251,14 @@ class TestBeginnings(unittest.TestCase):
         self.assertEqual([entry[:5] for entry in _entries(text)],
                          ["Abel,", "Brook", "Young", "Zorn,"])
 
+    def test_end_that_is_broken_over_two_lines(self) -> None:
+        # One author begins a reference only behind the end of another one.
+        works = ["Young Z. Tails. Wind Lett. 2018;7: 12–19.",
+                 "Abel R. Kites in spring. J Wind 2019;3(2): 45–67.",
+                 "Hill A. Lines of silk. J Wind 2016;5: 8–9."]
+        self.assertEqual(
+            _entries("\n".join(works).replace(": ", ":\n")), works)
+
     def test_numbers_that_are_no_year(self) -> None:
         text = (
             "Abel RT. Kites in spring. J Wind 3, 1999–2004. In:\n"

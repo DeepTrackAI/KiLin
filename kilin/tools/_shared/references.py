@@ -1534,7 +1534,8 @@ def _parse_entries(
                 name = head.names[0] if head else text
         else:
             entries[-1][1].append(text)
-        complete = comment or _ends_entry(text)
+        complete = comment or _ends_entry(" ".join(
+            [text] if begins else entries[-1][1]))
 
     # Short fragments are dropped before lone numbers are paired, so they
     # cannot take a number. On a page, they are parts of its print.
@@ -1706,7 +1707,7 @@ def _begins(
     """
 
     text, last = " ".join(entry), entry[-1]
-    ends, finished = _ends_entry(last), bool(_LINE_END.search(last))
+    ends, finished = _ends_entry(text), bool(_LINE_END.search(last))
     dated = has_date(text)
     if head is None and line[:1] in _QUOTES and not only_head(text):
         return dated and finished
@@ -1880,13 +1881,14 @@ def _in_order(before: str, name: str) -> bool:
         min(first) <= max(last))
 
 
-def _ends_entry(line: str) -> bool:
-    """Return whether a line ends as entries do, and no address goes on.
+def _ends_entry(text: str) -> bool:
+    """Return whether a text ends as entries do, and no address goes on.
 
     Parameters
     ----------
-    line: str
-        A line of a list.
+    text: str
+        A line of a list, or an entry as far as it goes. Its end can be
+        broken over two lines: "2021;144:" / "863–74.".
 
     Returns
     -------
@@ -1895,7 +1897,7 @@ def _ends_entry(line: str) -> bool:
 
     """
 
-    return bool(_ENTRY_END.search(line)) and not _BROKEN_URL.search(line)
+    return bool(_ENTRY_END.search(text)) and not _BROKEN_URL.search(text)
 
 
 def _dated_authors(text: str) -> bool:

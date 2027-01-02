@@ -710,6 +710,20 @@ class TestReferenceEntries(unittest.TestCase):
              (4, False, "Gray")],
         )
 
+    def test_end_that_is_broken_over_two_lines(self) -> None:
+        # Otherwise the second reference takes the third one with it, and its
+        # number goes to the fourth.
+        names = ("Abel", "Brook", "Cole", "Dunn", "Ek")
+        text = "References\n" + "".join(
+            f"{number}.\n{name} R. Kites of the north and their strings. J "
+            f"Wind 201{number};{number}: {number}0–{number}9.\n"
+            for number, name in enumerate(names, start=1)
+        ).replace("2: 20–29.", "2:\n20–29.")
+        self.assertEqual(
+            [(entry.number, entry.text.split()[0]) for entry in
+             numbered_reference_entries((chunk("a", text),), LAYOUT)],
+            list(enumerate(names, start=1)))
+
     def test_numbers_inside_an_entry_start_no_entry(self) -> None:
         # A page range wrapped after its dash ("919–\n927.") looks like an
         # entry number but does not follow the previous one.
