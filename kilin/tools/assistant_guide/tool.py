@@ -8,10 +8,11 @@ project's own files and topics, and they change from one answer to the
 next. Every answer ends with how to add and remove files, and a question
 about files, such as "how to drag files", gets only what sources are and
 these steps. A project without sources is told how to add its files
-first, followed by the project type's fixed suggestions. No model writes
-the answer. Only the suggestions can need one request to the router model,
-when the project has none that are up to date; a question about files needs
-none. The seed of the turn decides which examples an answer shows.
+first, and to ask again once they are indexed, followed by the project
+type's fixed suggestions. No model writes the answer. Only the suggestions
+can need one request to the router model, when the project has none that are
+up to date; a question about files needs none. The seed of the turn decides
+which examples an answer shows.
 
 Key Features
 ------------
@@ -173,10 +174,12 @@ def run(
             "",
             *_WORDS.FILE_STEPS,
         ]
-        fixed = _other_requests(context.fixed_suggestions, request.question)
+        if not has_sources:
+            lines += ["", _WORDS.NOW_ASK]
+        fixed = context.fixed_suggestions[: settings.max_listed]
         if fixed:
             lines += ["", _WORDS.WITHOUT_SOURCES, ""]
-            lines += [f"- {text}" for text in fixed[: settings.max_listed]]
+            lines += [f"- {text}" for text in fixed]
 
     summary: dict[str, object] = {
         "name": "assistant_guide",
@@ -299,32 +302,6 @@ def _one_per_intent(
     return [
         (intent, rng.choice(questions))
         for intent, questions in by_intent.items()
-    ]
-
-
-def _other_requests(fixed: Sequence[str], question: str) -> list[str]:
-    """Return the fixed suggestions other than the question being answered.
-
-    Parameters
-    ----------
-    fixed: Sequence[str]
-        The project type's fixed suggestions.
-    question: str
-        The user's question, such as "What can you do for me?".
-
-    Returns
-    -------
-    list[str]
-        The suggestions in order, without the one that is the question,
-        ignoring case and the final punctuation.
-
-    """
-
-    asked = question.strip().rstrip("?!. ").casefold()
-    return [
-        text
-        for text in fixed
-        if text.strip().rstrip("?!. ").casefold() != asked
     ]
 
 

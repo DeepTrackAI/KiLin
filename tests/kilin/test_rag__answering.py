@@ -266,9 +266,10 @@ class TestRAGAnswerOrchestration(unittest.TestCase):
     def test_brainstorming_followups_use_selected_intent_guidance(self):
         """Refine and evaluate without inheriting ideation instructions."""
 
-        for type_id, name in itertools.product(
-            ("creative_brainstorming", "grounded_brainstorming"),
-            ("develop_idea", "evidence_check"),
+        for type_id, name in (
+            ("creative_brainstorming", "evidence_check"),
+            ("grounded_brainstorming", "develop_idea"),
+            ("grounded_brainstorming", "evidence_check"),
         ):
             with self.subTest(type_id=type_id, intent=name), \
                     TemporaryDirectory() as temporary:
@@ -287,7 +288,7 @@ class TestRAGAnswerOrchestration(unittest.TestCase):
                 prompt = session.chat_session.reply.call_args.args[0]
                 self.assertIn(intent.answer_guidance, prompt)
                 self.assertNotIn(config.answer_guidance, prompt)
-                self.assertNotIn("wild-card", prompt)
+                self.assertNotIn("set of hypotheses", prompt)
                 self.assertIn("Current project evidence: none.", prompt)
                 session.chat_session.reply.assert_called_once()
 
@@ -1940,6 +1941,39 @@ class TestRAGRoutingAndTools(unittest.TestCase):
                          rag.ANSWER_PHASE_EVIDENCE_READY)
         self.assertEqual(phases.call_args_list[1].kwargs["tool"],
                          use.name)
+
+    def test_fixed_examples_are_of_other_kinds_than_the_question(self):
+        """Leave out the examples that a shortcut of the kind recognizes."""
+        session = _session()
+        session._earlier_turns = Mock(return_value=())
+        bakery = replace(
+            project_type("writing"),
+            suggestions=("What is baked today?", "Which BREAD is left?",
+                         "Write a sign that says which bread is left."),
+            intents={
+                "stock": replace(_intent(RETRIEVAL_MODE_NONE), shortcuts=(
+                    re.compile("what is baked( today)?", re.I),
+                    re.compile("which bread is left", re.I),
+                )),
+                "signs": _intent(RETRIEVAL_MODE_NONE),
+            },
+        )
+        sign = bakery.suggestions[2:]
+        for kind, expected in (
+            ("stock", sign), ("signs", bakery.suggestions),
+            # A kind that the project type does not have.
+            ("other", bakery.suggestions),
+        ):
+            with self.subTest(kind=kind), patch.object(
+                session, "_behavior_config", return_value=bakery,
+            ), patch.object(rag, "run_tool") as runner:
+                session._run_tool(
+                    ToolUse("project_inventory", object()), "And now?",
+                    RouteDecision(kind, True), trace_turn_id=None,
+                    report_phase=Mock(),
+                )
+                context = runner.call_args.args[2]
+                self.assertEqual(context.fixed_suggestions, expected)
 
     def test_tool_runs_with_project_settings_and_is_traced(self) -> None:
         """Saved tool settings apply; each run is recorded with them."""

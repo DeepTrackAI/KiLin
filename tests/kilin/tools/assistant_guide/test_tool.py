@@ -154,26 +154,44 @@ class TestAssistantGuide(unittest.TestCase):
 
         answer = _answer(_context(lambda: SUGGESTIONS), max_listed=1)
         self.assertEqual(answer.count("- **"), 1)
+        fixed = ("Summarize …", "Compare …")
+        answer = _answer(_context(lambda: [], fixed), max_listed=1)
+        self.assertEqual(answer.count("\n- "), 1)
 
     def test_empty_project_falls_back_to_fixed_suggestions(self) -> None:
         """Explain how to add sources and show the type's fixed ones."""
 
-        fixed = ("What can you do for me?", "Summarize …", "Compare …")
+        fixed = ("Summarize …", "Compare …")
         answer = _answer(_context(lambda: [], fixed))
         self.assertIn("no sources yet", answer)
         self.assertIn("**sources** in the Workspace panel", answer)
         self.assertIn("**Attach file**", answer)
-        self.assertIn("- Summarize …", answer)
-        # The question being answered is not listed as an example.
-        self.assertNotIn("- What can you do for me?", answer)
+        self.assertIn("- Summarize …\n- Compare …", answer)
         answer = _answer(_context(None))
         self.assertIn("no sources yet", answer)
         self.assertNotIn("- ", answer)
 
+    def test_empty_project_says_when_examples_of_its_own_come(self) -> None:
+        """Say what the files will bring, also without any fixed one."""
+
+        later = 'Once they are indexed, ask "What can you do for me?"'
+        fixed = ("Summarize …",)
+        answer = _answer(_context(lambda: [], fixed))
+        self.assertLess(answer.index("**Delete**"), answer.index(later))
+        self.assertLess(answer.index(later), answer.index("- Summarize …"))
+        self.assertIn(later, _answer(_context(None)))
+        # With sources, there is nothing to wait for.
+        for suggestions in ([], SUGGESTIONS):
+            with self.subTest(suggestions=len(suggestions)):
+                self.assertNotIn(later, _answer(_context(
+                    lambda listed=suggestions: listed, fixed,
+                    files=("a.pdf",),
+                )))
+
     def test_sources_without_examples_are_not_called_empty(self) -> None:
         """Read inventory independently of generated question templates."""
 
-        fixed = ("What can you do for me?", "Summarize my sources.")
+        fixed = ("Summarize my sources.",)
         for context in (
             _context(lambda: [], fixed, files=("paper.pdf",)),
             _context(lambda: [], fixed, chunks=(object(),)),

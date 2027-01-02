@@ -18,9 +18,10 @@ own files and topics, and ready to send.
   papers?", gets only what sources are and these steps, without examples. "How
   can you help me to review a paper?" names a file too, but it asks for the
   examples.
-- A project without sources is told how to add files first, and then gets the
-  fixed suggestions of its type. A project with sources but without usable
-  examples gets the fixed suggestions too, and is not called empty.
+- A project without sources is told how to add files first, and to ask again once
+  they are indexed, to see examples about them. Then it gets the fixed suggestions
+  of its type. A project with sources but without usable examples gets the fixed
+  suggestions too, and is not called empty.
 
 No model writes the answer. When the project has no suggestions that are up to
 date, making them can take one request to the router model. A question about

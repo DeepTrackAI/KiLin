@@ -81,7 +81,7 @@ ABOUT_SOURCES: Final[str] = (
     "copy them into this project and index them so I can search them; "
     "your original files are not changed. To add files:"
 )
-# Behind the steps, for such a question.
+# Behind the steps, for such a question and in a project without sources.
 NOW_ASK: Final[str] = (
     'Once they are indexed, ask "What can you do for me?" to see example '
     "questions about your own files."

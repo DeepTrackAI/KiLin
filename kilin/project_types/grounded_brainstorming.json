@@ -284,7 +284,9 @@
   ],
   "suggestions": [
     "What can you do for me?",
-    "How do I add my files?"
+    "How do I add my files?",
+    "Propose three hypotheses about why we yawn, and an experiment that could tell them apart.",
+    "Challenge the assumption that we sleep to save energy."
   ],
   "suggestion_templates": {
     "research_context": "Summarize what the sources say about {topic} and what is still unresolved.",

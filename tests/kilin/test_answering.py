@@ -750,6 +750,24 @@ class TestRouting(unittest.TestCase):
                         config.intents[expected].retrieval_mode, "search",
                     )
 
+    def test_reviewing_examples_reach_the_editing_of_comments(self) -> None:
+        """Do what the example of an empty project says, not the help page.
+
+        The router often takes a request to edit a comment for a question
+        about KíLín, so the words of the example have to decide.
+        """
+
+        config = project_type("reviewing")
+        reply = json.dumps({"intent": "assistant_help", "standalone": True})
+        for question in config.suggestions[2:]:
+            with self.subTest(question=question):
+                with patch.object(answering, "side_reply",
+                                  return_value=reply):
+                    decision = answering.route_question(
+                        object(), config, [], question
+                    )
+                self.assertEqual(decision.intent, "review_writing")
+
     def test_code_routing_cues_preserve_listing_and_generation(
         self,
     ) -> None:

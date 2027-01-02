@@ -339,7 +339,8 @@
   ],
   "suggestions": [
     "What can you do for me?",
-    "How do I add my files?"
+    "How do I add my files?",
+    "Organize these notes into one paragraph: few samples; no error bars; the method is described clearly."
   ],
   "suggestion_templates": {
     "question_answering": "What are the stated objectives of {file}?",

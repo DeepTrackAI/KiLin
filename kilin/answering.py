@@ -1517,6 +1517,27 @@ def _shortcut_text(question: str) -> str:
     return re.sub(r"[\s!?.,]+$", "", question.strip())
 
 
+def _has_shortcut(intent: Intent, message: str) -> bool:
+    """Tell whether a shortcut of an intent recognizes a message.
+
+    Parameters
+    ----------
+    intent: Intent
+        An intent of a project type.
+    message: str
+        Message of the user.
+
+    Returns
+    -------
+    bool
+        True if a shortcut matches all of it but the signs at its end.
+
+    """
+
+    text = _shortcut_text(message)
+    return any(pattern.fullmatch(text) for pattern in intent.shortcuts)
+
+
 def _recognized_by_intent(project: ProjectType, question: str) -> bool:
     """Tell whether a project type recognizes a message by its wording.
 
@@ -1534,9 +1555,8 @@ def _recognized_by_intent(project: ProjectType, question: str) -> bool:
 
     """
 
-    message = _shortcut_text(question)
     return any(
-        any(pattern.fullmatch(message) for pattern in intent.shortcuts)
+        _has_shortcut(intent, question)
         or any(pattern.search(question) for pattern in intent.cues)
         for intent in project.intents.values()
     )

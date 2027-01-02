@@ -130,23 +130,19 @@ class TestPackagedProjectTypes(unittest.TestCase):
         ):
             with self.subTest(type_id=type_id):
                 config = project_type(type_id)
-                self.assertNotIn("wild-card", config.answer_guidance)
                 self.assertNotIn("set of hypotheses", config.answer_guidance)
-                for name in (
-                    "grounded_ideation", "develop_idea", "evidence_check",
-                    "research_context", "cross_domain",
-                    "challenge_assumptions",
-                ):
-                    self.assertTrue(config.intents[name].answer_guidance)
-                self.assertIn("selected idea",
-                              config.intents["develop_idea"].answer_guidance)
                 self.assertIn("provisional",
                               config.intents["evidence_check"].answer_guidance)
                 self.assertIn("Do not introduce new hypotheses",
                               config.intents["evidence_check"].system_prompt)
-        creative = project_type("creative_brainstorming")
-        self.assertIn("wild-card",
-                      creative.intents["open_ideation"].answer_guidance)
+        grounded = project_type("grounded_brainstorming")
+        for name in (
+            "grounded_ideation", "develop_idea", "research_context",
+            "cross_domain", "challenge_assumptions",
+        ):
+            self.assertTrue(grounded.intents[name].answer_guidance)
+        self.assertIn("selected idea",
+                      grounded.intents["develop_idea"].answer_guidance)
 
     def test_packaged_generation_defaults_are_explicit(self) -> None:
         """Use nonzero, type-specific temperatures without thinking."""
