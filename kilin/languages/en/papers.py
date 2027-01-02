@@ -34,7 +34,8 @@ __all__ = [
     "LITERATURE_HEADING", "MONTHS", "NAMED_HEADING",
     "NOTES_AFTER_REFERENCES", "NOT_NAMES", "OF", "ORGANIZATION_LINKS",
     "ORGANIZATION_SMALL_WORDS", "ORGANIZATION_WORDS", "PAGE_NUMBER",
-    "PLACEHOLDER_TITLE", "PLACES_IN_A_WORK", "REFERENCES_HEADING",
+    "PARTS_AFTER_REFERENCES", "PLACEHOLDER_TITLE", "PLACES_IN_A_WORK",
+    "REFERENCES_HEADING",
     "SPACED_WORDS", "TABLE_CAPTION", "TABLE_CAPTION_WITHOUT_TITLE", "THE",
     "UNDATED",
 ]
@@ -145,6 +146,16 @@ NOTES_AFTER_REFERENCES: Final[tuple[str, ...]] = (
     "supplemental method", "supplemental result", "supplementary discussion",
     "supplementary information", "supplementary method",
     "supplementary result", "supporting information",
+)
+# Headings of what a draft has behind its references. Titles have these words
+# too, so each stands alone on its line.
+PARTS_AFTER_REFERENCES: Final[tuple[str, ...]] = (
+    "appendices", "captions", "figure captions", "figure legends", "figures",
+    "figures and tables", "legends", "list of figures", "list of tables",
+    "supplemental figures", "supplemental material", "supplemental materials",
+    "supplemental tables", "supplementary figures", "supplementary material",
+    "supplementary materials", "supplementary tables", "table captions",
+    "table legends", "tables", "tables and figures",
 )
 # A table or figure caption after the list ("Table 1. ...", "Fig. 2 |",
 # "Supplementary Figure S3:"), where the list ends: its rows and legend

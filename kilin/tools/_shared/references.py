@@ -175,6 +175,7 @@ _ENDS: Final[tuple[re.Pattern[str], ...]] = (
             (_PAPERS.AFTER_REFERENCES,
              r")\s*(?::|$|(?-i:\s+[A-Z\d](?:[a-z]|\b)))"),
             (_PAPERS.NOTES_AFTER_REFERENCES, r")(?!-)"),
+            (_PAPERS.PARTS_AFTER_REFERENCES, r")\s*:?\s*$"),
         )
     )
 )

@@ -39,11 +39,11 @@ their own limits. They copy the entries of the paper and invent nothing.
   Notes", "8. References" or "Bibliography", also if a journal prints it with
   space between the letters. "Literature" counts if the text has none of the
   others. A heading in the table of contents begins no list. It ends at the
-  next heading (acknowledgements, supplementary information, another list), at
-  the note of a publisher, at the caption of a table or figure, or where the
-  numbers start again at 1. If the last entry of a page is longer than any
-  reference, it ends where a reference can end: an appendix or the lives of the
-  authors can follow without a known heading.
+  next heading (acknowledgements, supplementary information, another list, or
+  "Figure legends" in a draft), at the note of a publisher, at the caption of a
+  table or figure, or where the numbers start again at 1. If the last entry of
+  a page is longer than any reference, it ends where a reference can end: an
+  appendix or the lives of the authors can follow without a known heading.
 - **Numbers.** In a numbered list, each entry begins with the next number:
   `[3]`, `3.`, `3)`, `(3)`, or `3` alone, also a raised one, with or without a
   space in front of a name ("110.Smith"). A number or label that stands alone

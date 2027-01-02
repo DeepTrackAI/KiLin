@@ -938,12 +938,32 @@ class TestReferenceEntries(unittest.TestCase):
                 self.assertEqual(
                     reference_entries((chunk("a", text),), LAYOUT), works)
 
+    def test_parts_of_a_draft_behind_the_list(self) -> None:
+        """Tables and legends stand behind the references of a manuscript."""
+
+        works = ["Abel, R. (2019). Kites of the north. J. Wind, 1, 2–3.",
+                 "Brook, M. (2020). The book of kites. J. Wind, 4, 5–6."]
+        for heading in ("Tables", "FIGURES", "Figure legends", "Legends",
+                        "Tables and Figures", "List of figures:",
+                        "Supplementary Materials", "Table captions"):
+            for page, gap in ((pdf_page, "\n"),
+                              (lambda text: chunk("a", text), "\n\n")):
+                text = gap.join(("References", *works, heading,
+                                 "The kites that the office has counted"))
+                with self.subTest(heading=heading, gap=gap):
+                    (found,) = reference_lists((page(text),), LAYOUT)
+                    self.assertEqual(
+                        [entry.text for entry in found.entries], works)
+                    self.assertEqual(found.left_out, ())
+
     def test_words_of_a_heading_in_a_title(self) -> None:
         for title in ("funding of kites", "Funding of kites", "appendix of",
                       "Conflict of interest in the office of the beach",
                       "open access this article has", "Methods", "Open Access",
                       "supporting information of a kite",
-                      "Supplementary information-based kites"):
+                      "Supplementary information-based kites",
+                      "Tables for the office", "tables", "Legends of kites",
+                      "Figures Old and New", "Supplementary material is"):
             text = (f"Abel, R. All kites of the north, and their\n{title}\n"
                     "J. Wind 1, 2–3 (2019).\n")
             with self.subTest(title=title):
