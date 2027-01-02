@@ -447,6 +447,30 @@ class TestSuperscripts(unittest.TestCase):
         scan = find_citations(passages, 70, {"59": ("mulation",)}, RULES)
         self.assertEqual([c.numbers for c in scan.citations], [(59,)])
 
+    def test_marker_first_on_a_line_at_the_end_of_a_sentence(self) -> None:
+        # The PDF tells which digits they are by the text behind them, which
+        # is the next sentence here.
+        text = ("Stress led to protein accumulation{}. The plants of both "
+                "groups grew on.\n")
+        for text, superscripts, cited in (
+            (text.format("59–\n61"),
+             {"59": ("mulation",), "61": ("^.theplan",)}, [(59, 60, 61)]),
+            (text.format("\n45,46"), {"4546": ("^.theplan",)}, [(45, 46)]),
+            (text.format("\n45,46"), {"4546": ("^.bothcel",)}, []),
+            # Behind a unit that has a raised sign of its own.
+            ("The limit is 20 mg ml⁻¹\n45,46 in plants.\n",
+             {"4546": ("^inplants",)}, [(45, 46)]),
+            ("An area of 20 m²\n45,46 in plants.\n",
+             {"4546": ("^inplants",)}, [(45, 46)]),
+            ("A cube of 20 mm\n45,46 in plants.\n",
+             {"4546": ("^inplants",)}, []),
+        ):
+            with self.subTest(text=text, superscripts=superscripts):
+                scan = find_citations(
+                    (chunk("a", text),), 70, superscripts, RULES)
+                self.assertEqual(
+                    [citation.numbers for citation in scan.citations], cited)
+
     def test_sentence_broken_by_a_page_number(self) -> None:
         # The page number "13" sits between the halves of the sentence,
         # and the marker is printed first on the new page.

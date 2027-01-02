@@ -173,8 +173,11 @@ _SPLIT: Final[re.Pattern[str]] = re.compile(
 # The first part of a broken marker, matched where it starts.
 _HEAD: Final[re.Pattern[str]] = re.compile(r"(?P<n>\d{1,3}(?:[,–-]\d{1,3})*)")
 # A word of letters right before a superscript printed first on its PDF
-# line ("accumulation 45,46" with the line break before "45").
-_WORD_END: Final[re.Pattern[str]] = re.compile(r"[^\W\d_]{3,}[.,;:]?\s*$")
+# line ("accumulation 45,46" with the line break before "45"), or a unit that
+# ends with a raised number of its own ("20 mg ml⁻¹").
+_WORD_END: Final[re.Pattern[str]] = re.compile(
+    r"(?:[^\W\d_]{3,}|[^\W\d_]⁻?[¹²³])[.,;:]?\s*$"
+)
 # A citation written out: "with Ref. 50", "see refs. 12,13", "Refs. 4–6",
 # or Nature's "refs 8,19,20" without a full stop. Unambiguous in any style,
 # so it needs no confirmation from the PDF.
@@ -720,15 +723,14 @@ def _superscripts(
     """
 
     found: list[tuple[Sentence, re.Match[str]]] = []
-    previous = ""
-    for sentence in sentences:
+    for sentence, after in zip(sentences, [*sentences[1:], None]):
+        following = after.text if after else ""
         written = list(_REF_WORD.finditer(sentence.text))
         # A row of a table is made of names and numbers.
         if sentence.header is None and (
             _byline(sentence.text, rules) or _equation(sentence.text)
         ):
             found.extend((sentence, match) for match in written)
-            previous = sentence.text
             continue
         taken = {match.start("n") for match in written}
         # A marker broken over two lines comes first, so its parts are not
@@ -737,7 +739,7 @@ def _superscripts(
             match for match in _SPLIT.finditer(sentence.text)
             if match.start("n") not in taken
             and _confirmed_split(
-                sentence.text, match, superscripts, rules, previous
+                sentence.text, match, superscripts, rules, following
             )
         ]
         spans = [(match.start("n"), match.end("n")) for match in split]
@@ -755,14 +757,13 @@ def _superscripts(
                         for first, last in spans
                     )
                     and _confirmed(
-                        sentence.text, match, superscripts, rules, previous
+                        sentence.text, match, superscripts, rules, following
                     )
                 ),
             ),
             key=lambda match: match.start("n"),
         )
         found.extend((sentence, match) for match in matches)
-        previous = sentence.text
     return found
 
 
@@ -771,7 +772,7 @@ def _confirmed(
     match: re.Match[str],
     superscripts: Superscripts,
     rules: CitationRules,
-    previous: str = "",
+    following: str = "",
 ) -> bool:
     """Return whether a text candidate is a superscript citation.
 
@@ -785,9 +786,9 @@ def _confirmed(
         The PDF's superscripts.
     rules: CitationRules
         For ``unit_words`` and ``signature_characters``.
-    previous: str, optional
-        The sentence before, whose end completes a short context (a
-        sentence split at "Fig." leaves "5A)51,52."). Defaults to ``""``.
+    following: str, optional
+        The next sentence, for a number at the end of this one. Defaults to
+        ``""``.
 
     Returns
     -------
@@ -825,7 +826,7 @@ def _confirmed(
     ):
         return False
 
-    context = _flat(f"{previous} {before}")[-rules.signature_characters:]
+    context = _flat(before)[-rules.signature_characters:]
     digits = re.sub(r"\D", "", match.group("n"))
     printed = superscripts.get(digits, ())
     if len(context) >= _CONTEXT_MIN and any(
@@ -838,7 +839,7 @@ def _confirmed(
     # the digits have no context before them there: the text after them
     # must agree, and a word must come before them in the sentence.
     return bool(_WORD_END.search(before)) and _at_line_start(
-        text, match.end("n"), printed, rules
+        f"{text} {following}", match.end("n"), printed, rules
     )
 
 
@@ -847,7 +848,7 @@ def _confirmed_split(
     match: re.Match[str],
     superscripts: Superscripts,
     rules: CitationRules,
-    previous: str = "",
+    following: str = "",
 ) -> bool:
     """Return whether a marker broken over two lines is a citation.
 
@@ -861,8 +862,8 @@ def _confirmed_split(
         The PDF's superscripts.
     rules: CitationRules
         As for ``_confirmed``.
-    previous: str, optional
-        The sentence before. Defaults to ``""``.
+    following: str, optional
+        The next sentence. Defaults to ``""``.
 
     Returns
     -------
@@ -874,13 +875,12 @@ def _confirmed_split(
     """
 
     head = _HEAD.match(text, match.start("n"))
-    if head is None or not _confirmed(
-        text, head, superscripts, rules, previous
-    ):
+    if head is None or not _confirmed(text, head, superscripts, rules):
         return False
     tail = re.sub(r"\D", "", match.group("tail"))
     return _at_line_start(
-        text, match.end("n"), superscripts.get(tail, ()), rules
+        f"{text} {following}", match.end("n"), superscripts.get(tail, ()),
+        rules,
     )
 
 
