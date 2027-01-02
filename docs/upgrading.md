@@ -23,23 +23,43 @@ stay valid, and your chats open as before.
 
 ### What is read again
 
-KíLín reads your PDFs again, because it reads them better now: letters that a font
-joins, such as the "fi" in "significant"; text that is printed sideways; and what
-a publisher prints around a paper. Then it embeds their passages again, in projects
-of every type. This happens once, when you open a project, and without a download.
+KíLín reads some of your files again, because it reads them better now. This happens
+once, when you open a project, and without a download.
+
+| Files | What is better | Embedded again |
+| --- | --- | --- |
+| PDFs, in projects of every type | The order of the words in a printed line; letters that a font joins, such as the "fi" in "significant"; text that is printed sideways; what a publisher prints around a paper | All their passages |
+| Notebooks | What the cells have printed is read too, see [Notebooks](source_pipeline.md#notebooks) | The cells that have printed something |
+
+In a Literature project, a model also writes the
+[source card](retrieval_pipeline.md#source-cards) of a PDF again if its text has
+changed, and that is so for nearly every paper. It takes several seconds for each of
+them. A large project can need as long as when it was made, so begin with a small one.
 
 ### What is different
+
+Questions and answers:
 
 - **Questions get answers instead of lists.** Before KíLín lists places, files or
   sentences, a model looks once more whether you have asked for a list. See
   [A second opinion on reports](answering_pipeline.md#a-second-opinion-on-reports).
 - **Follow-up questions** such as "What are its limitations?" are no longer refused
-  if no question before has named a file. The document that the last answer cites
-  comes first.
+  if no question before has named a file. They are answered from the document that
+  the last answer cites. Only if this one does not seem to have the answer, KíLín
+  searches all files, and says so. See
+  [The document of the last answer](retrieval_pipeline.md#the-document-of-the-last-answer).
+- **After a list or a report,** "Explain it further." starts a new search. Before,
+  KíLín said that a file might have changed, and answered without your files. Now it
+  says so only if a file no longer has what the earlier answer cites from it. See
+  [Passages of earlier answers](answering_pipeline.md#passages-of-earlier-answers).
 - **If you only tell KíLín something,** it takes note of it: "Noted: “The roof was
   painted last week.”" If a file says something else, this follows in one sentence.
   Only "From now on, …" or **Remember this** makes KíLín follow it in later
   answers. See [What the user only tells](answering_pipeline.md#what-the-user-only-tells).
+- **Questions about the chat:** "What have we decided?" lists what you have told
+  KíLín, in your own words. "Did we talk about the camera or the budget?" looks for
+  each of them, and names what did not come up. See
+  [Questions about the chat](about_the_chat.md#questions-about-the-chat).
 - **A file that you ask for is read,** also when KíLín writes a text for you: "Draft
   a paragraph from facts.md". If it is not clear whether you need the file, KíLín
   asks: "Should I read play.md for this?". See
@@ -47,12 +67,41 @@ of every type. This happens once, when you open a project, and without a downloa
 - **In Literature projects, a document can be named by its kind.** "Does the letter
   agree with smith2020.pdf?" reads both, and "Compare the two studies" only the two
   studies. See [Documents named by their kind](retrieval_pipeline.md#documents-named-by-their-kind).
-- **Lists of places find more:** words with "fi", "fl" or "ff" in every PDF, and
-  "Alzheimer's" also where a paper prints another apostrophe.
 - **"The file does not state it"** is said only if every passage of the file was
   read. Otherwise the answer says that it was not found in the passages read.
 - **An answer that begins to repeat itself** ends there. What came before stays, with
   a line that says so. Before, you got only a notice.
+
+Lists and checks:
+
+- **Lists of places count only the spelling that you write.** "XYZ 2" and "xyz-2" no
+  longer count for "XYZ2"; the answer names them, with their numbers. In return, more
+  places are found: words with "fi", "fl" or "ff" in every PDF, and "Alzheimer's" also
+  where a paper prints another apostrophe. Code is shown as it stands in the file. See
+  [`scan_and_list`](../kilin/tools/scan_and_list/README.md#how-it-works).
+- **"Show me that line."** shows what the answer cites and nothing else, and code as
+  a block. Ask for more if you want an explanation: "What does that line mean?". See
+  [`show_source`](../kilin/tools/show_source/README.md#how-it-works).
+- **The reference check** reads lists of references in nearly all usual styles: with
+  numbers, with labels, or by author and year, also in Word files and in the columns
+  of a PDF. See
+  [Reading the reference list](../kilin/tools/reference_check/README.md#reading-the-reference-list).
+- **The writing check** no longer counts an acronym without a definition as an error.
+  It lists such acronyms below its findings, each with the words around it. See
+  [Checks by rules](../kilin/tools/writing_check/README.md#checks-by-rules).
+- **The table of studies** has the column "Samples or data set" in place of "Data",
+  where results often ended up. Literature and Writing projects that you have already
+  keep their templates. To change the column there, open
+  `templates/project_summary/literature_table.md` in the folder of the project, and
+  write `Samples or data set` for `Data` in the line that begins with `Do: | Aim`.
+
+Ideas, and the window:
+
+- **Creative brainstorming** gives as many ideas as you ask for, in the length and
+  form that you ask for. It no longer adds a wild card each time. If a project has
+  guidance of its own for all answers, its ideas follow it now too.
+- **Lists inside lists, formulas with spaces, and links with brackets** are shown as
+  they are meant, also in the chats that you have already.
 
 ### Reviewing projects
 
@@ -69,6 +118,20 @@ before and keeps its roles until you take over the new ones:
 3. Choose **Preview / reconcile**, then **Apply preview**.
 4. Give the files with your comments the role `reviewer_comments`.
 
+### Project types of your own
+
+They stay valid, but two kinds of intents work in another way now:
+
+- **An intent without a tool that reads neither the chat nor the files** (history
+  policy `none`, retrieval mode `none`) is for small talk, whatever its name. KíLín
+  uses it only if a model finds nothing else in the message, and leaves it out of
+  outlines. An intent that works on the message alone, such as a translation, needs
+  the history policy `recent`. See [Intent objects](PROJECT_TYPE_SCHEMA.md#intent-objects).
+- **An intent with the retrieval mode `reuse`** searches if the earlier passages can
+  no longer be used. If it only reworks an answer, such as "Half as long, please.",
+  declare `"search_instead": false`. See
+  [Retrieval object](PROJECT_TYPE_SCHEMA.md#retrieval-object).
+
 ### Tools of your own
 
 KíLín now also stops a model that repeats itself when a tool has asked it. If the
@@ -76,6 +139,20 @@ right replies to your tool repeat themselves, such as one label for each of fort
 places, declare `repetitive_replies=True`. A tool that lists or counts can declare
 `second_opinion=True`. Both are optional; see
 [Descriptor and settings](PLUGIN_API.md#descriptor-and-settings).
+
+What a tool gets has new fields, all of them optional as well. `ToolRequest.related`
+has the turns that the router relates to the question, and `another_way` tells that
+the user wants another kind of answer to the same question. `ToolContext.ask_judge()`
+asks the larger one of the two models a short question. See
+[Execution context and data records](PLUGIN_API.md#execution-context-and-data-records).
+
+### Python code
+
+- **Transcripts of your own system tests:** questions are numbered in the order in
+  which they were asked. So `render_transcript(original, replay)` takes no recipe any
+  more, and `question_helpers` is gone. See [Transcripts](system_testing.md#transcripts).
+- **Functions of two tools** take other arguments: `term_pattern(term, whole_words)` of
+  `scan_and_list`, and `fact_prompt()` of `find_fact`.
 
 ## Upgrading from beta 3
 
@@ -164,8 +241,6 @@ Python tool API is still generation 1.
 
 ## Known problems in 0.1.0b5
 
-- **"What are its limitations?"** can mix several documents, if the question before
-  named no file. Name the file.
 - **Some questions about the content of documents** still get a list of places or
   files instead of an answer, mostly with the smaller models. Send the question
   again, and choose **Try another way**.
@@ -174,10 +249,9 @@ Python tool API is still generation 1.
   then comes from the other files, or from what the model knows.
 - **A report about a plan or a very short text** can state results that the file
   does not have.
-- **The writing check** can call an acronym undefined although the file defines
-  it.
-- **The reference check** does not read every form of a list of references, and
-  can report a paper of the project as missing.
+- **The reference check** does not read the endnotes of a Word file, a list whose
+  heading is not in English, or the `.bbl` file of `biblatex`, and tells you so. It
+  can report a paper of the project as missing, and a reference as never cited.
 - **A single chat of several hundred questions** can stop the other chats of its
   project, if the project uses the conversation memory. Begin a new chat in time.
 - **Search depth** has an effect [in Code projects only](configuration.md#search-depth).
