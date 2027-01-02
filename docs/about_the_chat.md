@@ -136,7 +136,9 @@ documents say. `ask()` answers them with the saved turns, before the routing:
   of the topic, also in another form ("heating" and "heat"), by the relations that the
   routing saved, and by values that stand with the topic in an answer and that the user
   went on with. The words of an incomplete answer and the numbers of citations do not
-  count.
+  count. Of a topic with several words, a part is enough, unless one turn has them all.
+  Then questions with only some of them are left out ("Test the pump." for "paint
+  tests"). What the user told stays.
 - **What the user told later** follows as a list if something that the user
   [only told](answering_pipeline.md#what-the-user-only-tells) is quoted: "No, we take the
   big one after all." changes it without naming the topic. These are all later statements
@@ -160,9 +162,11 @@ documents say. `ask()` answers them with the saved turns, before the routing:
   gives the entries about the laser, then the quotes. A summary begins with the entries.
 - **"What have we decided?"** lists these entries, unless they are only wishes about the
   answers, and then everything that the user
-  [only told](answering_pipeline.md#what-the-user-only-tells), oldest first, in a project
-  by chat. KíLín does not judge which of these messages are decisions. Without any, the
-  answer says that no decision is noted.
+  [only told](answering_pipeline.md#what-the-user-only-tells), oldest first. In a project
+  they stand by chat, and the chat that changed last comes at the end, so that a later
+  decision stands below an earlier one. What KíLín remembers has the same order. KíLín
+  does not judge which of these messages are decisions. Without any, the answer says
+  that no decision is noted.
 - **Which chats:** "we" means the chat in which the question is asked. Other chats are
   used if the question names them or the project, if this chat does not mention the
   topic, or if it has no questions yet. The answer says which ones it shows. Chats that

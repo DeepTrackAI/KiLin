@@ -563,14 +563,15 @@ class TestLists(ChatAnswerFixture):
             "**Topics in this project**", "**Laser**", "- **Is the lab")),
             answer.text)
         self.assertIn("\n\n".join((
-            "**What you told me in this project**", "**Plan**",
-            "- We begin in June. (question 1)", "**Laser**",
-            "- We measure")), answer.text)
+            "**What you told me in this project**", "**Laser**",
+            "- We measure in May. (question 1)\n"
+            "- We take the new one. (question 3)", "**Plan**",
+            "- We begin in June. (question 1)")), answer.text)
         self.assertEqual(
             [(item.conversation_id[13:], item.number)
              for item in answer.references],
-            [("Laser", 5), ("Laser", 2), ("Plan", 1), ("Laser", 1),
-             ("Laser", 3)])
+            [("Laser", 5), ("Laser", 2), ("Laser", 1), ("Laser", 3),
+             ("Plan", 1)])
 
     def test_open_questions(self) -> None:
         self._save("Laser", self.laser)
@@ -717,7 +718,7 @@ class TestDecisions(ChatAnswerFixture):
             [(1, True), (2, False)])
 
     def test_project(self) -> None:
-        """Sort it by chat; a branch has only what is its own."""
+        """The oldest chat comes first; a branch has only what is its own."""
         self._save("Branch", [
             self.laser[0], self._told(2, "We use the *532 nm*\nlaser."),
             self._told(8, "We begin in May.")], created=2, updated=2)
@@ -726,9 +727,16 @@ class TestDecisions(ChatAnswerFixture):
         answer = self._answer(question, "Quiet")
         self.assertTrue(answer.text.startswith("\n\n".join((
             "**What you told me in this project**",
-            "**Branch**", "- We begin in May. (question 3)",
-            "**Laser**", "- We use the 532 nm laser. (question 2)"))),
+            "**Laser**", "- We use the 532 nm laser. (question 2)\n"
+            "- No, we take the other one. (question 4)\n"
+            "- Keep the answers short. (question 5)",
+            "**Branch**", "- We begin in May. (question 3)", "*These"))),
             answer.text)
+        # The links in the app go by the order of the lines.
+        self.assertEqual(
+            [(item.conversation_id[13:], item.number)
+             for item in answer.references],
+            [("Laser", 2), ("Laser", 4), ("Laser", 5), ("Branch", 3)])
         self.assertEqual((answer.where, answer.numbers), ("project", ()))
         # A chat with questions has nothing decided, a new one is no chat yet.
         self.assertIn("I have not noted a decision in this chat yet.",
@@ -772,13 +780,26 @@ class TestDecisions(ChatAnswerFixture):
 
     def test_long_list_ends_with_the_latest(self) -> None:
         self._save("Many", [self._told(number, f"Box {number} is empty.")
-                            for number in range(29, 99) if number % 28])
+                            for number in range(29, 99) if number % 28],
+                   created=2, updated=2)
         text = self._answer("What have we decided?", "Many").text
         self.assertEqual(sum(line.startswith("- ")
                              for line in text.splitlines()), 60)
         self.assertIn("**What you told me in this chat**\n\n- Box 37 is",
                       text)
         self.assertIn("(question 68)\n\n8 more not listed here.\n\n*These",
+                      text)
+        # The latest chat keeps all its lines, and the older one the rest.
+        self._save("New", [self._told(number, f"Bag {number} is empty.")
+                           for number in range(101, 106)], created=3,
+                   updated=3)
+        text = self._answer("What have we decided in this project?").text
+        self.assertEqual(sum(line.startswith("- ")
+                             for line in text.splitlines()), 60)
+        self.assertNotIn("**Laser**", text)
+        self.assertIn("**Many**\n\n- Box 42 is", text)
+        self.assertIn("(question 68)\n\n**New**\n\n- Bag 101 is", text)
+        self.assertIn("(question 5)\n\n16 more not listed here.\n\n*These",
                       text)
 
 
@@ -870,8 +891,8 @@ class TestAlwaysRemembered(ChatAnswerFixture):
         answer = self._answer(question, "Laser")
         self.assertTrue(answer.text.startswith("\n\n".join((
             "**Always remembered in this project**", f"- {self.PROJECT}",
-            "**Bats**", f"- {self.SHORT}", "**Laser**",
-            f"- {self.GREEN}", "*This is"))))
+            "**Laser**", f"- {self.GREEN}", "**Bats**",
+            f"- {self.SHORT}", "*This is"))))
         self.assertEqual((answer.where, answer.numbers), ("project", ()))
         others = self._answer("What have we decided in the other chats?",
                               "Laser")

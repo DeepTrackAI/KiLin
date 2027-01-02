@@ -514,26 +514,32 @@ def _by_chat(
     Parameters
     ----------
     groups: Sequence[tuple[str, Sequence[_Item]]]
-        Items by chat, with its name or an empty text.
+        Items by chat, with its name, the chat that changed last first. Items
+        without a chat have an empty text as their name.
     write: Callable[[Sequence[_Item]], Sequence[str]]
         Writes items as lines.
 
     Returns
     -------
     tuple[list[str], list[_Item]]
-        Names and lists as paragraphs, and the items in them. Of a longer
-        list the last items stay, and a sentence tells how many are missing.
+        Names and lists as paragraphs, and the items in them. The chat that
+        changed last stands at the end, as the last item of each list is the
+        latest. Of a longer list the last items stay, and a sentence tells
+        how many are missing.
 
     """
 
-    parts, listed = [], []
+    chosen = []
     left, not_listed = _MOST_LINES, 0
     for name, items in groups:
         shown = items[max(0, len(items) - left):]
         not_listed += len(items) - len(shown)
-        if not shown:
-            continue
         left -= len(shown)
+        if shown:
+            # Before the chats that changed later, but after those without.
+            chosen.insert(sum(not other for other, _ in chosen), (name, shown))
+    parts, listed = [], []
+    for name, shown in chosen:
         if name:
             parts.append(f"**{name}**")
         parts.append("\n".join(write(shown)))
@@ -578,8 +584,8 @@ def _told(
     where: str
         What the chats are: ``chat``, ``other_chats`` or ``project``.
     chats: Sequence[OverviewChat]
-        Chats with their outlines, in the order of the answer. The one in
-        which it is asked has no name.
+        Chats with their outlines, the one that changed last first. The one
+        in which it is asked has no name.
 
     Returns
     -------

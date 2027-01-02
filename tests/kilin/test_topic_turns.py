@@ -212,6 +212,34 @@ class TestTurnsOfOneChat(unittest.TestCase):
         self.assertEqual(self._numbers("561 nm laser"), [1, 2])
         self.assertEqual(self._numbers("532 nm"), [1, 2])
 
+    def test_question_with_a_part_of_the_topic(self) -> None:
+        """Half of the words is enough only if no turn has them all."""
+        part = ("Test the pump of the boat.", "It works.")
+        for turns, expected in (
+            ([("Suggest two paint tests.", "Take a board."), part],
+             [1]),
+            ([part, ("What else can we do?", "Tests of the paint.")],
+             [2]),
+            ([part, ("Is the lamp new?", "Yes.")], [1]),
+            # It is no reason to leave out what goes on with the topic.
+            ([("Suggest two paint tests.", "Take 30 ml."), part,
+              ("Is 30 ml enough?", "Yes.")], [1, 3]),
+        ):
+            with self.subTest(expected=expected, turns=turns):
+                self.assertEqual(
+                    [turn.number for _, turn in choose_turns(
+                        _chat("Boat", *turns), _others(),
+                        "paint tests")], expected)
+
+    def test_what_the_user_told_about_a_part_of_the_topic(self) -> None:
+        chat = SavedChat("", "Boat", (
+            SavedTurn(1, "a", "Suggest two paint tests.", "A board."),
+            SavedTurn(2, "b", "Test the pump.", "It works."),
+            SavedTurn(3, "c", "We leave out the second test.", "Noted.",
+                      told=True)))
+        self.assertEqual([turn.number for _, turn in choose_turns(
+            chat, _others(), "paint tests")], [1, 3])
+
     def test_at_most_the_best_ones(self) -> None:
         weaker = [(f"Laser {number}?", "Yes.") for number in range(1, 10)]
         for turns, best in (
@@ -290,6 +318,27 @@ class TestTurnsOfAProject(unittest.TestCase):
                         where=OTHER_CHATS), [("First", 1)])
         self.assertEqual(
             self._found(self.second, "exposure", where=OTHER_CHATS), [])
+
+    def test_part_of_a_topic_that_another_chat_has(self) -> None:
+        boat = _chat("Boat", ("Test the pump.", "It works."))
+        bench = _chat("Bench", ("Suggest two paint tests.", "One."),
+                      day=2)
+        for where, chats in ((PROJECT, ["Bench"]), (OTHER_CHATS, ["Bench"])):
+            with self.subTest(where=where):
+                self.assertEqual([chat.name for chat, _ in choose_turns(
+                    boat, _others(bench), "paint tests",
+                    where=where)], chats)
+        # This chat has a part of it, so the others are not read.
+        self.assertEqual([chat.name for chat, _ in choose_turns(
+            boat, _not_read, "paint tests")], ["Boat"])
+        # A turn that this chat shares is not quoted from the other one, so
+        # it leaves nothing out there.
+        shared = SavedTurn(1, "x", "Is it done?", "The paint tests.")
+        here = SavedChat("here", "Here", (shared,))
+        there = SavedChat("there", "There", (
+            shared, SavedTurn(2, "y", "Test the pump.", "It works.")))
+        self.assertEqual([turn.number for _, turn in choose_turns(
+            here, _others(there), "paint tests")], [2])
 
     def test_shared_turn_counts_once(self) -> None:
         branch = SavedChat("Branch", "Branch", (
