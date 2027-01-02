@@ -135,9 +135,9 @@ The text before the list is searched for these forms (`_citations.py`):
 - **Author and year**, if the list has no printed numbers. Then the entries are
   numbered in their order, and these forms are looked for: "(Smith 2020)",
   "(Smith et al., 2020; Lee and Wu 2019a, b)", with "e.g.", "see" or a page,
-  and "Smith and Lee (2020)" or "Smith et al. (2020a, 2021)" in a sentence
-  (`kilin/tools/_shared/author_year.py`). This form is used if more of its
-  citations fit entries than numbers are found.
+  and "Smith and Lee (2020)" or "Smith et al. (2020a, 2021)" in a sentence, all
+  of them also in square brackets (`kilin/tools/_shared/author_year.py`). This
+  form is used if more of its citations fit entries than numbers are found.
 
 A citation by author and year means the entry with the same first author and
 year. The list can print the authors in every usual form: "Smith, J. A.",

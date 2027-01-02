@@ -1,10 +1,11 @@
 """Find author-year citations and resolve them to reference-list entries.
 
 Papers in author-year styles cite "(Smith 2020)", "(Smith et al., 2020;
-Lee and Wu 2019a)" or "Smith et al. (2020)" instead of numbers, with an
-unnumbered, alphabetical reference list. This module, shared by
-``reference_check`` (which cites by entry number) and ``writing_check``
-(which must not let a suggestion change a citation), reads both sides:
+Lee and Wu 2019a)" or "Smith et al. (2020)" instead of numbers, also in
+square brackets, with an unnumbered, alphabetical reference list. This
+module, shared by ``reference_check`` (which cites by entry number) and
+``writing_check`` (which must not let a suggestion change a citation),
+reads both sides:
 
 1. ``find_markers`` finds parenthetical and narrative markers in a text,
    each with the works it cites (authors as cited, year, suffix).
@@ -186,14 +187,18 @@ _ORGANIZATION_NARRATIVE: Final[re.Pattern[str]] = re.compile(
     rf"{_WORDS.THE}\s+[\w-]+(?:\s+[\w-]+){{1,8}}"
     rf"|{_WORD}(?:\s+(?:{_WORD}"
     rf"|(?i:{_WORDS.ORGANIZATION_SMALL_WORDS}))){{1,8}})\s+"
-    rf"\((?P<years>{_YEARS})(?:{_LOCATOR})?\)"
+    rf"[(\[](?P<years>{_YEARS})(?:{_LOCATOR})?[)\]]"
 )
-_PARENTHESES: Final[re.Pattern[str]] = re.compile(
-    r"\((?P<inner>[^()]{4,400})\)"
+# What stands in brackets: first in those without others inside, "(as in the
+# first study [Smith 2020])", then in those around other ones.
+_BRACKETS: Final[tuple[re.Pattern[str], ...]] = (
+    re.compile(r"[(\[](?P<inner>[^()\[\]]{4,400})[)\]]"),
+    re.compile(r"\((?P<inner>[^()]{4,400})\)"),
+    re.compile(r"\[(?P<inner>[^\[\]]{4,400})\]"),
 )
 _NARRATIVE: Final[re.Pattern[str]] = re.compile(
     rf"(?<![\w(])(?P<authors>{_authors(_NAME_ONE)})(?:['’]s)?\s+"
-    rf"\((?P<years>{_YEARS})(?:{_LOCATOR})?\)"
+    rf"[(\[](?P<years>{_YEARS})(?:{_LOCATOR})?[)\]]"
 )
 _NAME_SPLIT: Final[re.Pattern[str]] = re.compile(
     rf"\s*,\s*(?:(?:{_COMMON.AND}|&)\s+)?"
@@ -571,12 +576,32 @@ def find_markers(text: str) -> list[AuthorYearMarker]:
         an optional prefix such as "e.g." and locators such as "p. 5", and
         words after the last work ignored: "(Smith 2020 for a review)")
         and narrative ones ("Smith et al. (2020)", "Smith and Lee
-        (2020a, 2021)"), in order. A name that is a common word ("Phase",
-        "Figure", a month) is not taken for an author.
+        (2020a, 2021)"), also with square brackets ("[Smith 2020]",
+        "Smith et al. [2020]"), in order. A name that is a common word
+        ("Phase", "Figure", a month) is not taken for an author.
 
     """
 
     found: list[AuthorYearMarker] = []
+
+    def taken(match: re.Match[str]) -> bool:
+        """Return whether a marker was found there already.
+
+        Parameters
+        ----------
+        match: re.Match[str]
+            What could be a marker.
+
+        Returns
+        -------
+        bool
+            Whether it shares letters with one in ``found``.
+
+        """
+
+        return any(marker.start < match.end() and match.start() < marker.end
+                   for marker in found)
+
     for match in _ORGANIZATION_NARRATIVE.finditer(text):
         authors = _organization_author(match["authors"])
         if not authors:
@@ -587,10 +612,8 @@ def find_markers(text: str) -> list[AuthorYearMarker]:
             found.append(AuthorYearMarker(
                 start, match.end(), text[start:match.end()], works
             ))
-    taken = [(marker.start, marker.end) for marker in found]
     for match in _NARRATIVE.finditer(text):
-        if any(start < match.end() and match.start() < end
-               for start, end in taken):
+        if taken(match):
             continue
         authors = match["authors"]
         # "However, Smith and Lee (2020)": the opener is not an author.
@@ -607,26 +630,25 @@ def find_markers(text: str) -> list[AuthorYearMarker]:
             found.append(AuthorYearMarker(
                 start, match.end(), text[start:match.end()], works
             ))
-    taken = [(marker.start, marker.end) for marker in found]
-    for match in _PARENTHESES.finditer(text):
-        if any(start < match.end() and match.start() < end
-               for start, end in taken):
-            continue
-        works = _parenthetical(match["inner"])
-        if works:
-            found.append(AuthorYearMarker(
-                match.start(), match.end(), match.group(), works
-            ))
+    for brackets in _BRACKETS:
+        for match in brackets.finditer(text):
+            if taken(match):
+                continue
+            works = _parenthetical(match["inner"])
+            if works:
+                found.append(AuthorYearMarker(
+                    match.start(), match.end(), match.group(), works
+                ))
     return sorted(found, key=lambda marker: marker.start)
 
 
 def _parenthetical(inner: str) -> tuple[CitedWork, ...]:
-    """Return the works cited inside one pair of parentheses.
+    """Return the works cited inside one pair of brackets.
 
     Parameters
     ----------
     inner: str
-        The text between the parentheses.
+        The text between the brackets.
 
     Returns
     -------

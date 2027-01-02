@@ -118,6 +118,38 @@ class TestMarkers(unittest.TestCase):
                                  shown)
                 self.assertEqual(_cited(text), cited)
 
+    def test_square_brackets(self) -> None:
+        for text, shown, cited in (
+            ("Kites fly [Abel et al. 2019; Brook and Cole 2016a, b].",
+             ["[Abel et al. 2019; Brook and Cole 2016a, b]"],
+             [("abel", "", 3, "2019", ""), ("brook", "cole", 2, "2016", "a"),
+              ("brook", "cole", 2, "2016", "b")]),
+            ("As Abel et al. [2019] and Brook [2016, p. 5] say,",
+             ["Abel et al. [2019]", "Brook [2016, p. 5]"],
+             [("abel", "", 3, "2019", ""), ("brook", "", 1, "2016", "")]),
+            ("The World Bank [2020] and kites [Wind Office 2018]",
+             ["The World Bank [2020]", "[Wind Office 2018]"],
+             [("the world bank", "", 1, "2020", ""),
+              ("wind office", "", 1, "2018", "")]),
+            ("Kites fly (see, e.g., [Abel 2019; Brook 2016; Cole 2018]).",
+             ["[Abel 2019; Brook 2016; Cole 2018]"],
+             [("abel", "", 1, "2019", ""), ("brook", "", 1, "2016", ""),
+              ("cole", "", 1, "2018", "")]),
+            ("Kites fly [though not in winter (Abel 2019), we think].",
+             ["(Abel 2019)"], [("abel", "", 1, "2019", "")]),
+            ("Kites fly (Abel 2019; see Figure 2 [left]).",
+             ["(Abel 2019; see Figure 2 [left])"],
+             [("abel", "", 1, "2019", "")]),
+            ("Kites fly [Abel 2019; see Figure 2 (left)].",
+             ["[Abel 2019; see Figure 2 (left)]"],
+             [("abel", "", 1, "2019", "")]),
+            ("Kites fly [3], [in 2019], [Figure 2019], since [2019].", [],
+             []),
+        ):
+            with self.subTest(text=text):
+                self.assertEqual([m.text for m in find_markers(text)], shown)
+                self.assertEqual(_cited(text), cited)
+
     def test_name_with_a_particle_inside(self) -> None:
         (marker,) = find_markers("as shown (Castro de la Peña, 2019)")
         self.assertEqual(marker.works[0].cited_as, "Castro de la Peña, 2019")
