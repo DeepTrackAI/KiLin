@@ -128,6 +128,35 @@ class TestDocumentNumbers(unittest.TestCase):
             with self.subTest(text=text[:30]):
                 self.assertEqual(self.missing(text), ())
 
+    def test_the_factor_of_a_percentage_is_left_alone(self):
+        for text in (
+            "((dough \u2212 loaf) / dough) \u00d7 100, both in grams",
+            "Lent books are given as lent / all * 100.",
+            "Share of late returns = late / returned \u00d7 100 %",
+            r"$L = \frac{lent}{all} \times 100$",
+            r"\[ \left(1 - \frac{loaf}{dough}\right) \cdot 100\% \]",
+            "(all \u2212 lent) / all \u00b7 100 = share on the shelf",
+            "(all \u2212 lent) / all \u22c5 100",
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(self.missing(text, "no number"), ())
+
+    def test_other_hundreds_are_found(self):
+        for text, expected in (
+            ("The library lent 100 books.", "100"),
+            ("The number of visitors rose to 100.", "100"),
+            ("Each loaf got 3 \u00d7 100 ml of water.", "100"),
+            ("Labels of 100 \u00d7 100 pixels", "100"),
+            ("We used 2 * 100 g of flour.", "100"),
+            ("**100** visitors", "100"),
+            ("2 \u00d7 100.5 g", "100.5"),
+            ("2 \u00d7 1000 g", "1000"),
+            ("3 \u00d7 100 000 books", "100"),
+            ("lent / all \u00d7 85", "85"),
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(self.missing(text, "no number"), (expected,))
+
     def test_a_document_without_numbers(self):
         numbers = DocumentNumbers([])
         self.assertEqual(numbers.missing("In 3 of 42 cases"), ("42",))

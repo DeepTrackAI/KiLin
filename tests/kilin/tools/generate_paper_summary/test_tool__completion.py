@@ -169,6 +169,31 @@ class TestReportCompletion(ReportCompletionFixture):
         self.assertEqual(name, "paper_summary_with_warnings.md")
         self.assertIn(f"- {problem}", text)
 
+    def test_only_numbers_of_the_saved_text_are_a_warning(self):
+        # The report is too long, so the section loses its last sentence.
+        self.template = replace(
+            self.template, max_total_words=10,
+            sections=(TemplateSection("Summary", words=(3, 12)),),
+        )
+        self.stack.enter_context(patch.object(
+            tool, "choose_template", return_value=self.template
+        ))
+        late = "The ferry was late at low water."
+        unknown = "The delay grew by 1.2 minutes."
+        problem = "Summary names numbers that paper.md does not contain: 1.2."
+        for text, saved, problems in (
+            (f"{late} {unknown}", late, []),
+            (f"{unknown} {late}", unknown, [problem]),
+        ):
+            with self.subTest(text=text):
+                self.section.return_value = (text, [])
+                self.context.choose = Mock(return_value=0)
+                result = self._run()
+                self.assertEqual(result.summary["problems"], problems)
+                self.assertEqual(self.context.choose.called, bool(problems))
+                self.assertIn(f"## Summary\n{saved}\n",
+                              self.save.call_args.args[2])
+
     def test_unknown_numbers_without_approval_are_not_saved(self):
         self.section.return_value = ("The result was 1.2 at the end.", [])
         for choose in (Mock(return_value=None), None):

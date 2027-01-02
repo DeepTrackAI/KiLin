@@ -18,7 +18,7 @@ them, in a few sentences.
 ## Studies (per document, table)
 
 When: the document reports original research, a method, a tool or a dataset.
-Do: | Aim | Methods | Data | Main finding |
+Do: | Aim | Methods | Samples or data set | Main finding |
 
 ## Reviews and Other Documents (per document)
 
