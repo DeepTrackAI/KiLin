@@ -79,10 +79,13 @@ def _citations(sentence: Sentence, *markers) -> list[Citation]:
     for text, *numbers in markers:
         start = sentence.text.index(text)
         # A numeric marker is recorded without what stands around it.
-        printed = re.fullmatch(r"(?:Ref\. |[\[(])?(\d[^])]*).?", text)
+        printed = re.fullmatch(
+            r"(?:Ref\. |[\[(])?(\d+(?:[, –]+\d+)*)(?:, p.*)?.?", text)
+        marker = printed[1] if printed else text
+        if marker.isdigit() and len(numbers) > 1:
+            marker = ",".join(map(str, numbers))
         found.append(Citation(
-            tuple(numbers), printed[1] if printed else text, sentence, start,
-            start + len(text),
+            tuple(numbers), marker, sentence, start, start + len(text),
         ))
     return found
 
@@ -119,10 +122,15 @@ class TestSentences(unittest.TestCase):
         for text, markers, shown, marked in (
             ("Cells grow5,40 fast.", [("5,40", 5, 40)],
              "Cells grow**⁵,⁴⁰** fast.", "Cells grow [5,40] fast."),
+            ("Cells grow567 fast.", [("567", 5, 6, 7)],
+             "Cells grow**⁵,⁶,⁷** fast.", "Cells grow [5,6,7] fast."),
             ("Cells grow [5, 7–9] fast [2].",
              [("[5, 7–9]", 5, 7, 8, 9), ("[2]", 2)],
              "Cells grow **⁽⁵,⁷⁻⁹⁾** fast ⁽²⁾.",
              "Cells grow [5, 7–9] fast [2]."),
+            ("Cells grow [5, 7, p. 12] fast.", [("[5, 7, p. 12]", 5, 7)],
+             "Cells grow **⁽⁵,⁷, p. 12⁾** fast.",
+             "Cells grow [5, 7, p. 12] fast."),
             ("Cells grow (5) fast.", [("(5)", 5)],
              "Cells grow **⁽⁵⁾** fast.", "Cells grow [5] fast."),
             ("As Ref. 5 shows, cells grow.", [("Ref. 5", 5)],
@@ -219,17 +227,21 @@ class TestJudgements(unittest.TestCase):
     def test_problems_of_the_citations(self) -> None:
         scan = SimpleNamespace(
             style="brackets", uncited=[2, 9], beyond_list=[12],
-            unresolved=["Berg 2020"], ambiguous=[("Smith 2019", (3, 4))],
+            unresolved=["Berg 2020", "Ek 2021"],
+            unsure=["The Ice Office 2018"], ambiguous=[("Smith 2019", (3, 4))],
         )
         report = SimpleNamespace(
             entries=[SimpleNamespace(number=n) for n in range(1, 5)],
             scan=scan,
         )
-        uncited, beyond, missing, unclear = _problems(report)
+        uncited, beyond, missing, unsure, unclear = _problems(report)
         self.assertIn("2", uncited)
         self.assertNotIn("9", uncited)
         self.assertIn("12", beyond)
-        self.assertIn("Berg 2020", missing)
+        self.assertEqual(missing, "- Cited but not in the reference list: "
+                         "Berg 2020; Ek 2021")
+        self.assertEqual(unsure, "- These look like citations too, but are "
+                         "not in the reference list: The Ice Office 2018")
         self.assertIn("Smith 2019", unclear)
         self.assertIn("3, 4", unclear)
         scan.style = STYLE_NONE

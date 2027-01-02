@@ -33,10 +33,10 @@ __all__ = [
     "AND_TOO_SHORT", "APPROVED", "ATTEMPTS", "ATTRIBUTION", "BEFORE",
     "BETTER_MATCH", "BEYOND_LIST", "BY_CITATION", "CANCELLED", "CHAT_LISTS",
     "CHECKED", "CHECK_OF", "CITATIONS", "CITED_FOR_START", "CLAIMS",
-    "COVER_BOX", "DECLINED", "EVERY_REFERENCE", "FILE", "FILES_MISSING",
-    "FIRST_PAGE", "FOUND_LATER", "FROM_DATABASE", "FROM_FILE",
+    "COVER_BOX", "DECLINED", "ENDNOTE", "ENDNOTES", "EVERY_REFERENCE", "FILE",
+    "FILES_MISSING", "FIRST_PAGE", "FOUND_LATER", "FROM_DATABASE", "FROM_FILE",
     "IGNORED_IN_ENTRIES", "INFERRED", "IN_PART", "IN_PROJECT", "ITEM", "JOINS",
-    "KEYS_MISSING", "LINK", "LINKS", "LINK_REQUEST", "LIST_CHOSEN",
+    "KEYS_MISSING", "LEFT_OUT", "LINK", "LINKS", "LINK_REQUEST", "LIST_CHOSEN",
     "LIST_FIRST", "LIST_NAMED", "LIST_WORDS", "MAIN_LIST_WORDS", "MORE",
     "MORE_CLAIMS", "NEVER_CITED", "NOT_ASKED", "NOT_CITED", "NOT_CONFIRMED",
     "NOT_ELIGIBLE", "NOT_FOUND_LATER", "NOT_IN_LIST", "NOT_IN_TEXT",
@@ -45,12 +45,11 @@ __all__ = [
     "NUMBERED_IN_PART", "OFFLINE_LEFT", "ONE_LINE", "OTHER_AUTHOR",
     "OTHER_LINK", "OVERVIEW", "PAPER_SAYS", "PROBLEMS", "PROVISIONAL",
     "PROVISIONAL_MATCH", "PUBLICATION_ATTRIBUTION", "QUERIES", "QUICK",
-    "QUOTE_CLOSE", "REFERENCE", "REFERENCES_SHORT", "REFERENCE_NUMBER",
-    "REFERENCE_SHORT", "RELATED_SAYS", "RELATED_SOURCE", "REPORT_LISTS",
-    "REPORT_OF", "REQUESTS", "SAVED", "SOME_LINES", "SOURCE_KIND", "STATUSES",
-    "STYLES",
-    "TITLE", "TOO_MANY", "TOO_SHORT", "VERDICT", "WHY", "WITHOUT_AUTHOR",
-    "WITH_AUTHOR",
+    "QUOTED", "QUOTE_CLOSE", "REFERENCE", "REFERENCES_SHORT",
+    "REFERENCE_NUMBER", "REFERENCE_SHORT", "RELATED_SAYS", "RELATED_SOURCE",
+    "REPORT_LISTS", "REPORT_OF", "REQUESTS", "SAVED", "SOME_LINES",
+    "SOURCE_KIND", "STATUSES", "STYLES", "TITLE", "TOO_MANY", "TOO_SHORT",
+    "UNSURE", "VERDICT", "WHY", "WITHOUT_AUTHOR", "WITH_AUTHOR",
 ]
 
 
@@ -192,6 +191,16 @@ FILES_MISSING: Final[str] = (
 )
 KEYS_MISSING: Final[str] = "Cited but not in the bibliography: {keys}."
 
+# Text that stands in the list and is no reference.
+LEFT_OUT: Final[tuple[str, str]] = (
+    "{number} paragraph in the list does not look like a reference and was "
+    "left out: {texts}.",
+    "{number} paragraphs in the list do not look like references and were "
+    "left out: {texts}.",
+)
+# The beginning of such a text.
+QUOTED: Final[str] = "“{text}”"
+
 # Which paper and which list of references was checked.
 NOT_ELIGIBLE: Final[str] = (
     "That paper is no longer an eligible selected source."
@@ -278,6 +287,11 @@ BEYOND_LIST: Final[str] = (
     "split wrongly)"
 )
 NOT_IN_LIST: Final[str] = "Cited but not in the reference list: {works}"
+# The same for what could also be something else: "The Ice Office, 2020".
+UNSURE: Final[str] = (
+    "These look like citations too, but are not in the reference list: "
+    "{works}"
+)
 AMBIGUOUS: Final[str] = (
     "Ambiguous citation “{work}”: it matches references {numbers} (a year "
     "suffix such as 2020a would tell them apart)"
@@ -387,6 +401,14 @@ OFFLINE_LEFT: Final[tuple[str, str]] = (
 
 # The answer in the chat.
 NO_REFERENCES: Final[str] = "I found no references in {name}."
+# An endnote as KíLín writes it below its paragraph: "Endnote 2: Smith (2020)".
+ENDNOTE: Final[re.Pattern[str]] = re.compile(r"^Endnote \d+: (.+)$", re.M)
+# If the endnotes of a Word file are its references.
+ENDNOTES: Final[str] = (
+    "I can't check the references of {name} yet, because they are endnotes of "
+    "Word. I need a PDF version: in Word, number the endnotes 1, 2, 3, save "
+    "the file as a PDF, and add that PDF to the project. Then ask me again."
+)
 NO_LISTS: Final[str] = (
     "I found no reference list in {name} that could be reliably identified in "
     "the indexed text."

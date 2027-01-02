@@ -12,7 +12,9 @@ that look like a list and are none: protocols, sections, milestones.
 from __future__ import annotations
 
 from dataclasses import replace
+from itertools import product
 from pathlib import Path
+import re
 from unittest import mock
 import unittest
 
@@ -26,6 +28,8 @@ from kilin.tools._shared.references import (
 from tests.kilin.tools._shared._references_support import (
     LAYOUT,
     PAPER_FIXTURES,
+    WORKS,
+    pdf_page,
 )
 from tests.kilin.tools._shared._support import chunk
 
@@ -111,6 +115,88 @@ class TestUntitledReferenceList(unittest.TestCase):
                     [chunk("page", page)], LAYOUT,
                 ), expected)
 
+    def test_numbers_of_other_journals(self) -> None:
+        # Endnotes of Word have raised numbers in a PDF, without a space.
+        expected = [
+            replace(entry, text=entry.text) for entry in
+            numbered_reference_entries(
+                [chunk("base", UNTITLED_BODY + UNTITLED_ENTRIES)], LAYOUT)]
+        body = ("1 Kites\n\n2 Strings\n\nWe fly kites for 5 hours, with a "
+                "string of\n3 metres. Kites1,2 are old.\n\n")
+        for form in ("{}", "{} ", "({}) ", "({})"):
+            for end in ("", "\n", "\n\nAcknowledgements\nWe thank all.\n"):
+                text = re.sub(
+                    r"(?m)^\[(\d)\] ", lambda match, form=form:
+                    form.format(match[1]), UNTITLED_ENTRIES).rstrip()
+                # The number of a page stands between two references.
+                text = text.replace("(1994).\n", "(1994).\n\n7\n")
+                passages = [chunk("a", f"{body}{text}{end}")]
+                with self.subTest(form=form, end=end):
+                    (found,) = reference_lists(passages, LAYOUT)
+                    self.assertEqual(list(found.entries), expected)
+                    self.assertEqual(
+                        found.label,
+                        "References (no heading) (6 entries, 1–6)")
+                    self.assertIn("Kites1,2 are old.",
+                                  joined_text(found.body))
+                    self.assertNotIn("Gallavotti", joined_text(found.body))
+
+    def test_other_numbers_that_are_no_list(self) -> None:
+        places = "\n".join(
+            f"{number}{place}, 21{number} 00 Lindby" for number, place in
+            enumerate(("Kite Office", "Wind Institute", "Society of J. Abel",
+                       "String Museum", "Sand Library"), start=1))
+        entries = re.sub(r"(?m)^\[(\d)\] ", r"\1", UNTITLED_ENTRIES)
+        for text in (
+            places,
+            # Four are too few.
+            entries[:entries.index("5G. ")],
+        ):
+            with self.subTest(text=text[:20]):
+                self.assertEqual(
+                    reference_lists([chunk("a", text + "\n")], LAYOUT), [])
+
+    def test_usual_lists_count_more_than_other_numbers(self) -> None:
+        other = re.sub(r"(?m)^\[(\d)\] ", r"(\1) ", UNTITLED_ENTRIES)
+        usual = re.sub(r"(?m)^\[(\d)\] ", r"\1. ", UNTITLED_ENTRIES)
+        headed = ("References\n\n1. R. Abel, Kites, Wind 3, 1 (2019).\n"
+                  "2. M. Brook, Strings, Wind 4, 2 (2020).\n")
+        for text, label in (
+            (usual, "References (no heading) (6 entries, 1–6)"),
+            (headed, "References (2 entries, 1–2)"),
+        ):
+            for both in (f"{other}\nWe fly.\n\n{text}",
+                         f"{text}\nWe fly.\n\n{other}"):
+                with self.subTest(both=both[:30]):
+                    (found,) = reference_lists([chunk("a", both)], LAYOUT)
+                    self.assertEqual(found.label, label)
+
+    def test_ends_of_entries_in_other_journals(self) -> None:
+        """A book, and a page behind the year, end an entry as well.
+
+        """
+
+        text = (
+            "We thank our colleagues.\n\n"
+            "1) A. Smith: Phys. Rev. Lett. 24 (1970) 156.\n"
+            "2) B. Lee and C. Wu: Rev. Sci. Instrum. 75\n\n"
+            "(2004) 594.\n\n"
+            "3) D. Ode, E. Gray, and F. Brown: Nat. Phys. 7 (2011)\n\n"
+            "527.\n\n"
+            "4) G. Black: Optics of Cells (Springer, Berlin,\n\n"
+            "1989).\n\n"
+            "5) H. White and I. Green: Cell 7, 8 (2012). PMID: 1772\n\n"
+            "8438\n\n1\n"
+        )
+        (found,) = reference_lists((chunk("a", text),), LAYOUT)
+        self.assertEqual([e.text for e in found.entries], [
+            "A. Smith: Phys. Rev. Lett. 24 (1970) 156.",
+            "B. Lee and C. Wu: Rev. Sci. Instrum. 75 (2004) 594.",
+            "D. Ode, E. Gray, and F. Brown: Nat. Phys. 7 (2011) 527.",
+            "G. Black: Optics of Cells (Springer, Berlin, 1989).",
+            "H. White and I. Green: Cell 7, 8 (2012). PMID: 17728438",
+        ])
+
     def test_protocol_from_issue_is_not_a_bibliography(self) -> None:
         """Keep the numbered experimental protocol in the citing body."""
 
@@ -167,6 +253,33 @@ class TestUntitledReferenceList(unittest.TestCase):
         )[0].entries
         self.assertEqual([e.number for e in found], list(range(1, 7)))
         self.assertTrue(all(e.printed for e in found))
+
+    def test_addresses_and_organizations(self) -> None:
+        """Software and data have no authors, or not those of a person."""
+
+        addresses = [f"https://kites.example/{page}" for page in (
+            "rules", "sand", "data/2019.zip", "silk")]
+        groups = ["Kite Collaboration, Silk, J. Wind 8 (2014) 17.",
+                  "Kite Collaboration, arXiv:1901.01234.",
+                  "Office of Wind, Sand, J. Wind 9 (2015) 18.",
+                  "Office of Wind, https://doi.org/10.1000/sand"]
+        for others, paged in product((addresses, groups), (
+                pdf_page, lambda text: chunk("a", text))):
+            works = [*WORKS[:2], *others, *WORKS[2:4]]
+            text = "Kites fly.\n" + "\n".join(
+                f"[{number}] {work}" for number, work in enumerate(
+                    works, start=1))
+            with self.subTest(others=others, paged=paged):
+                (found,) = reference_lists(
+                    (paged(text),), LAYOUT, accept_short=lambda text: True)
+                self.assertEqual(
+                    [entry.text for entry in found.entries], works)
+        # A text about them is no list.
+        text = "Kites fly.\n" + "\n".join(
+            f"[{number}] The kite office counts all kites at {address}, and"
+            "\nputs them there" for number, address in enumerate(
+                addresses[:1] * 6, start=1))
+        self.assertEqual(reference_lists((pdf_page(text),), LAYOUT), [])
 
     def test_note_and_supplement_are_bounded_by_printed_numbers(self):
         """Preserve compact weak items, but reject intervening prose."""
@@ -279,6 +392,17 @@ class TestUntitledReferenceList(unittest.TestCase):
         self.assertIn("Supplemental text cites", later)
         self.assertNotIn("Note added", later)
 
+    def test_date_below_the_authors_ends_no_entry(self) -> None:
+        text = "We thank our colleagues.\n\n" + "".join(
+            f"{n}. {name}, R. T. (201{n}).\nKites on beach {n}. J. Wind "
+            f"{n}, 4{n}. https://doi.org/10.1000/wind.{n}\n"
+            for n, name in enumerate(
+                ("Abel", "Brook", "Cole", "Dunn", "Ek"), start=1)
+        )
+        (found,) = reference_lists((chunk("a", text),), LAYOUT)
+        self.assertEqual([e.text[-6:] for e in found.entries],
+                         [f"wind.{n}" for n in range(1, 6)])
+
     def test_numbered_text_that_is_not_a_list(self) -> None:
         for text in (
             # Numbered headings or steps, without years.
@@ -309,12 +433,16 @@ class TestUntitledReferenceList(unittest.TestCase):
                 ("Introduction", "Related work", "Methods", "Results",
                  "Discussion", "Conclusions"), start=1,
             )
-        ) + "Reference list\nLeCun, Y. (2015). Deep learning. Nature.\n"
+        ) + "What we read\nLeCun, Y. (2015). Deep learning. Nature.\n"
         events = "".join(
             f"{n}. {2010 + n}: a milestone of the field is reached.\n"
             for n in range(1, 7)
         )
-        for text in (sections, events):
+        persons = "".join(
+            f"{n}. Ruth Abel: a kite over the beach ({2010 + n}).\n"
+            for n in range(1, 7)
+        )
+        for text in (sections, events, persons):
             with self.subTest(text=text[:20]):
                 passages = [chunk("a", text)]
                 self.assertEqual(reference_lists(passages, LAYOUT), [])

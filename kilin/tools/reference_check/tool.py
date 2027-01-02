@@ -156,6 +156,7 @@ from kilin.tools._shared._rating import (
     suitability_stars,
     unconfirmed,
 )
+from kilin.tools._shared.author_year import read_head
 from kilin.tools._shared.choose_document import choose_document
 from kilin.tools._shared.claims import (
     VERDICT_BACKGROUND,
@@ -185,6 +186,7 @@ from kilin.tools._shared.planning import number_of
 from kilin.tools._shared.references import (
     ReferenceEntry,
     ReferenceList,
+    has_date,
     reference_lists,
 )
 from kilin.tools._shared.search_sources import discover_documents
@@ -196,6 +198,7 @@ from ._citations import (
     Citation,
     CitationScan,
     find_citations,
+    labels_as_numbers,
     superscript_runs,
 )
 from ._latex import latex_references
@@ -287,6 +290,10 @@ _SECOND_STOP: Final[re.Pattern[str]] = re.compile(
 )
 # Missing works that the quick version looks up online.
 _QUICK_LOOKUPS: Final[int] = 5
+# Of the paragraphs in a list that are no references, as many are named, each
+# with its first words.
+_LEFT_OUT_NAMED: Final[int] = 3
+_LEFT_OUT_WORDS: Final[int] = 7
 # A word broken across lines by extraction ("eConnec- tome").
 _BROKEN_WORD: Final[re.Pattern[str]] = re.compile(r"(?<=[a-z])- (?=[a-z])")
 
@@ -424,7 +431,12 @@ class ReferenceReport:
         attempts; ``None`` without adapter-level accounting.
     source_note: str
         For a LaTeX paper, where its references come from and the keys
-        cited but missing from its bibliography; empty otherwise.
+        cited but missing from its bibliography; for another one, the
+        paragraphs of its list that were left out, and whether its text
+        could not be read. Empty otherwise.
+    endnotes: bool
+        Whether the endnotes of a Word file are references, so that it has
+        no list.
 
     """
 
@@ -443,6 +455,7 @@ class ReferenceReport:
     model_calls: dict[str, int] = field(default_factory=dict)
     model_attempts: dict[str, int] | None = None
     source_note: str = ""
+    endnotes: bool = False
 
     def count(self, status: str) -> int:
         """Return how many entries have a match status.
@@ -678,6 +691,10 @@ def check_references(
                selected_list.entries if selected_list is not None else ())
     body = (latex.body if latex is not None else
             selected_list.body if selected_list is not None else ())
+    behind = selected_list.behind if selected_list is not None else ()
+    labels = {entry.label: entry.number for entry in entries if entry.label}
+    body = labels_as_numbers(body, labels)
+    behind = labels_as_numbers(behind, labels)
     matches = settle_duplicates(
         [
             match_reference(
@@ -698,7 +715,7 @@ def check_references(
     superscripts = (
         superscript_runs(file, _config.CITATION_RULES)
         if file is not None and paper.suffix.lower() == ".pdf"
-        and not recognized and body
+        and not recognized and body and not labels
         else None
     )
     scan = find_citations(
@@ -706,18 +723,22 @@ def check_references(
         max((entry.number for entry in entries), default=0),
         superscripts,
         _config.CITATION_RULES,
-        # An unnumbered list may be cited by author and year.
+        # They can be cited by author and year.
         entries=(
-            tuple((entry.number, entry.text) for entry in entries)
-            if latex is None and not any(entry.printed for entry in entries)
-            else ()
+            tuple((entry.number, _labelled(entry)) for entry in entries)
+            if latex is None else ()
         ),
+        behind=behind,
+        printed=any(entry.printed for entry in entries),
     )
 
     source_note = latex.note if latex is not None else ""
     if latex is None and entries and not body:
         source_note = _WORDS.NOT_ISOLATED
         scan = replace(scan, uncited=())
+    if latex is None and selected_list is not None and selected_list.left_out:
+        source_note = " ".join(filter(None, (
+            source_note, _left_out_note(selected_list.left_out))))
 
     cited_by: dict[int, list[Sentence]] = defaultdict(list)
     for citation in scan.citations:
@@ -747,7 +768,60 @@ def check_references(
         after=after,
         links=links,
         source_note=source_note,
+        endnotes=_endnotes_are_references(passages),
     )
+
+
+def _endnotes_are_references(passages: Sequence[Chunk]) -> bool:
+    """Return whether the references of a Word file are its endnotes.
+
+    Their text tells it, but not which sentence each one belongs to. So they
+    are not read as a list.
+
+    Parameters
+    ----------
+    passages: Sequence[Chunk]
+        The paper's passages, which can share lines.
+
+    Returns
+    -------
+    bool
+        True for at least two endnotes that begin with authors and have a
+        date, if the other ones are not more.
+
+    """
+
+    notes = {note for passage in passages
+             for note in _WORDS.ENDNOTE.findall(passage.text)}
+    works = sum(bool(read_head(note) and has_date(note)) for note in notes)
+    return works > 1 and 2 * works >= len(notes)
+
+
+def _left_out_note(texts: Sequence[str]) -> str:
+    """Name the paragraphs of a list that do not look like references.
+
+    Parameters
+    ----------
+    texts: Sequence[str]
+        The paragraphs, at least one.
+
+    Returns
+    -------
+    str
+        How many there are, with the first words of the first ones, so that
+        the user can see whether one of them is a reference after all.
+
+    """
+
+    named = []
+    for text in texts[:_LEFT_OUT_NAMED]:
+        words = text.split()
+        begin = " ".join(words[:_LEFT_OUT_WORDS])
+        named.append(_WORDS.QUOTED.format(text=_escape(
+            begin if len(words) <= _LEFT_OUT_WORDS else f"{begin} …")))
+    if len(texts) > len(named):
+        named.append(_WORDS.MORE.format(number=len(texts) - len(named)))
+    return counted(len(texts), _WORDS.LEFT_OUT, texts="; ".join(named))
 
 
 def _citation_context(
@@ -1042,10 +1116,8 @@ def chat_answer(
         text = _WORDS.NO_REFERENCES.format(name=name)
         return f"{text} {report.source_note}", ()
     if not report.entries:
-        return (
-            _WORDS.NO_LISTS.format(name=name),
-            (),
-        )
+        text = _WORDS.ENDNOTES if report.endnotes else _WORDS.NO_LISTS
+        return text.format(name=name), ()
 
     lines = [_WORDS.CHECK_OF.format(name=name), "", _overview(report)]
     if report.source_note:
@@ -1254,6 +1326,7 @@ def run(
             "beyond_list": list(report.scan.beyond_list),
             "ambiguous": len(report.scan.ambiguous),
             "unresolved": list(report.scan.unresolved),
+            "unsure": list(report.scan.unsure),
             "claims_checked": len(report.verdicts),
             "model_calls": report.model_calls,
             **(
@@ -2074,6 +2147,24 @@ def _listed(
     return lines
 
 
+def _labelled(entry: ReferenceEntry) -> str:
+    """Return a reference behind its label, if the paper prints one.
+
+    Parameters
+    ----------
+    entry: ReferenceEntry
+        The reference.
+
+    Returns
+    -------
+    str
+        "[Ash70] A. Ashkin. …", or the text alone.
+
+    """
+
+    return f"[{entry.label}] {entry.text}" if entry.label else entry.text
+
+
 def _printed(entry: ReferenceEntry) -> str:
     """Return a reference as the answer and the report show it.
 
@@ -2086,13 +2177,14 @@ def _printed(entry: ReferenceEntry) -> str:
     Returns
     -------
     str
-        The text, without the full stop behind a title that ends with "?",
-        "!" or a full stop of its own, and without numbers that can be read
-        as links to evidence (``_escape``).
+        The text, behind its label if it has one, without the full stop
+        behind a title that ends with "?", "!" or a full stop of its own,
+        and without numbers that can be read as links to evidence
+        (``_escape``).
 
     """
 
-    return _escape(_SECOND_STOP.sub(r"\1", entry.text))
+    return _escape(_SECOND_STOP.sub(r"\1", _labelled(entry)))
 
 
 def _problems(report: ReferenceReport) -> list[str]:
@@ -2125,9 +2217,10 @@ def _problems(report: ReferenceReport) -> list[str]:
     if report.scan.beyond_list:
         problems.append(_WORDS.BEYOND_LIST.format(numbers=", ".join(
             str(number) for number in report.scan.beyond_list)))
-    if report.scan.unresolved:
-        problems.append(_WORDS.NOT_IN_LIST.format(works="; ".join(
-            _escape(work) for work in report.scan.unresolved)))
+    for works, words in ((report.scan.unresolved, _WORDS.NOT_IN_LIST),
+                         (report.scan.unsure, _WORDS.UNSURE)):
+        if works:
+            problems.append(words.format(works="; ".join(map(_escape, works))))
     for work, numbers in report.scan.ambiguous:
         problems.append(_WORDS.AMBIGUOUS.format(
             work=_escape(work),
@@ -2440,8 +2533,7 @@ def _marked(sentence: Sentence, citations: Sequence[Citation]) -> str:
             shown = f"{shown} [{numbers}]"
             parts.append(text[position : citation.start])
         elif shown[:1] != "[" and not shown[:1].isalpha():
-            numbers = shown.strip("()").replace(" ", "")
-            shown = f" [{numbers}]"
+            shown = f" [{citation.marker.replace(' ', '')}]"
             parts.append(text[position : citation.start].rstrip())
         else:
             parts.append(text[position : citation.start])
@@ -2561,10 +2653,11 @@ def _display(report: ReferenceReport, sentence: Sentence, number: int) -> str:
         if citation.author_year:
             shown = _escape(shown)
         elif shown[:1] in "[(":
-            inner = shown[1:-1].replace(" ", "")
-            shown = f"⁽{inner.translate(_SUPERSCRIPT)}⁾"
+            numbers = citation.marker.replace(" ", "").translate(_SUPERSCRIPT)
+            place = shown[len(citation.marker) + 1:-1]
+            shown = f"⁽{numbers}{place}⁾"
         elif shown[:1].isdigit():
-            shown = shown.replace(" ", "").translate(_SUPERSCRIPT)
+            shown = citation.marker.replace(" ", "").translate(_SUPERSCRIPT)
         else:
             shown = _escape(shown)
         parts.append(f"**{shown}**" if number in citation.numbers else shown)

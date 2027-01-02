@@ -13,6 +13,8 @@ registered tool's configuration.
 from __future__ import annotations
 
 from dataclasses import FrozenInstanceError, replace
+from itertools import product
+import time
 import unittest
 
 from kilin.tools._shared.references import (
@@ -24,7 +26,12 @@ from kilin.tools._shared.references import (
     reference_lines,
     reference_lists,
 )
-from tests.kilin.tools._shared._references_support import LAYOUT, NUMBERED
+from tests.kilin.tools._shared._references_support import (
+    LAYOUT,
+    NAMES,
+    NUMBERED,
+    pdf_page,
+)
 from tests.kilin.tools._shared._support import chunk
 
 
@@ -63,12 +70,79 @@ class TestReferenceList(unittest.TestCase):
             "# Literature cited",
             "Works Cited",
             "Bibliography",
+            "Bibliographical references",
+            "Literature",
+            "LITERATURE:",
+            "7. Literature",
         ):
             with self.subTest(heading=heading):
                 passages = (chunk("a", f"{heading}\n{ENTRY}\n"),)
                 self.assertEqual(
                     reference_entries(passages, LAYOUT), [ENTRY]
                 )
+
+    def test_headings_of_journals(self) -> None:
+        """A heading can have a number, and space between its letters.
+
+        """
+
+        for heading, label in (
+            ("8. References", "8. References"),
+            ("2.4. References", "2.4. References"),
+            ("7 References", "7 References"),
+            ("VI. REFERENCES", "VI. REFERENCES"),
+            ("**References:**", "References"),
+            ("Reference list", "Reference list"),
+            ("REFERENCES CITED", "REFERENCES CITED"),
+            ("List of References", "List of References"),
+            ("References and further reading",
+             "References and further reading"),
+            ("RE FE RENCES", "REFERENCES"),
+            ("RE FE RENCES AND N OT ES", "REFERENCES AND NOTES"),
+            ("Supplementary R E F E R E N C E S",
+             "Supplementary REFERENCES"),
+        ):
+            with self.subTest(heading=heading):
+                passages = (chunk("a", f"Text.\n{heading}\n{ENTRY}\n"),)
+                (found,) = reference_lists(passages, LAYOUT)
+                self.assertEqual(found.heading, label)
+                self.assertEqual([e.text for e in found.entries], [ENTRY])
+                self.assertEqual(joined_text(found.body).strip(), "Text.")
+        for line in ("2 references", "See the references", "9. References to",
+                     "Preferences", "* References", "Re: fences"):
+            with self.subTest(line=line):
+                passages = (chunk("a", f"Text.\n{line}\n{ENTRY}\n"),)
+                self.assertEqual(reference_lists(passages, LAYOUT), [])
+
+    def test_literature_counts_without_another_heading(self) -> None:
+        """A section about the work of others can have this name as well."""
+
+        text = (f"Kites.\n2. Literature\nThey fly.\nReferences\n{ENTRY}\n")
+        (found,) = reference_lists((chunk("a", text),), LAYOUT)
+        self.assertEqual(found.heading, "References")
+        self.assertIn("2. Literature", joined_text(found.body))
+        text = ("Kites.\n2. Literature\nAbel (2019) has written about kites "
+                "that fly.\nBrook has more of them.\n")
+        self.assertEqual(reference_lists((chunk("a", text),), LAYOUT), [])
+
+    def test_heading_among_thousands_of_empty_lines(self) -> None:
+        """The boxes of a PDF can be empty, and pages begin with a form feed.
+
+        """
+
+        empty = "\n" * 2000
+        text = f"Kites.{empty}They fly.\n\fReferences\n{empty}{ENTRY}\n"
+        start = time.perf_counter()
+        (found,) = reference_lists((pdf_page(text),), LAYOUT)
+        self.assertLess(time.perf_counter() - start, 2)
+        self.assertEqual([entry.text for entry in found.entries], [ENTRY])
+        self.assertEqual(joined_text(found.body).split(),
+                         ["Kites.", "They", "fly."])
+
+    def test_number_of_a_page_above_the_heading(self) -> None:
+        text = f"Text.\n12\nReferences\n{ENTRY}\n"
+        (found,) = reference_lists((chunk("a", text),), LAYOUT)
+        self.assertEqual(found.heading, "References")
 
     def test_max_characters_cuts_the_list(self) -> None:
         passages = (chunk("a", f"References\n{ENTRY}\n{ENTRY}\n"),)
@@ -118,6 +192,20 @@ class TestReferenceBody(unittest.TestCase):
         self.assertEqual(body[1].text, "Results hold [2].\n")
         self.assertEqual((body[1].start_line, body[1].end_line), (3, 4))
 
+    def test_heading_in_a_table_of_contents(self) -> None:
+        """What stands below it is the paper, and no list."""
+
+        contents = ("Contents\nIntroduction\nReferences\nAppendix of knots\n"
+                    "Kites fly in spring [1], and we count them here.\n")
+        for between in ("", "References\n"):
+            text = f"{contents}{between}Cells grow [2].\n"
+            passages = (chunk("a", f"{text}References\n1. {ENTRY}\n"
+                              f"2. {ENTRY}\n3. {ENTRY}\n"),)
+            with self.subTest(between=between):
+                found = reference_lists(passages, LAYOUT)
+                self.assertEqual([len(item.entries) for item in found], [3])
+                self.assertEqual(joined_text(found[0].body), text)
+
     def test_heading_at_passage_start_drops_it(self) -> None:
         passages = (
             chunk("a", "Text [1].\n"),
@@ -139,6 +227,206 @@ class TestReferenceEntries(unittest.TestCase):
         self.assertTrue(entries[4].startswith("Garcia, L."))
         self.assertFalse(any("Not a reference" in e for e in entries))
 
+    def test_numbers_of_other_journals(self) -> None:
+        """Each of these numbers begins an entry, as "1. " does.
+
+        """
+
+        works = (
+            "A. Smith and B. Lee, Phys. Rev. 24, 156\n(1970).",
+            "Ö. Wu, Optics in\n3D Space,\n3rd ed. (Springer, Berlin, 1989).",
+            "D. Ode, E. Gray, F. Brown, and G. Black, Opt. Express 9, 3\n"
+            "(2001); H. White, Opt. Lett. 4, 5 (1999).",
+            "I. Green, The heat of cells, https://example.org/heat (on\n"
+            "6 June 2019).",
+            "K. Garcia, Nat. Phys. 7, 527 (2011).",
+        )
+        whole = [" ".join(work.split()) for work in works]
+        for number in ("({}) ", "({})", "{} ", "{}", "{}.", "{})", "[{}]",
+                       "{}. "):
+            for count in (2, 5):
+                with self.subTest(number=number, count=count):
+                    text = "References\n17\n" + "\n".join(
+                        number.format(n) + work
+                        for n, work in enumerate(works[:count], start=1)
+                    )
+                    (found,) = reference_lists((chunk("a", text),), LAYOUT)
+                    self.assertEqual(
+                        [(e.number, e.printed, e.text)
+                         for e in found.entries],
+                        [(n, True, work) for n, work
+                         in enumerate(whole[:count], start=1)],
+                    )
+
+    def test_numbers_before_names_with_small_letters(self) -> None:
+        text = (
+            "References\n1 van den Berg, M. A study of cells. Cell 1, 2 "
+            "(2019).\n2 de la Tour, O. A study of tissue. Cell 3, 4 (2020).\n"
+        )
+        (found,) = reference_lists((chunk("a", text),), LAYOUT)
+        self.assertEqual([(e.number, e.text[:6]) for e in found.entries],
+                         [(1, "van de"), (2, "de la ")])
+
+    def test_numbers_without_a_space(self) -> None:
+        # Where the numbers are narrow, one with three digits touches the
+        # name. What begins with a small letter or a digit is no name.
+        for first, form in ((98, "{}. "), (98, "[{}] "), (1, "{}. ")):
+            narrow = form.strip()
+            works = [f"{name}, R. Kites, strings, and the height of\n"
+                     f"{first + 1}.5 or {first + 1}.m of sand. J. Wind "
+                     f"{number}, 4–5 (201{number})."
+                     for number, name in enumerate(
+                         ("Abel", "Brook", "C. Cole", "D’Ahl", "Ek"))]
+            text = "References\n" + "".join(
+                f"{(form if number < 2 else narrow).format(first + number)}"
+                f"{work}\n" for number, work in enumerate(works))
+            with self.subTest(form=form, first=first):
+                (found,) = reference_lists((chunk("a", text),), LAYOUT)
+                self.assertEqual(
+                    [(entry.number, entry.text) for entry in found.entries],
+                    [(first + number, " ".join(work.split()))
+                     for number, work in enumerate(works)])
+
+    def test_only_one_kind_of_number_begins_an_entry(self) -> None:
+        text = (
+            "References\n1. Lee, B. A study of stairs over one or\n"
+            "2 Miles. Walking 12, 3–4 (2019).\n"
+            "2. Smith, J. Shoes for stairs. Walking 13, 5–6 (2020).\n"
+        )
+        (found,) = reference_lists((chunk("a", text),), LAYOUT)
+        self.assertEqual([(e.number, e.text[:5]) for e in found.entries],
+                         [(1, "Lee, "), (2, "Smith")])
+
+    def test_a_missing_number_does_not_join_the_rest(self) -> None:
+        text = "References\n" + "".join(
+            f"{n} A. Smith, J. Phys. Chem. {n}, 15{n} (197{n}).\n"
+            for n in (1, 2, 3, 5, 6)
+        )
+        (found,) = reference_lists((chunk("a", text),), LAYOUT)
+        self.assertEqual([e.number for e in found.entries], [1, 2, 3, 5, 6])
+
+    def test_numbers_that_stand_alone_without_a_mark(self) -> None:
+        """Columns can tear numbers from their entries, also the first.
+
+        """
+
+        text = (
+            "References\n1\n"
+            "Lee B, Wu C. A study of cells. Cell 2019; 1: 2–3.\n"
+            "2  Smith J, Ode D. A study of tissue. Cell 2020; 3: 4–5.\n"
+            "417\n"
+            "Gray E, Hill F. A study of fibres. Cell 2021; 5: 6–7.\n"
+            "3\n4\n"
+            "Rossi M, Ek N. A study of muscle. Cell 2022; 7: 8–9.\n"
+            "5\n"
+            "5  Young Z, Ali K. A study of bone. Cell 2023; 9: 10–11.\n"
+            "6  Zhou Y, Berg L. A study of skin. Cell 2024; 11: 12–13.\n"
+        )
+        (found,) = reference_lists((chunk("a", text),), LAYOUT)
+        self.assertEqual(
+            [(e.number, e.printed, e.text[:4]) for e in found.entries],
+            [(1, True, "Lee "), (2, True, "Smit"), (3, True, "Gray"),
+             (4, True, "Ross"), (5, True, "Youn"), (6, True, "Zhou")],
+        )
+
+    def test_other_numbers_have_to_begin_a_list(self) -> None:
+        """A line that begins with a number is not enough.
+
+        """
+
+        for text in (
+            # Parts of entries, in a list that has no numbers.
+            "Lee, B. (2019). Ten thousand steps and\n"
+            "1 Mile of stairs. Walking, 12, 3–4.\n"
+            "Smith, J. (2020). Shoes for 1 or\n"
+            "2 Miles of stairs. Walking, 13, 5–6.\n",
+            # Numbers that do not go on.
+            "1 Mile of stairs. Walking 12, 3–4 (2019).\n"
+            "9 Lives of a cat. Walking 13, 5–6 (2020).\n",
+        ):
+            with self.subTest(text=text[:20]):
+                (found,) = reference_lists(
+                    (chunk("a", "References\n" + text),), LAYOUT)
+                self.assertEqual(len(found.entries), 2)
+                self.assertFalse(any(e.printed for e in found.entries))
+                self.assertIn("1 Mile of stairs", found.entries[0].text)
+
+    def test_items_that_word_or_markdown_numbers(self) -> None:
+        """Each item is an entry. Its number is the place in the list.
+
+        """
+
+        for mark in ("- ", "* ", "• "):
+            for gap in ("\n", "\n\n"):
+                with self.subTest(mark=mark, gap=gap):
+                    text = "## References\n\n" + gap.join((
+                        f"{mark}Lee, B. A study that goes on\n"
+                        "  below its first line. Cell 1, 2 (2019).",
+                        f"{mark}Smith, J. In 2016. A dated title.\n"
+                        "  Science 3, 4 (2018).\n  - A remark. 2019.",
+                        f"{mark}Wu, X. arXiv:2001.01234 [cs.LG] 2020",
+                    ))
+                    (found,) = reference_lists((chunk("a", text),), LAYOUT)
+                    self.assertEqual(
+                        [(e.number, e.printed, e.text[:8])
+                         for e in found.entries],
+                        [(1, False, "Lee, B. "), (2, False, "Smith, J"),
+                         (3, False, "Wu, X. a")],
+                    )
+                    self.assertTrue(found.entries[1].text.endswith("2019."))
+
+    def test_page_on_a_line_of_its_own(self) -> None:
+        """The page of an article can stand alone on the next line.
+
+        """
+
+        for before, page, expected in (
+            # Physical Society of Japan: volume, year, page.
+            ("Nat. Phys. 7 (2011)", "527.", "Nat. Phys. 7 (2011) 527."),
+            # Astronomy: year, journal, volume, page.
+            ("2016, J. Colloid Interface Sci., 461,", "99701",
+             "2016, J. Colloid Interface Sci., 461, 99701"),
+            # Three digits could also be the number of a page.
+            ("2019, Kite Lett., 75,", "594", "2019, Kite Lett., 75, 594"),
+            ("Kite Lett., 2019, 75,", "594", "Kite Lett., 2019, 75, 594"),
+            ("Kite Lett 2019;75(2):", "594.", "Kite Lett 2019;75(2): 594."),
+        ):
+            for gap in ("\n", "\n\n"):
+                with self.subTest(before=before, gap=gap):
+                    text = (
+                        f"References\n1. Lee, B. A study. {before}{gap}{page}"
+                        "\n2. Smith, J. Another study of it. Cell 3 (2018) "
+                        "4.\n"
+                    )
+                    (found,) = reference_lists((chunk("a", text),), LAYOUT)
+                    self.assertEqual(
+                        [e.text for e in found.entries],
+                        [f"Lee, B. A study. {expected}",
+                         "Smith, J. Another study of it. Cell 3 (2018) 4."],
+                    )
+
+    def test_number_of_a_page_is_not_the_page_of_an_article(self) -> None:
+        text = (
+            "References\n1. Lee, B. A study. J. Colloid Interface Sci. 461,\n"
+            "12\n99701 (2016).\n2. Smith, J. A study. Nature 1, 2-3 (2019)\n"
+            "13\n3. Wu, X. A third study of cells. Cell 7, 8-9 (2021).\n"
+        )
+        self.assertEqual(reference_entries((chunk("a", text),), LAYOUT), [
+            "Lee, B. A study. J. Colloid Interface Sci. 461, 99701 (2016).",
+            "Smith, J. A study. Nature 1, 2-3 (2019)",
+            "Wu, X. A third study of cells. Cell 7, 8-9 (2021).",
+        ])
+
+    def test_number_below_a_whole_entry_is_no_page(self) -> None:
+        text = (
+            "References\n1.\nLee, B. A study of cells. Nature 1, 2-3 (2019)\n"
+            "2.\nSmith, J. A study of tissue. Nature 4, 5-6 (2020)\n"
+        )
+        entries = numbered_reference_entries((chunk("a", text),), LAYOUT)
+        self.assertEqual([(e.number, e.printed, e.text[-6:])
+                          for e in entries],
+                         [(1, True, "(2019)"), (2, True, "(2020)")])
+
     def test_two_column_list_splits_at_entry_ends(self) -> None:
         entries = reference_entries((chunk("a", TWO_COLUMN),), LAYOUT)
         self.assertEqual(
@@ -157,7 +445,7 @@ class TestReferenceEntries(unittest.TestCase):
         text = (
             f"{running}\nIntro.\n{running}\nReferences\n"
             "Smith, J. A study of cells. Nature 1, 2-3 (2019).\n"
-            "12\n"
+            "12\n– 31 –\n- 32 -\n"
             f"{running}\n"
             "PLOS ONE | https://doi.org/10.1371/x\n"
             "Lee, K. Another study of tissue. Science 4, 5-6 (2020).\n"
@@ -171,6 +459,34 @@ class TestReferenceEntries(unittest.TestCase):
                 "Lee, K. Another study of tissue. Science 4, 5-6 (2020).",
             ],
         )
+
+    def test_words_that_stand_alone(self) -> None:
+        """Many books can have the same publisher on their last line."""
+
+        for end in ("Press.", "Sand Press."):
+            works = [f"{name}, R. (201{number}). Kites of the north, and a "
+                     f"wind from the sea. Skagen: {end}"
+                     for number, name in enumerate(
+                         ("Abel", "Brook", "Cole", "Dunn", "Ek"), start=1)]
+            text = "References\n" + "".join(
+                work.replace(f" {end}", f"\n{end}\n") for work in works)
+            with self.subTest(end=end):
+                self.assertEqual(
+                    reference_entries((chunk("a", text),), LAYOUT), works)
+
+    def test_years_that_stand_alone(self) -> None:
+        # In narrow columns, many references can have the same last line. It
+        # is no running head, as the name of a journal on each page is.
+        for year in ("(2016).", "2016.", "(2016)", "2016;"):
+            works = [f"{name}, R. Kites of the north. J. Wind {number}, 4–5 "
+                     f"{year}" for number, name in enumerate(
+                         ("Abel", "Brook", "Cole", "Dunn", "Ek"), start=1)]
+            text = "References\n" + "The Wind\n".join(
+                f"{number}. {work}\n".replace(f" {year}", f"\n{year}")
+                for number, work in enumerate(works, start=1))
+            with self.subTest(year=year):
+                self.assertEqual(
+                    reference_entries((chunk("a", text),), LAYOUT), works)
 
     def test_layout_thresholds_are_the_callers(self) -> None:
         # With fewer numbered lines than required, entries split at their
@@ -361,6 +677,87 @@ class TestReferenceEntries(unittest.TestCase):
             with self.subTest(printed=printed):
                 self.assertEqual(_accents_joined(printed), name)
 
+    def test_end_in_the_style_of_chemists(self) -> None:
+        """Year, volume, page: it divides a list without its numbers."""
+
+        works = [f"R. {name}, Kite Lett., 201{number}, {number}, {number}0–"
+                 f"{number}9." for number, name in enumerate(
+                     ("Abel", "Brook", "Cole", "Dunn", "Ek"), start=1)]
+        for numbers in ("1.\n2.\n3.\n4.\n5.\n", ""):
+            text = f"References\n{numbers}" + "\n".join(works)
+            with self.subTest(numbers=numbers):
+                self.assertEqual(
+                    reference_entries((pdf_page(text),), LAYOUT), works)
+
+    def test_address_that_ends_a_line_behind_its_first_word(self) -> None:
+        works = ("Abel, R. (2019). Kites. https://kites.example/abel",
+                 "M. Brook, Sand, 2018. http://kites.example/brook",
+                 "Cole, S. (2017). Silk. https://kites.example/cole")
+        for numbers in (("", "", ""), ("1. ", "2. ", "3. ")):
+            text = "References\n" + "\n".join(
+                number + work.replace("://", mark) for number, work, mark in
+                zip(numbers, works, (":\n//", ":\n//", ":/\n/")))
+            with self.subTest(numbers=numbers):
+                self.assertEqual(
+                    reference_entries((pdf_page(text),), LAYOUT), list(works))
+        # The last reference ends with such a line, and a long text follows.
+        lines = [f"The office has counted the kites of beach {number} since"
+                 for number in range(12)]
+        text = "\n".join(("References", *works[:2], works[2].replace(
+            "://", ":\n//"), *lines))
+        self.assertEqual(
+            reference_entries((pdf_page(text),), LAYOUT), list(works))
+
+    def test_address_whose_end_stands_on_the_next_line(self) -> None:
+        """A reference ends with it, though its last word says nothing."""
+
+        for address in ("https://doi.org/10.1000/\nkites.abel",
+                        "http://kites.example/\n2019/rules.asp",
+                        "https://kites.example/data-\nof-abel"):
+            works = (f"Abel, R. (2019). Kites. {address}",
+                     "Brook M. Sand, 2018. Sand Press.",
+                     "Cole, S. (2017). Silk. Sand Press.")
+            text = "\n".join(("References", *works))
+            with self.subTest(address=address):
+                self.assertEqual(
+                    reference_entries((pdf_page(text),), LAYOUT),
+                    [work.replace("\n", "") for work in works])
+
+    def test_numbers_of_the_lines_of_a_draft(self) -> None:
+        """Each line of a manuscript can have a number, which is no page."""
+
+        works = (
+            "Abel, R. (2019). Kites and sand. Journal of Wind, 5, ¶122–131.",
+            "Brook, M. (2018). Silk. J Wind. 2018;4(2):111–¶120.",
+            "Cole, S. (2017). Silk and sand. https://doi.org/10.1000/¶silk.7",
+            "Dunn, S. (2016). Wool. Journal of Wind, 8, 2–9. PMID: 177284",
+            "Ek, R. (2015). Kites that ¶fly. Journal of Wind, 11, 155–164.",
+            "Falk, R. (2014). Kites and wool. Journal of Wind, 12, ¶166–175.")
+        lines = [line.rstrip() for work in works for line in work.split("¶")]
+        for first, step, behind in product(
+                (7, 594), (1, 2, 5), (False, True)):
+            text = ["References"]
+            for row, line in enumerate(lines):
+                number = [str(first * step + row)] * (row % step == 0)
+                text += [line, *number] if behind else [*number, line]
+            with self.subTest(first=first, step=step, behind=behind):
+                self.assertEqual(
+                    reference_entries(
+                        (pdf_page("\n".join(text)),), LAYOUT),
+                    [work.replace("¶", "") for work in works])
+
+    def test_pages_that_stand_alone_in_a_row(self) -> None:
+        """They count no lines, even if 595 follows 594 by chance."""
+
+        pages = ("594", "595", "612", "40", "633", "71")
+        works = [f"R. {name}, Kite Lett., 2018, 75, ¶{page}"
+                 for name, page in zip(NAMES, pages)]
+        text = "\n".join(("References", *(
+            f"{number}. {work}".replace(" ¶", "\n")
+            for number, work in enumerate(works, start=1))))
+        self.assertEqual(reference_entries((pdf_page(text),), LAYOUT),
+                         [work.replace("¶", "") for work in works])
+
     def test_dois_broken_over_lines(self) -> None:
         # A DOI broken over lines is joined without a space, and a line
         # ending in a DOI ("10.1101/447995") is not a "12 / 25" footer.
@@ -374,16 +771,21 @@ class TestReferenceEntries(unittest.TestCase):
             "Kunst M, Baier H. 2019. An atlas. Neuron 103:21–38. DOI:\n"
             "https://doi.org/10.1016/j.neuron.\n"
             "2019.04.034, PMID: 31147152\n"
+            "Lind R, Moe M. 2018. Kites and sand. Wind 3:4–5. DOI:\n"
+            "https://doi.\n"
+            "org/10.1000/\n"
+            "kites.5, PMID: 31147153\n"
             "Shamash P, Steinmetz N. 2018. A tool for electrode tracks.\n"
             "bioRxiv. DOI: https://doi.org/10.1101/447995\n"
             "12 / 25\n"
         )
         entries = reference_entries((chunk("a", text),), LAYOUT)
-        self.assertEqual(len(entries), 4)
+        self.assertEqual(len(entries), 5)
         for entry, doi in zip(entries, (
             "https://doi.org/10.7554/eLife.53350,",
             "https://doi.org/10.1101/727529",
             "https://doi.org/10.1016/j.neuron.2019.04.034,",
+            "https://doi.org/10.1000/kites.5,",
             "https://doi.org/10.1101/447995",
         )):
             with self.subTest(doi=doi):
@@ -397,7 +799,7 @@ class TestReferenceEntries(unittest.TestCase):
             "2. Garcia L. A full reference about tissue dynamics. "
             "Science 2021;13:33.\n"
         )
-        passages = (chunk("a", text),)
+        passages = (pdf_page(text),)
         standard = numbered_reference_entries(passages, LAYOUT)
         self.assertEqual([entry.number for entry in standard], [2])
         seen = []
@@ -414,6 +816,32 @@ class TestReferenceEntries(unittest.TestCase):
         )
         self.assertTrue(extended[0].printed)
         self.assertEqual(seen, ["Nature 2020;12:22."])
+
+    def test_short_references_of_a_numbered_list(self) -> None:
+        """Where every number begins an entry, short ones are kept.
+
+        """
+
+        text = (
+            "References\n"
+            "1. Lee, B. A study of cells in culture. Nature 1, 2-3 (2019).\n"
+            "2. arXiv:2001.01234\n"
+            "3. J. Rossi, private communication.\n"
+            "4. Ibid.\n"
+            "5. Smith, J. A study of tissue. Nature 4, 5-6 (2020).\n"
+        )
+        passages = (pdf_page(text),)
+        (found,) = reference_lists(
+            passages, LAYOUT, accept_short=lambda entry: False)
+        self.assertEqual([e.number for e in found.entries], [1, 2, 3, 5])
+        # With fewer numbers, and for other tools, the limit holds.
+        (found,) = reference_lists(
+            (pdf_page(text[:text.index("4. Ibid.")]),), LAYOUT,
+            accept_short=lambda entry: False)
+        self.assertEqual([e.number for e in found.entries], [1])
+        self.assertEqual(
+            [e.number for e in numbered_reference_entries(passages, LAYOUT)],
+            [1, 5])
 
     def test_lone_numbers_go_to_unnumbered_entries(self) -> None:
         # PLOS prints some numbers apart from their entries ("6.", "7."),
@@ -445,6 +873,41 @@ class TestReferenceEntries(unittest.TestCase):
         # The DOI broken over lines is joined without a space.
         self.assertIn("j.neuro.2013.07.003 PMID", entries[0].text)
 
+    def test_lone_numbers_and_authors(self) -> None:
+        # The numbers stand in a column of their own, one is lost, and the
+        # entries have no end that tells them apart.
+        text = (
+            "References\n1.\n2.\n3.\n"
+            "Abel RT, Brook M. Kites in the\n"
+            "Sand Wind 2019, 3, on page 45\n"
+            "Cole S, Dunn I. Tails in the\n"
+            "Sand Wind 2020, 5, on page 67\n"
+            "Ek L, Fox P. Silk and 2021 as the year of\n"
+            "Vitamin D. Tails in the sand, 7, on page 89\n"
+            "Gray E, Hill A. Lines in the\n"
+            "Sand Wind 2022, 9, on page 10\n"
+        )
+        entries = numbered_reference_entries((chunk("a", text),), LAYOUT)
+        self.assertEqual(
+            [(e.number, e.printed, e.text[:4]) for e in entries],
+            [(1, True, "Abel"), (2, True, "Cole"), (3, True, "Ek L"),
+             (4, False, "Gray")],
+        )
+
+    def test_end_that_is_broken_over_two_lines(self) -> None:
+        # Otherwise the second reference takes the third one with it, and its
+        # number goes to the fourth.
+        names = ("Abel", "Brook", "Cole", "Dunn", "Ek")
+        text = "References\n" + "".join(
+            f"{number}.\n{name} R. Kites of the north and their strings. J "
+            f"Wind 201{number};{number}: {number}0–{number}9.\n"
+            for number, name in enumerate(names, start=1)
+        ).replace("2: 20–29.", "2:\n20–29.")
+        self.assertEqual(
+            [(entry.number, entry.text.split()[0]) for entry in
+             numbered_reference_entries((chunk("a", text),), LAYOUT)],
+            list(enumerate(names, start=1)))
+
     def test_numbers_inside_an_entry_start_no_entry(self) -> None:
         # A page range wrapped after its dash ("919–\n927.") looks like an
         # entry number but does not follow the previous one.
@@ -461,6 +924,90 @@ class TestReferenceEntries(unittest.TestCase):
         entries = numbered_reference_entries((chunk("a", text),), LAYOUT)
         self.assertEqual([e.number for e in entries], [46, 47, 48])
         self.assertIn("919– 927. https://doi.org", entries[1].text)
+
+    def test_one_in_the_middle_of_a_reference(self) -> None:
+        """It begins no second list."""
+
+        names = ("Abel", "Brook", "Cole", "Dunn", "Ek", "Falk")
+        for title in ("A (4, 6,\n1) design of strings", "Kites and sand –\n"
+                      "1. A review of the north"):
+            # Without a date, nothing but the heading tells the list.
+            for heading, end in (
+                ("References\n", "J. Wind 3, 10–19 (2019)."),
+                ("References\n", "Sand Press."),
+                ("", "J. Wind 3, 10–19 (2019)."),
+            ):
+                works = [f"{name}, R. {title} by {name}. {end}"
+                         for name in names]
+                text = f"Kites fly [1–6].\n{heading}" + "\n".join(
+                    f"{number}. {work}"
+                    for number, work in enumerate(works, start=1))
+                with self.subTest(title=title, heading=heading, end=end):
+                    (found,) = reference_lists(
+                        (replace(chunk("a", text), kind="pdf_page"),), LAYOUT)
+                    self.assertEqual([entry.text for entry in found.entries],
+                                     [" ".join(work.split())
+                                      for work in works])
+
+    def test_headings_and_notes_behind_the_list(self) -> None:
+        works = ["Abel, R. Kites of the north. J. Wind 1, 2–3 (2019).",
+                 "Brook, M. The book of kites. J. Wind 4, 5–6 (2020)."]
+        for heading in (
+            "Acknowledgements", "ACKNOWLEDGMENTS", "Acknowledgment We thank",
+            "A C K N O W L E D G M E N T S", "AC KNOWLED GME NTS",
+            "Author Contributions", "Funding", "Funding The Sand Office",
+            "FUNDING:", "Appendix A", "Conflict of Interest: none",
+            "Conflict of Interest Statement: We have", "Competing interests",
+            "Declaration of interests", "Online Methods", "STAR★METHODS",
+            "KEY RESOURCES TABLE", "Supplementary information accompanies",
+            "SUPPORTING INFORMATION", "Supporting information is on the web.",
+            "S U P P O R T I N G I N F O R M AT I O N", "Publisher’s note The",
+            "Publisher's  Note  The  beach  office", "Data availability",
+            "Open Access This article is free.", "Supplementary Methods",
+            "Supplemental results", "How to cite this article: Dunn I",
+            "Address correspondence to:", "Pre-publication history",
+            "Correspondence and requests for materials should go to Mia.",
+            "Table 1. The kites of the office", "Fig. 2 | The beach",
+        ):
+            text = ("References\n" + "\n".join(works)
+                    + f"\n{heading}\nAll kites are in the office.\n")
+            with self.subTest(heading=heading):
+                self.assertEqual(
+                    reference_entries((chunk("a", text),), LAYOUT), works)
+
+    def test_parts_of_a_draft_behind_the_list(self) -> None:
+        """Tables and legends stand behind the references of a manuscript."""
+
+        works = ["Abel, R. (2019). Kites of the north. J. Wind, 1, 2–3.",
+                 "Brook, M. (2020). The book of kites. J. Wind, 4, 5–6."]
+        for heading in ("Tables", "FIGURES", "Figure legends", "Legends",
+                        "Tables and Figures", "List of figures:",
+                        "Supplementary Materials", "Table captions"):
+            for page, gap in ((pdf_page, "\n"),
+                              (lambda text: chunk("a", text), "\n\n")):
+                text = gap.join(("References", *works, heading,
+                                 "The kites that the office has counted"))
+                with self.subTest(heading=heading, gap=gap):
+                    (found,) = reference_lists((page(text),), LAYOUT)
+                    self.assertEqual(
+                        [entry.text for entry in found.entries], works)
+                    self.assertEqual(found.left_out, ())
+
+    def test_words_of_a_heading_in_a_title(self) -> None:
+        for title in ("funding of kites", "Funding of kites", "appendix of",
+                      "Conflict of interest in the office of the beach",
+                      "open access this article has", "Methods", "Open Access",
+                      "supporting information of a kite",
+                      "Supplementary information-based kites",
+                      "Tables for the office", "tables", "Legends of kites",
+                      "Figures Old and New", "Supplementary material is"):
+            text = (f"Abel, R. All kites of the north, and their\n{title}\n"
+                    "J. Wind 1, 2–3 (2019).\n")
+            with self.subTest(title=title):
+                self.assertEqual(
+                    reference_entries(
+                        (chunk("a", f"References\n{text}"),), LAYOUT),
+                    [" ".join(text.split())])
 
     def test_captions_and_restarted_numbers_end_the_list(self) -> None:
         entries = "".join(

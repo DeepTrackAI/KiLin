@@ -35,36 +35,98 @@ reason. Only the last question goes to the answering model.
 The rules are in `kilin/tools/_shared/references.py`; other tools use them with
 their own limits. They copy the entries of the paper and invent nothing.
 
-- **Beginning and end.** A list begins at its heading. It ends at the next
-  heading (acknowledgements, supplementary information, another list), at the
-  caption of a table or figure, or where the numbers start again at 1. A number
-  that does not follow the one before, such as the second half of a range of
-  pages ("…919–\n927."), stays inside its entry.
+- **Beginning and end.** A list begins at its heading, such as "References and
+  Notes", "8. References" or "Bibliography", also if a journal prints it with
+  space between the letters. "Literature" counts if the text has none of the
+  others. A heading in the table of contents begins no list. It ends at the
+  next heading (acknowledgements, supplementary information, another list, or
+  "Figure legends" in a draft), at the note of a publisher, at the caption of a
+  table or figure, or where the numbers start again at 1. If the last entry of
+  a page is longer than any reference, it ends where a reference can end: an
+  appendix or the lives of the authors can follow without a known heading.
+- **Numbers.** In a numbered list, each entry begins with the next number:
+  `[3]`, `3.`, `3)`, `(3)`, or `3` alone, also a raised one, with or without a
+  space in front of a name ("110.Smith"). A number or label that stands alone
+  on its line belongs to the line below. A number that does not follow the one
+  before, such as the second half of a range of pages ("…919–\n927."), stays
+  inside its entry. Where Word or Markdown numbers the list, the text has only
+  a mark for each entry; its number is then its place in the list. A "1)"
+  behind a comma, a bracket or a dash, "a (4, 6," / "1) design", does not begin
+  a second list.
+- **Labels.** Some lists print a label in place of a number: "[LDS+02] J.
+  Liphardt, …" in mathematics, "[Liphardt et al., 2002] Jan Liphardt, …" in
+  computer science, "[S3]" in a supplement. The entries are then numbered in
+  their order, and the answer shows the label behind the number. A list has
+  labels if it begins with one, and two of them have digits or there are five.
+- **Authors.** In a list without numbers, a reference begins where the one
+  before is complete and a line begins with authors in a usual form: "Smith,
+  J. A.", "Smith JA", "Smith, John A.", "John A. Smith", or an organization
+  before the year. The names can go on over several lines. Where the year
+  stands at the end, one name alone could also be a publisher: it has to have
+  the form of the other names and to go on in the alphabet. If most references
+  begin with something else, such as their titles, the list is divided at
+  their ends. A dash for the authors of the reference before, "———, 2016.",
+  begins a reference too, and their names are put in its place. So does a title
+  in quotation marks behind a complete reference, as of a page without authors.
+- **Paragraphs.** A Word, Markdown or text file has no pages, and an empty line
+  ends a paragraph there. Most paragraphs are one reference each. One that goes
+  on with the reference before belongs to it, such as its DOI, or the next line
+  of a text that was pasted from a PDF. One that has neither authors at its
+  beginning nor a date or an address is left out, and the answer names it. A
+  heading ends the list, unless references follow on it ("Books").
+- **Marks, notes and comments.** A mark in front of a reference, such as
+  "*Smith, J." or "•• 12.", is no part of it. A note between the heading and
+  the first reference ("References marked with an asterisk are included in the
+  analysis.") is left out, and the answer names it. A comment that a journal
+  prints below a reference belongs to that reference.
 - **Several lists.** A paper can have a main and a supplementary list, each
   numbered from 1. The one that the question names is checked; otherwise the
   user chooses. Where nobody can be asked, it is the first one, and the answer
   says so. Citations are looked for in the text that belongs to the chosen
-  list.
+  list. A list that goes on with the numbers of the one before is a part of it:
+  some journals print the references 1–56, then the methods, and then those
+  that only the methods cite, 57–74. The text in between cites the list, too,
+  and so does the text behind the last list.
 - **No heading.** A list without one needs at least five entries in order,
   numbered with brackets, a full stop or a closing parenthesis, with authors
   and dates, a place in a journal or a strong identifier, and a recognizable
-  end. Dates in a chronology or instructions that mention an identifier are not
-  enough. A heading in the same list counts more than such a run of numbers.
-- **What belongs to an entry.** Its DOI or PMID on the next line does; text and
-  captions after it do not. Short notes and links to supplements between two
-  printed numbers are kept if the list around them is clear. Page numbers,
-  running heads and the number of the article at the foot of a page are
-  removed, the latter only if it is confirmed by several pages. Lines that two
-  indexed passages share are read once.
-- **PDF.** Two columns can be mixed in the extracted text, so the pages are
-  read again column by column. This text is used only if it has the same list
-  in the same order and belongs to the same pages. Pages from text recognition
-  keep their order, and a page that is not indexed adds nothing. In doubt, the
-  indexed text counts.
+  end. An address alone is an entry as well. Dates in a chronology or
+  instructions that mention an identifier are not enough. Other text can divide
+  the list, for instance the last lines of the paper, above the second column.
+  A short text in between, such as the head of a page or a comment on a
+  reference, does not matter if few references have one. A heading in the same
+  list counts more than such a run of numbers. The other forms of numbers count
+  in a text that has neither: raised ones, for instance, which Word puts in
+  front of endnotes when it saves a PDF.
+- **What belongs to an entry.** Its DOI or PMID on the next line does, and the
+  second half of an address or the page behind a volume; text and captions
+  after it do not. Short notes and links to supplements between two printed
+  numbers are kept if the list around them is clear. Page numbers, running
+  heads and the number of the article at the foot of a page are removed, the
+  latter only if it is confirmed by several pages. A head or foot can also look
+  like a reference: the first and last lines of a page are left out if they
+  stand on three pages, also with another page number. Of a heading on each
+  page of the list, the first one counts. Lines that two indexed passages share
+  are read once.
+- **PDF.** The columns can be mixed in the extracted text, so pages with two or
+  three columns of the same width are read again column by column, and a number
+  that is printed beside a reference comes in front of it. If the text ends in
+  all columns above the heading of the list, it is read before the list. A page
+  is used in this way only if it has the same lines, in any order. The text by
+  columns counts if more of its references have a date, a usual length and the
+  next number, or end as references do. The lines of the list are then taken
+  out of the text that cites it. Pages from text recognition keep their order,
+  and a page that is not indexed adds nothing. In doubt, the indexed text
+  counts.
 
 If the text of the paper cannot be separated safely from an earlier list, it is
 not used, and the answer says that citations and claims could not be checked.
 That no list is found does not mean that the paper has none.
+
+Endnotes of a Word file are no list yet, because what is read of the file does
+not tell which sentence each of them belongs to. If most of them are
+references, the answer asks for a PDF of the file, whose raised numbers tell
+it.
 
 ## Matching references to files
 
@@ -94,39 +156,72 @@ claims are provisional until the file has been checked.
 
 ## Finding the citations
 
-The text before the list is searched for these forms (`_citations.py`):
+The text before the list is searched for these forms, and tells which of them
+the paper uses. The text behind the last list is searched for the same form. By
+author and year, only what fits an entry counts there, because it can also have
+another list, such as the other papers of a series (`_citations.py`):
 
-- **Numbers in brackets** (`[3]`, `[2, 5–7]`) or parentheses (`(6,7)`), if the
-  paper uses parentheses more often. The number of an equation or a step is no
-  citation.
+- **Numbers in brackets** (`[3]`, `[2, 5–7]`, `[3, Theorem 1.2]`) or
+  parentheses (`(6,7)`), if the paper uses parentheses more often. The number
+  of an equation or a step is no citation.
+- **Labels in brackets** (`[Ash70, LDS+02]`, `[S1–S3]`), if the list has these
+  labels. The answer shows the numbers of the entries in their place.
 - **Raised numbers** in a PDF. The font size and position of the print have to
   confirm them; exponents, units and subscripts are left out, and so are the
   numbers in a list of authors. A range that is broken over two lines
   ("accumulation⁵⁹⁻" / "⁶¹") is read as one. The count in "high (3)⁴⁵,⁴⁶" is no
-  argument of a function.
+  argument of a function. Four digits and more are numbers of the list in a row,
+  as Word prints endnotes that stand together: "⁸⁹¹⁰" for 8, 9 and 10.
 - **Written numbers**: `Ref. 50`, `refs. 12,13`, `refs 8,19,20`, also in a
   paper that has no others.
-- **Author and year**, if the list has no printed numbers. Then the entries are
-  numbered in their order, and these forms are looked for: "(Smith 2020)",
-  "(Smith et al., 2020; Lee and Wu 2019a, b)", with "e.g.", "see" or a page,
-  and "Smith and Lee (2020)" or "Smith et al. (2020a, 2021)" in a sentence
-  (`kilin/tools/_shared/author_year.py`). This form is used if more of its
-  citations fit entries than numbers are found.
+- **Author and year**, also if the list has numbers. Entries without one are
+  numbered in their order. These forms are looked for: "(Smith 2020)",
+  "(Smith et al., 2020; Lee and Wu 2019a, b)", with "e.g.", "see" or a page
+  ("2020, p. 17" or "2020: 17"), and "Smith and Lee (2020)" or "Smith et al.
+  (2020a, 2021)" in a sentence, also "Smith/Lee (2020)" and "Smith and
+  colleagues (2020)", all of them also in square brackets
+  (`kilin/tools/_shared/author_year.py`). This form is used if it cites more
+  entries than the numbers do, or, in a list without printed numbers, more than
+  half of them: brackets can also have the numbers of equations, steps or
+  paragraphs.
 
 A citation by author and year means the entry with the same first author and
-year. The last word of a family name counts, without accents and case. Names of
-organizations count as a whole, also those with "of". A second author and the
-number of authors have to agree, as far as they are known. Entries with the
-same first author and year get "a", "b", ... in the order of the list, if these
-letters are not printed. A citation that fits several entries is listed as
-ambiguous, and these entries are not called uncited. One that fits none is
-listed as not in the list, but only if its form is certain ("et al.", two
-authors, or next to another citation), so "(Phase 2020)" is ignored.
+year. A label in front of the entry says both. Otherwise, the list can print
+the authors in every usual form: "Smith, J. A.", "Smith JA", "Smith, John A.",
+"John A. Smith", "Smith et al." or the name of an organization, with a comma,
+"and", "&" or a slash between them. The year stands behind them, also with its
+month ("Mar. 2020"), or at the end of the entry; the day on which a page was
+read is not meant. Of the years of two editions, "1950/2020", one has to agree,
+and an entry without a year fits if no other one does. The last word of a
+family name counts, without accents, hyphens and case, also if the end of a
+line divides it ("Heu-" / "vel"). Names of organizations count as a whole, also
+those with "of", and the text is searched for those that the list has ("Kite
+contributors, 2020"). Their short name fits too ("WHO 2020" for the "World
+Health Organization"): in capitals, the first letters of the words with more
+than three letters. A second author and the number of authors have to agree, as
+far as they are known. Entries with the same first author and year get "a",
+"b", ... in the order of the list, if these letters are not printed. A citation
+that fits several entries is listed as ambiguous, and these entries are not
+called uncited.
+
+Words in front of the authors can be read as names: in "(KITE, Smith et al.,
+2020)", what is cited stands there. If a citation with several names fits no
+entry, it means the one that has all these names and the year, and whose first
+author is among them, or the one that fits it without the first name.
+
+A citation that fits none is listed as not in the list. What could also be
+something else, because its name is not one family name ("The Ice Office,
+2020"), is listed apart from it, as something that looks like a citation. A
+name alone is left out if an entry has it together with this year, for instance
+as its second author, if a volume follows ("Nature (2015) 12:5"), and if it is
+a common word ("Phase 2020").
 
 A sentence that is broken by the end of a page is put together first, also
 around a page number, a running head, or the caption of a figure at the top of
-the next page. The caption keeps its own citations. This follows the pages and
-lines of the file; where they are missing or unclear, nothing is joined.
+the next page. The caption keeps its own citations. A citation at the top of a
+page, "(Smith, 2020)." or the second half of one, "Smith, 2020).", belongs to
+the sentence above it. This follows the pages and lines of the file; where they
+are missing or unclear, nothing is joined.
 
 The answer names references that are never cited, and numbers that are cited
 but not in the list. The latter usually means that the list was divided
@@ -153,9 +248,17 @@ only to explain what is missing or ambiguous. See
 Citation commands (`\cite`, `\citep`, `\citet`, `\parencite`, `\autocite`, ...)
 are read as the numbers that they print. The rest is turned into readable text,
 line by line: dashes, letters, accents and common signs as they are printed,
-and a command that the paper defines without arguments as its text. Keys that
-are cited but not in the bibliography are listed in a note. `\nocite` is no
-citation.
+web addresses and DOIs as they are, and a command that the paper defines
+without arguments as its text. Keys that are cited but not in the bibliography
+are listed in a note. `\nocite` is no citation.
+
+The entries of 1 and 2 are read in the form in which the BibTeX styles of
+publishers write them, for example those of the American Physical Society, the
+Association for Computing Machinery, the American Chemical Society, the
+American Psychological Association and Elsevier. The names of fields, which
+such a style writes and does not print, are left out, and the address of a link
+stands at the end of its entry. A `.bbl` file of the package `biblatex` has
+another form and is not read; its `.bib` file is.
 
 ## Checking the claims
 
@@ -288,7 +391,8 @@ permission for the other.
 
 - Citations by author and year are read only in common forms. A reference that
   is cited in another form is called uncited.
-- Raised numbers are recognized only in PDFs.
+- Raised numbers are recognized only in PDFs. Without a comma between them,
+  "¹²" can only be read as 12, and not as 1 and 2.
 - An unusual layout can still divide or join entries wrongly.
 - A claim is judged from a few passages, and not from the whole work. The
   verdict of the model can be wrong: it tells where to look.
@@ -331,7 +435,7 @@ Only the tool uses these values; a project cannot change them.
 | `REFERENCES.NUMBERED_ENTRIES_MIN` | 5 | 1–1000 | Fewest numbered lines for dividing a list with a heading at its numbers. |
 | `REFERENCES.RUNNING_LINE_REPEATS` | 3 | 1–1000 | Repetitions that make a short line a running head or foot. |
 | `REFERENCES.RUNNING_LINE_WORDS` | 12 | 1–1000 | Most words of such a line. |
-| `REFERENCES.ENTRY_MIN_WORDS` | 5 | 1–1000 | Fewest words of an entry. A shorter one is kept if it has a number and a DOI or a place in a journal. |
+| `REFERENCES.ENTRY_MIN_WORDS` | 5 | 1–1000 | Fewest words of an entry. A shorter one is kept if each entry of the list has a number, if the file has no pages, or if it has a number and a DOI or a place in a journal. |
 | `MATCHING.FIRST_CHARACTERS` | 1500 | 100–100000 | Characters of a file that count as its first page. |
 | `MATCHING.TITLE_WORDS_MIN` | 3 | 1–100 | Fewest telling words of a title in the metadata. |
 | `MATCHING.TITLE_ON_PAGE` | 0.6 | 0–1 | Least share of them on the first page, so that the title counts. |

@@ -26,6 +26,7 @@ from kilin.tools.reference_check._citations import (
     CitationRules,
     cited_numbers,
     find_citations,
+    labels_as_numbers,
     superscript_runs,
 )
 from tests.kilin.sources._pdf_support import Font, Page, make_pdf
@@ -57,6 +58,30 @@ class TestCitedNumbers(unittest.TestCase):
                 self.assertIsNone(cited_numbers(marker, 50))
 
 
+class TestLabels(unittest.TestCase):
+    """A label in brackets means the number of its reference."""
+
+    def test_labels_in_brackets_become_numbers(self) -> None:
+        labels = {"Abe19": 1, "BC16": 2, "DEF+18b": 3, "S1": 4, "S3": 6,
+                  "Gra": 7}
+        for text, expected in (
+            ("Kites fly [Abe19].", "Kites fly [1]."),
+            ("Kites fly [Abe19, BC16], and far.", "Kites fly [1, 2], and "
+             "far."),
+            ("Kites fly [BC16;\nDEF + 18b].", "Kites fly [2,\n3]."),
+            ("By [Abe19, Theorem 3], kites fly.",
+             "By [1, Theorem 3], kites fly."),
+            ("Kites fly [S1–S3, Gra].", "Kites fly [4–6, 7]."),
+            ("Neither Abe19 nor [Xyz99], [Abe190], [a; b] and [Kite].", None),
+            ("Nor [2Abe19] and [Abe19_2].", None),
+        ):
+            with self.subTest(text=text):
+                (changed,) = labels_as_numbers((chunk("a", text),), labels)
+                self.assertEqual(
+                    changed, chunk("a", text if expected is None
+                                   else expected))
+
+
 class TestBrackets(unittest.TestCase):
     """Bracketed markers need no confirmation."""
 
@@ -78,6 +103,25 @@ class TestBrackets(unittest.TestCase):
         )
         self.assertEqual(scan.uncited, (3, 6))
         self.assertEqual(scan.beyond_list, (7,))
+
+    def test_place_in_the_cited_work(self) -> None:
+        for shown, marker, numbers in (
+            ("[3, Theorem 1.2]", "3", (3,)),
+            ("[2, 3, Thm. A.1]", "2, 3", (2, 3)),
+            ("[2–4, pp. 5–7]", "2–4", (2, 3, 4)),
+            ("[3,\nSec. II B]", "3", (3,)),
+            ("[3, §5]", "3", (3,)),
+            ("[3, and references therein]", "3", (3,)),
+            ("[1, log 5]", None, ()),
+            ("[1, 5-a]", None, ()),
+        ):
+            with self.subTest(shown=shown):
+                text = f"Kites fly for long {shown} in spring."
+                scan = find_citations((chunk("a", text),), 5, None, RULES)
+                self.assertEqual(
+                    [(text[cited.start:cited.end], cited.marker, cited.numbers)
+                     for cited in scan.citations],
+                    [(shown, marker, numbers)] if marker else [])
 
     def test_few_brackets_without_superscripts(self) -> None:
         # Fewer than bracket_markers_min, but nothing else to look for.
@@ -171,6 +215,64 @@ class TestBrackets(unittest.TestCase):
         self.assertEqual(scan.uncited, (1, 2, 3))
 
 
+class TestTextBehindTheList(unittest.TestCase):
+
+    def test_only_what_fits_a_reference_counts_behind_the_list(self) -> None:
+        """There can be another list, such as the other papers of a series."""
+
+        entries = ((1, "Abel, R., 2019. Kites."),
+                   (2, "Brook, M., 2020. Silk."),
+                   (3, "Cole, S., 2021. Sand."), (4, "Cole, S., 2021. Wind."))
+        text, other = "Kites fly (Abel, 2019; Dunn, 2018).", (
+            "Silk (Brook, 2020) and sand (Cole, 2021) in tests (Ek, 2017).\n"
+            "Ek and Falk (2016) Strings. Gran et al. (2015) Tails.\n")
+        scan = find_citations((chunk("a", text),), 4, None, RULES, entries,
+                              (chunk("b", other),))
+        self.assertEqual([c.numbers for c in scan.citations], [(1,), (2,)])
+        self.assertEqual(scan.unresolved, ("Dunn, 2018",))
+        self.assertEqual(scan.unsure, ())
+        self.assertEqual(scan.ambiguous, (("Cole, 2021", (3, 4)),))
+        self.assertEqual(scan.uncited, ())
+
+    def test_citations_behind_the_list_in_the_same_style(self) -> None:
+        entries = ((1, "Abel, R., 2019. Kites."),
+                   (2, "Brook, M., 2020. Silk."),
+                   (3, "Cole, S., 2021. Sand."))
+        raised = {"2": ("ofbrook",), "3": ("ofcole", "ofwind")}
+        # The text in front of the list tells the style of the paper. Behind
+        # it, other numbers can stand in brackets or parentheses.
+        for first, behind, superscripts, known, cited in (
+            ("All kites [1] fly.", "We used silk [3]. Step (2) is next.",
+             None, (), [(1,), (3,)]),
+            ("All kites (1) fly.", "We used silk (3) and string [2].",
+             None, (), [(1,), (3,)]),
+            ("Kites are those of Brook2.",
+             "We used the sand of Cole3. Rows [1], [2], [3], [4] and [5].",
+             raised, (), [(2,), (3,)]),
+            ("All kites (Abel, 2019) fly.",
+             "We used sand (Cole, 2021) in tests [1], [2], [3].",
+             None, entries, [(1,), (3,)]),
+            # A list without numbers can be cited by the places of its works.
+            ("All kites [1] fly.",
+             "We used silk [3]. (Abel, 2019; Cole, 2021) (Brook, 2020)",
+             None, entries, [(1,), (3,)]),
+            ("As in Ref. 1, kites fly.", "We used sand as in Ref. 3.",
+             {"9": ("nothing",)}, (), [(1,), (3,)]),
+            ("As in Ref. 1, kites fly.", "We used sand as in Ref. 3.",
+             None, (), [(1,), (3,)]),
+        ):
+            with self.subTest(behind=behind):
+                scan = find_citations(
+                    (chunk("a", first),), 3, superscripts, RULES, known,
+                    (chunk("b", behind),))
+                self.assertEqual(
+                    [citation.numbers for citation in scan.citations], cited)
+                self.assertEqual(
+                    scan.uncited, tuple(
+                        {1, 2, 3} - {number for numbers in cited
+                                     for number in numbers}))
+
+
 class TestAuthorYear(unittest.TestCase):
     """Author-year citations of an unnumbered reference list."""
 
@@ -190,7 +292,7 @@ class TestAuthorYear(unittest.TestCase):
             "Brains are networks (Brown 2018; Lee 2019b).\n"
             "Smith et al. (2020) measured them, as did others (Ode 2021).\n"
             "Graphs help (e.g., Smith et al., 2020, p. 4; Gray et al. "
-            "2017).\nPhases differ (Phase 2020).\n",
+            "2017; WHO-Ek 2016).\nPhases differ (Phase 2020).\n",
         ),)
         scan = find_citations(passages, 7, None, RULES, self.ENTRIES)
         self.assertEqual(scan.style, STYLE_AUTHOR_YEAR)
@@ -198,7 +300,8 @@ class TestAuthorYear(unittest.TestCase):
             [(c.marker, c.numbers) for c in scan.citations],
             [("(Brown 2018; Lee 2019b)", (1, 3)),
              ("Smith et al. (2020)", (4,)),
-             ("(e.g., Smith et al., 2020, p. 4; Gray et al. 2017)", (4,))],
+             ("(e.g., Smith et al., 2020, p. 4; Gray et al. 2017; WHO-Ek "
+              "2016)", (4,))],
         )
         citation = scan.citations[1]
         self.assertTrue(citation.author_year)
@@ -207,9 +310,109 @@ class TestAuthorYear(unittest.TestCase):
             "Smith et al. (2020)",
         )
         self.assertEqual(scan.ambiguous, (("Ode, 2021", (6, 7)),))
-        self.assertEqual(scan.unresolved, ("Gray et al., 2017",))
+        # Next to a citation that is in the list, any name is sure enough.
+        self.assertEqual(
+            scan.unresolved, ("Gray et al., 2017", "WHO-Ek, 2016"))
         # Entry 2 is never cited; 6 and 7 may be, by the ambiguous one.
         self.assertEqual(scan.uncited, (2, 5))
+
+    def test_words_in_front_of_the_authors(self) -> None:
+        """What is cited, or its title, can stand there."""
+
+        entries = (*self.ENTRIES,
+                   (8, "Ek, T. & Falk, A. (2017). The flight of nets. J 8."))
+        for text, numbers in (
+            ("Nets grow (NETTOOL, Smith et al., 2020).", (4,)),
+            ("Nets grow (e.g. Net Tool, Brown, 2018).", (1,)),
+            ("Nets fly (The Flight of Nets, Ek and Falk, 2017).", (8,)),
+            ("Nets fly (Falk and Ek 2017).", (8,)),
+            ("Nets fly (FALK and EK, 2017).", (8,)),
+            # Not without the first author, and not in another year.
+            ("Nets grow (Wu and Ode, 2020).", ()),
+            ("Nets grow (NETTOOL, Smith et al., 2019).", ()),
+        ):
+            with self.subTest(text=text):
+                scan = find_citations(
+                    (chunk("a", f"Nets are old (Brown 2018). {text}"),), 8,
+                    None, RULES, entries)
+                self.assertEqual([c.numbers for c in scan.citations[1:]],
+                                 [numbers] if numbers else [])
+                self.assertEqual(len(scan.unresolved), not numbers)
+
+    def test_organizations_that_the_list_has(self) -> None:
+        entries = (*self.ENTRIES, (8, "Net contributors. (2016). Nets."))
+        scan = find_citations((chunk(
+            "a", "Nets fly (Lee 2019a; Net contributors, 2016). Nets grow, as "
+            "Net contributors (2016) say."),), 8, None, RULES, entries)
+        self.assertEqual([c.numbers for c in scan.citations], [(2, 8), (8,)])
+        self.assertEqual(scan.unresolved, ())
+
+    def test_one_author_alone_who_is_not_in_the_list(self) -> None:
+        for text, unresolved, unsure in (
+            ("Nets are old (Gray 2017).", ("Gray, 2017",), ()),
+            ("Nets are old (Gray, 2017; Xu, 2015; Gray, 2017).",
+             ("Gray, 2017", "Xu, 2015"), ()),
+            ("Gray (2017) and McGray-Ek (2016) say so.",
+             ("Gray, 2017", "McGray-Ek, 2016"), ()),
+            # With a year of another work, the list does not have it either.
+            ("Nets are old (Brown 2017).", ("Brown, 2017",), ()),
+            # Not one family name: less sure.
+            ("The Net Office (2017) says so (NET 2016, Ann Gray 2015).", (),
+             ("The Net Office, 2017", "NET, 2016", "Ann Gray, 2015")),
+            # Initials; a name that is in the entry of this year; a journal.
+            ("Nets are old (G 2017; GR 2016; G-R 2015; Wu 2020; Ann Wu 2020).",
+             (), ()),
+            # "Net" is not in the entry of 2018, which has "Networks".
+            ("Nets are old (Ann Ek-Wu 2020; Net 2018; Two 2020).",
+             ("Net, 2018", "Two, 2020"), ("Ann Ek-Wu, 2020",)),
+            ("See Nets (2017) 12:5, Nets (2016) 12, 5 or Nets (2015) 12(3).",
+             (), ()),
+            ("See the Journal of Nets & Graphs (2017) 12, 5–9.", (), ()),
+        ):
+            with self.subTest(text=text):
+                passages = (chunk(
+                    "a", "Brains are networks (Brown 2018), as Smith et al. "
+                    f"(2020) say. {text}\n"),)
+                scan = find_citations(passages, 7, None, RULES, tuple(
+                    (number, entry.replace("Wu, C. (2020)", "Cho, D. (2020)"))
+                    for number, entry in self.ENTRIES))
+                self.assertEqual(scan.style, STYLE_AUTHOR_YEAR)
+                self.assertEqual(
+                    (scan.unresolved, scan.unsure), (unresolved, unsure))
+                self.assertEqual(len(scan.citations), 2)
+
+    def test_the_style_that_cites_more_references_wins(self) -> None:
+        """Equations, steps and paragraphs can have numbers as well."""
+
+        named = ("Nets grow (Brown 2018; Lee 2019a). Smith et al. (2020) and "
+                 "Lee (2019b) agree. ")
+        steps = "See [1]. Then [2] as in [1]. [3] and [4], [1], [2], [1]. "
+        raised = {"1": ("ofbrown",), "2": ("ofnets",), "3": ("ofgraphs",),
+                  "5": ("ofwind",)}
+        numbers = "As those of Brown1, of nets2, of graphs3 and of wind5. "
+        for text, printed, superscripts, style, works in (
+            # More than half of the list is enough if it has no numbers.
+            (named + steps, False, None, STYLE_AUTHOR_YEAR, 4),
+            (named + steps, True, None, STYLE_BRACKETS, 4),
+            (named + "See [1] and [2].", True, None, STYLE_AUTHOR_YEAR, 4),
+            (named + "See step (1) to (3).", True, None, STYLE_AUTHOR_YEAR, 4),
+            # Equations beyond the list.
+            (named + "See (21), (22), (23), (24) and (25).", True, None,
+             STYLE_AUTHOR_YEAR, 4),
+            (named + numbers, True, raised, STYLE_SUPERSCRIPT, 4),
+            (named + "As those of Brown1.", True, raised, STYLE_AUTHOR_YEAR,
+             4),
+            (steps + "Brown (2018) agrees.", False, None, STYLE_BRACKETS, 4),
+            ("Nets grow (1), fly (2) and last (3-5). See those of Brown1.",
+             True, raised, STYLE_PARENTHESES, 5),
+        ):
+            with self.subTest(text=text, printed=printed):
+                scan = find_citations(
+                    (chunk("a", text),), 7, superscripts, RULES, self.ENTRIES,
+                    printed=printed)
+                self.assertEqual(scan.style, style)
+                self.assertEqual(
+                    len({n for c in scan.citations for n in c.numbers}), works)
 
     def test_numbered_citations_win(self) -> None:
         passages = (chunk(
@@ -446,6 +649,57 @@ class TestSuperscripts(unittest.TestCase):
         # The rest not printed small at a line start: only the first part.
         scan = find_citations(passages, 70, {"59": ("mulation",)}, RULES)
         self.assertEqual([c.numbers for c in scan.citations], [(59,)])
+
+    def test_marker_first_on_a_line_at_the_end_of_a_sentence(self) -> None:
+        # The PDF tells which digits they are by the text behind them, which
+        # is the next sentence here.
+        text = ("Stress led to protein accumulation{}. The plants of both "
+                "groups grew on.\n")
+        for text, superscripts, cited in (
+            (text.format("59–\n61"),
+             {"59": ("mulation",), "61": ("^.theplan",)}, [(59, 60, 61)]),
+            (text.format("\n45,46"), {"4546": ("^.theplan",)}, [(45, 46)]),
+            (text.format("\n45,46"), {"4546": ("^.bothcel",)}, []),
+            # Behind a unit that has a raised sign of its own.
+            ("The limit is 20 mg ml⁻¹\n45,46 in plants.\n",
+             {"4546": ("^inplants",)}, [(45, 46)]),
+            ("An area of 20 m²\n45,46 in plants.\n",
+             {"4546": ("^inplants",)}, [(45, 46)]),
+            ("A cube of 20 mm\n45,46 in plants.\n",
+             {"4546": ("^inplants",)}, []),
+            # Behind a name that ends with a number, but not behind a number.
+            ("We measured the protein AtGRP7\n45,46 in plants.\n",
+             {"4546": ("^inplants",)}, [(45, 46)]),
+            ("We measured group B7\n45,46 in plants.\n",
+             {"4546": ("^inplants",)}, []),
+            ("We measured all of the 1,200\n45,46 in plants.\n",
+             {"4546": ("^inplants",)}, []),
+        ):
+            with self.subTest(text=text, superscripts=superscripts):
+                scan = find_citations(
+                    (chunk("a", text),), 70, superscripts, RULES)
+                self.assertEqual(
+                    [citation.numbers for citation in scan.citations], cited)
+
+    def test_raised_numbers_without_a_comma(self) -> None:
+        # Word prints endnotes that stand together like this.
+        text = ("Kites fly over the sea1234. Strings hold them23, and tails "
+                "help91011 in winds1358 of spring.\n")
+        superscripts = {"1234": ("sea",), "23": ("holdthem",),
+                        "91011": ("help",), "1358": ("inwinds",)}
+        for count, cited in (
+            # A list can be read in part, so 23 can be a reference of it.
+            (10, [(1, 2, 3, 4), (23,)]),
+            (11, [(1, 2, 3, 4), (23,), (9, 10, 11)]),
+        ):
+            with self.subTest(count=count):
+                scan = find_citations(
+                    (chunk("a", text),), count, superscripts, RULES)
+                self.assertEqual(
+                    [citation.numbers for citation in scan.citations], cited)
+                self.assertEqual(
+                    [citation.marker for citation in scan.citations],
+                    [",".join(map(str, numbers)) for numbers in cited])
 
     def test_sentence_broken_by_a_page_number(self) -> None:
         # The page number "13" sits between the halves of the sentence,

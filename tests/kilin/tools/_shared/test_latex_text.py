@@ -19,6 +19,7 @@ from kilin.tools._shared.latex_text import (
     own_commands,
     printed_marks,
     readable_latex,
+    without_comment,
 )
 
 
@@ -90,10 +91,61 @@ class TestReadableLatex(unittest.TestCase):
             ("The function $\\psi$ and $\\Omega_{0}$, 1, \\ldots{}, 5",
              "The function ψ and Ω_0, 1, …, 5"),
             ("10\\,\\textmu{}m at 37\\,\\textdegree{}C", "10 µm at 37 °C"),
+            ("Fran{\\c c}ois, Ku{\\v c}era, Erd{\\H o}s",
+             "François, Kučera, Erdős"),
+            # Two accents on one letter.
+            ("Nguy{\\~{\\^e}}n, Nguy\\~{\\^e}n", "Nguyễn, Nguyễn"),
+            ("{\\TH}{\\'o}r, Gu{\\dh}r{\\'u}n, {\\DJ}or{\\dj}e, \\NG",
+             "Þór, Guðrún, Đorđe, Ŋ"),
+            ("\\th, \\DH, \\ng", "þ, Ð, ŋ"),
+            ("The {\\TeX}book, {\\LaTeX}, a{\\textendash}b{\\textemdash}c",
+             "The TeXbook, LaTeX, a–b—c"),
+            ("{\\textquoteleft}a\\textunderscore{}b{\\textquoteright}, "
+             "{\\textasciitilde}5", "‘a_b’, ~5"),
+            ("About $\\sim$5\\,km, Fig.~2", "About ~5 km, Fig. 2"),
             # Commands of an author with the name of an accent.
             ("The velocity \\u of $f(t) \\d t$", "The velocity of f(t) t"),
             # A letter that has no such accent.
             ("\\.q \\c{w}", "q w"),
+        ):
+            with self.subTest(line=line):
+                self.assertEqual(readable_latex(line, _keys), readable)
+
+    def test_signs_behind_a_backslash_and_in_addresses(self) -> None:
+        for line, readable in (
+            ("10.1000/978-3\\_28, \\#1, 5\\,\\$ and $\\{a, b\\}$",
+             "10.1000/978-3_28, #1, 5 $ and {a, b}"),
+            ("$5\\,\\$$ for $n$ kites, 2\\^{}10", "5 $ for n kites, 2^10"),
+            ("\\url{https://kites.example/~abel/a%20b} here % note",
+             "https://kites.example/~abel/a%20b here "),
+            ("\\url{https://kites.example/\\~{}abel}",
+             "https://kites.example/~abel"),
+        ):
+            with self.subTest(line=line):
+                self.assertEqual(readable_latex(line, _keys), readable)
+
+    def test_comments(self) -> None:
+        for line, kept in (
+            ("Kites % of 2019", "Kites "),
+            ("50\\% of all % kites", "50\\% of all "),
+            ("\\url{https://kites.example/a%20b}% note",
+             "\\url{https://kites.example/a%20b}"),
+            # A style breaks an address at the end of a line.
+            ("\\url{https://kites.example/a%",
+             "\\url{https://kites.example/a"),
+        ):
+            with self.subTest(line=line):
+                self.assertEqual(without_comment(line), kept)
+
+    def test_space_with_a_length(self) -> None:
+        for line, readable in (
+            ("\\emph{Wind\\/} 13\\penalty0 (2):\\penalty0 45",
+             "Wind 13(2):45"),
+            ("2nd ed.\\hskip 1em plus 0.5em minus 0.4em\\relax Skagen",
+             "2nd ed.  Skagen"),
+            ("“Kites”\\kern -.05em{}.", "“Kites”."),
+            # The name of a command does not go on in the next word.
+            ("\\emph{\\relax}Kites, \\relax\\emph{strings}", "Kites, strings"),
         ):
             with self.subTest(line=line):
                 self.assertEqual(readable_latex(line, _keys), readable)
@@ -140,6 +192,10 @@ class TestReadableLatex(unittest.TestCase):
         ):
             with self.subTest(line=line):
                 self.assertEqual(readable_latex(line, _keys), readable)
+        # In a bibliography, they are commands of its style.
+        self.assertEqual(
+            readable_latex("Abel \\AND{} Brook\\END\\ .", _keys, named=False),
+            "Abel  Brook .")
 
     def test_citation_commands(self) -> None:
         names = [

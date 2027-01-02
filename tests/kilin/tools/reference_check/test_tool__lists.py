@@ -12,9 +12,13 @@ without any list.
 from __future__ import annotations
 
 from pathlib import Path
+import re
 import unittest
 from unittest.mock import Mock
 
+from kilin.tools.reference_check.tool import check_references
+from tests.kilin.sources._pdf_support import Page, make_pdf
+from tests.kilin.tools._shared._references_support import pdf_page
 from tests.kilin.tools._shared._support import chunk
 from tests.kilin.tools.reference_check._support import (
     PAPER,
@@ -77,6 +81,28 @@ class TestReferenceLists(ReferenceCheckFixture):
         )
         self.assertIn("No reference list was chosen", result.answer)
         self.assertNotIn("references", result.summary)
+
+    def test_methods_behind_the_list_cite_it(self) -> None:
+        for heading, first, second, listed in (
+            ("STAR★METHODS", "(Abel, 2019)", "(Brook, 2020)", "{work}"),
+            ("Online Methods", "[Abe19]", "[Bro20]", "[{label}] {work}"),
+        ):
+            text = (
+                f"Kites fly well {first}.\n\nReferences\n" + "".join(
+                    listed.format(label=label, work=work) + "\n"
+                    for label, work in (
+                        ("Abe19", "Abel, R., 2019. Kites. J. Wind 1, 2–3."),
+                        ("Bro20", "Brook, M., 2020. Silk. J. Wind 4, 5–6."),
+                        ("Col21", "Cole, S., 2021. Sand. J. Wind 7, 8–9.")))
+                + f"{heading}\nTheir strings are made of silk {second}.\n")
+            with self.subTest(heading=heading):
+                report = check_references(
+                    Path("a.pdf"), (pdf_page(text),), None, ())
+                self.assertEqual(
+                    [citation.numbers for citation in report.scan.citations],
+                    [(1,), (2,)])
+                self.assertEqual(report.scan.uncited, (3,))
+                self.assertEqual(report.scan.unresolved, ())
 
     def test_untitled_supplement_verifies_its_citing_claim(self) -> None:
         main_body, entries = PAPER.split("References\n")
@@ -167,6 +193,145 @@ class TestReferenceLists(ReferenceCheckFixture):
         self.assertIsNone(result.summary["report"])
         self.assertFalse((self.root / "outputs").exists())
         context.ask_model.assert_not_called()
+
+    def test_paragraphs_that_are_no_references_are_named(self) -> None:
+        body, refs = PAPER.split("References\n")
+        before, last = refs.strip().replace("\n", "\n\n").split("5. ")
+        notes = [
+            "Our thanks [1] go to the whole team and to all guests.",
+            "No funding.", "We baked a cake.", "It was eaten at once.",
+        ]
+        for count, words in (
+            (1, "1 paragraph in the list does not look like a reference and "
+                "was left out: “Our thanks ⁽¹⁾ go to the whole …”."),
+            (4, "4 paragraphs in the list do not look like references and "
+                "were left out: “Our thanks ⁽¹⁾ go to the whole …”; “No "
+                "funding.”; “We baked a cake.”; … and 1 more."),
+        ):
+            with self.subTest(count=count):
+                text = "\n\n".join((
+                    body.strip(), "# References", before.strip(),
+                    *notes[:count], f"5. {last}", ""))
+                self.chunks[0] = chunk("p1", text, path="paper.md")
+                result, _ = self._run((Path("paper.md"), "named"),
+                                      verify=False)
+                self.assertEqual(result.summary["references"], 5)
+                self.assertEqual(result.summary["uncited"], [5])
+                self.assertIn(f"*{words}*", result.answer)
+                report = self.root / result.summary["report"]
+                self.assertIn(words, report.read_text(encoding="utf-8"))
+
+    def test_labels_in_place_of_numbers(self) -> None:
+        text = PAPER
+        for number, label in enumerate(
+                ("Spo05", "MKP+17", "CMV25", "LBH15", "Nev20"), start=1):
+            text = text.replace(f"\n{number}. ", f"\n[{label}] ")
+            text = text.replace(f"[{number}", f"[{label}").replace(
+                f", {number}]", f", {label}]")
+        self.chunks[0] = chunk("p1", text, path="paper.md")
+        result, _ = self._run((Path("paper.md"), "named"), verify=False,
+                              max_listed=5)
+        self.assertEqual(result.summary["citation_style"], "brackets")
+        self.assertEqual(result.summary["citations"], 4)
+        self.assertEqual(result.summary["uncited"], [5])
+        self.assertIn("- **2.** [MKP+17] Mijalkov, M. et al. BRAPH",
+                      result.answer)
+        report = (self.root / result.summary["report"]).read_text(
+            encoding="utf-8")
+        self.assertIn("### 2. (number inferred) [MKP+17] Mijalkov, M. et al.",
+                      report)
+        self.assertIn("implements these measures **⁽²,³⁾**.", report)
+
+    def test_numbered_list_that_is_cited_by_author_and_year(self) -> None:
+        for text, style, citations, uncited in (
+            ("Kites fly (Abel, 2019; Brook and Cole 2018).", "author_year", 1,
+             [3]),
+            # Names behind which the numbers stand.
+            ("Abel (2019) [1] and Brook and Cole (2018) [2] fly them [3].",
+             "brackets", 3, []),
+        ):
+            self.chunks[0] = chunk(
+                "p1", f"# Kites\n\n{text}\n\n## References\n\n"
+                "1. Abel, R. (2019). Kites in spring. J. Wind 3, 4–5.\n"
+                "2. Brook, M., & Cole, S. (2018). Sand. J. Wind 2, 3–4.\n"
+                "3. Dunn, I. (2017). Silk. J. Wind 1, 2–3.\n",
+                path="paper.md")
+            with self.subTest(text=text):
+                result, _ = self._run((Path("paper.md"), "named"),
+                                      verify=False, max_listed=5)
+                self.assertEqual(result.summary["citation_style"], style)
+                self.assertEqual(result.summary["citations"], citations)
+                self.assertEqual(result.summary["uncited"], uncited)
+
+    def test_raised_number_in_a_paper_with_labels(self) -> None:
+        lines = ("Kites fly well in spring [Abe19]. Their long tails",
+                 "help them [BC16]. They are old.", "References",
+                 "[Abe19] R. Abel. Kites in spring. J. Wind, 3:156, 2019.",
+                 "[BC16] M. Brook and S. Cole. The book of kites and their "
+                 "strings. Sand Press, 2016.")
+        pdf = make_pdf(Page(words=(
+            (72, 700, lines[0]), (276, 704, "1", 6),
+            *((72, 686 - 14 * row, line)
+              for row, line in enumerate(lines[1:])))))
+        text = "\n".join((f"{lines[0]}1", *lines[1:]))
+        report = check_references(
+            Path("paper.pdf"), (pdf_page(text),), pdf, ())
+        self.assertEqual(
+            [citation.numbers for citation in report.scan.citations],
+            [(1,), (2,)])
+
+    def test_authors_and_year_as_labels(self) -> None:
+        text = PAPER
+        for number, label in enumerate((
+                "Sporns, 2005", "Mijalkov et al., 2017", "Chang et al., 2025",
+                "LBH, 2015", "Never, 2020"), start=1):
+            text = text.replace(f"\n{number}. ", f"\n[{label}] ")
+            text = text.replace(f"[{number}", f"[{label}").replace(
+                f", {number}]", f"; {label}]")
+        text = text.replace("protocol of [Mijalkov et al., 2017]",
+                            "protocol of Mijalkov et al. [2017]")
+        self.chunks[0] = chunk("p1", text, path="paper.md")
+        result, _ = self._run((Path("paper.md"), "named"), verify=False,
+                              max_listed=5)
+        self.assertEqual(result.summary["citation_style"], "author_year")
+        self.assertEqual(result.summary["citations"], 4)
+        self.assertEqual(result.summary["uncited"], [5])
+        self.assertIn("- **2.** [Mijalkov et al., 2017] Mijalkov, M. et al. "
+                      "BRAPH", result.answer)
+        report = (self.root / result.summary["report"]).read_text(
+            encoding="utf-8")
+        self.assertIn("protocol of **Mijalkov et al. [2017]**.", report)
+
+    def test_references_that_are_endnotes_of_word(self) -> None:
+        body, refs = PAPER.split("References\n")
+        works = re.split(r"(?m)^\d\. ", refs)[1:]
+        remarks = ["Smith, J., flew the kites.", "We thank a guest (2020)."]
+        for works, remarks, found in (
+            (works, remarks, True), (works[:2], remarks, True),
+            (works[:1], [], False), (works[:2], [*remarks, "None."], False),
+        ):
+            notes = [*remarks, *(" ".join(work.split()) for work in works)]
+            with self.subTest(works=len(works), remarks=len(remarks)):
+                text = "\n\n".join((body, *(
+                    f"Endnote {number}: {note}"
+                    for number, note in enumerate(notes, start=1)), ""))
+                # Passages of a file share lines.
+                self.chunks[:] = [
+                    chunk("p1", text, path="letter.docx"),
+                    chunk("p2", text[text.rindex("Endnote"):],
+                          path="letter.docx", line=9)]
+                result, _ = self._run(
+                    (Path("letter.docx"), "named"),
+                    question="check the references of letter.docx")
+                self.assertIsNone(result.summary["report"])
+                self.assertEqual(result.answer, (
+                    "I can't check the references of letter.docx yet, because "
+                    "they are endnotes of Word. I need a PDF version: in "
+                    "Word, number the endnotes 1, 2, 3, save the file as a "
+                    "PDF, and add that PDF to the project. Then ask me again."
+                ) if found else (
+                    "I found no reference list in letter.docx that could be "
+                    "reliably identified in the indexed text."))
 
     def test_paper_without_reference_list(self) -> None:
         self.chunks[0] = chunk("p1", "Just text [1] here.\n", path="paper.md")

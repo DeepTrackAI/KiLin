@@ -1,4 +1,4 @@
-"""Provide a reference list and the thresholds that read it.
+"""Provide reference lists, a page, and the thresholds that read them.
 
 The tests of printed lists, of lists without a heading and of PDF files
 share them.
@@ -7,9 +7,12 @@ share them.
 
 from __future__ import annotations
 
+from dataclasses import replace
 from pathlib import Path
 
+from kilin.chunking import Chunk
 from kilin.tools._shared.references import ReferenceLayout
+from tests.kilin.tools._shared._support import chunk
 
 
 LAYOUT = ReferenceLayout(
@@ -24,6 +27,16 @@ LAYOUT = ReferenceLayout(
 PAPER_FIXTURES = Path(__file__).resolve().parents[3] / "fixtures" / "pdfs"
 
 
+# Twelve works as many journals print them, in the order of the alphabet.
+NAMES = ("Abel", "Brook", "Cole", "Dunn", "Ek", "Falk", "Gran", "Holm",
+         "Ivar", "Jung", "Kerr", "Lind")
+WORKS = tuple(
+    f"{name}, R. Kites of the north and their strings. J. Wind {number}, "
+    f"{number}0–{number}9 ({2010 + number})."
+    for number, name in enumerate(NAMES, start=1)
+)
+
+
 NUMBERED = """Introduction
 Some text cites earlier work [1].
 
@@ -36,3 +49,21 @@ References
 Acknowledgements We thank the facility.
 6. Not a reference, this follows the list.
 """
+
+
+def pdf_page(text: str) -> Chunk:
+    """Return the page of a PDF with this text.
+
+    Parameters
+    ----------
+    text: str
+        Its lines.
+
+    Returns
+    -------
+    Chunk
+        The passage. ``chunk`` gives the one of a Markdown file.
+
+    """
+
+    return replace(chunk("a", text), kind="pdf_page")

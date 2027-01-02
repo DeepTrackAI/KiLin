@@ -19,6 +19,7 @@ import unittest
 from kilin.chunking import Chunk
 from kilin.tools.reference_check import tool
 from kilin.tools.reference_check._latex import (
+    _item_text,
     _readable_line,
     bib_entry_text,
     latex_references,
@@ -115,6 +116,16 @@ class TestBib(unittest.TestCase):
         self.assertNotIn("Author6", text)
         self.assertTrue(text.endswith("arXiv:2101.00001"))
         self.assertEqual(bib_entry_text({}), "")
+
+    def test_signs_in_fields(self) -> None:
+        self.assertEqual(
+            bib_entry_text({
+                "author": "{\\'A}d{\\'a}m, T. and Ku{\\v c}era, J. and others",
+                "title": "Kites at 50% and 60\\% wind", "year": "2019",
+                "doi": "10.1000/wind\\_3%2815%29",
+            }),
+            "Ádám, T.; Kučera, J.; et al. (2019). Kites at 50% and 60% "
+            "wind. doi:10.1000/wind_3%2815%29")
 
 
 class TestReadableLines(unittest.TestCase):
@@ -242,6 +253,25 @@ class TestLatexReferences(unittest.TestCase):
         self.assertEqual(found.source, "draft.bbl")
         self.assertEqual(found.keys[2], "rubinov10")
 
+    def test_an_address_over_two_lines(self) -> None:
+        """A bibliography style breaks it, and hides the break with a "%"."""
+
+        bbl = (
+            "\\begin{thebibliography}{1}\n\\bibitem{mij17}% one\n"
+            "M. Mijalkov,\nBRAPH (2017), \\url{https://braph.example/a%20b%\n"
+            "  /address}.\n\\end{thebibliography}\n")
+        for paper, files in (
+            (PAPER, {Path("draft.bbl"): bbl.encode()}),
+            (PAPER.replace("\\bibliography{refs}", bbl), {}),
+        ):
+            with self.subTest(files=len(files)):
+                found = latex_references(
+                    _chunks(paper), paper.encode(), bibliography_files=files)
+                self.assertEqual(
+                    [entry.text for entry in found.entries],
+                    ["M. Mijalkov, BRAPH (2017), "
+                     "https://braph.example/a%20b/address."])
+
     def test_inline_compiled_database_consumption_precedence(self) -> None:
         # Semantic discovery may link both files; the checker still uses
         # exactly one bibliography strategy, in the established order.
@@ -300,6 +330,195 @@ class TestLatexReferences(unittest.TestCase):
         self.assertEqual(found.source, "")
         self.assertEqual(found.undefined, ("rubinov10", "mij17", "ghost"))
         self.assertIn("No bibliography found", found.note)
+
+
+# One work as the bibliography styles of publishers write it, and its text.
+STYLES = {
+    "American Physical Society": (r"""
+\bibitem [{\citenamefont {Abel}\ \emph {et~al.}(2019)\citenamefont {Abel},
+  \citenamefont {Brook},\ and\ \citenamefont {Cole}}]{abel19}%
+  \BibitemOpen
+  \bibfield  {author} {\bibinfo {author} {\bibfnamefont {R.}~\bibnamefont
+  {Abel}}, \bibinfo {author} {\bibfnamefont {M.}~\bibnamefont {Brook}},\ and\
+  \bibinfo {author} {\bibfnamefont {S.}~\bibnamefont {Cole}},\ }\bibfield
+  {title} {\bibinfo {title} {Kites in spring},\ }\href {\doibase
+  10.1000/wind.3} {\bibfield  {journal} {\bibinfo  {journal} {J. Wind}\
+  }\textbf {\bibinfo {volume} {3}},\ \bibinfo {pages} {45} (\bibinfo {year}
+  {2019})}\BibitemShut {NoStop}%
+""", "R. Abel, M. Brook, and S. Cole, Kites in spring, J. Wind 3, 45 (2019) "
+     "10.1000/wind.3"),
+    "American Physical Society, a book": (r"""
+\bibitem [{\citenamefont {Abel}(2019)}]{abel19}%
+  \BibitemOpen
+  \bibfield  {author} {\bibinfo {author} {\bibfnamefont {R.}~\bibnamefont
+  {Abel}},\ }\href@noop {} {\emph {\bibinfo {title} {Kites in spring}}}\
+  (\bibinfo  {publisher} {Sand Press},\ \bibinfo {address} {Skagen},\ \bibinfo
+  {year} {2019})\ \Eprint {https://arxiv.org/abs/1901.00001} {arXiv:1901.00001}
+  \BibitemShut {NoStop}%
+""", "R. Abel, Kites in spring (Sand Press, Skagen, 2019) arXiv:1901.00001"),
+    "Association for Computing Machinery": (r"""
+\bibitem[Abel et~al\mbox{.}(2019)]%
+        {abel19}
+\bibfield{author}{\bibinfo{person}{Rita Abel}, \bibinfo{person}{M. Brook},
+  {and} \bibinfo{person}{S. Cole}.} \bibinfo{year}{2019}\natexlab{}.
+\newblock \showarticletitle{Kites in spring}.
+\newblock \bibinfo{journal}{\emph{J. Wind}} \bibinfo{volume}{3},
+  \bibinfo{number}{2} (\bibinfo{year}{2019}), \bibinfo{pages}{45--67}.
+\newblock
+\urldef\tempurl%
+\url{https://doi.org/10.1000/wind.3}
+\showDOI{\tempurl}
+""", "Rita Abel, M. Brook, and S. Cole. 2019. Kites in spring. J. Wind 3, 2 "
+     "(2019), 45–67. https://doi.org/10.1000/wind.3"),
+    "American Chemical Society": (r"""
+\bibitem[Abel \latin{et~al.}(2019)Abel, Brook, and Cole]{abel19}
+Abel,~R.; Brook,~M.; Cole,~S. Kites in spring. \emph{J. Wind} \textbf{2019},
+  \emph{3}, 45--67\relax
+\mciteBstWouldAddEndPuncttrue
+\mciteSetBstMidEndSepPunct{\mcitedefaultmidpunct}
+{\mcitedefaultendpunct}{\mcitedefaultseppunct}\relax
+\EndOfBibitem
+""", "Abel, R.; Brook, M.; Cole, S. Kites in spring. J. Wind 2019, 3, 45–67"),
+    "American Psychological Association": (r"""
+\bibitem [\protect \citeauthoryear {%
+Abel%
+, Brook%
+\BCBL {}\ \BBA {} Cole%
+}{%
+Abel%
+\ \protect \BOthers {.}}{%
+{\protect \APACyear {2019}}%
+}]{%
+abel19}
+\APACinsertmetastar {%
+abel19}%
+\begin{APACrefauthors}%
+Abel, R.%
+, Brook, M.%
+\BCBL {}\ \BBA {} Cole, S.%
+\end{APACrefauthors}%
+\unskip\
+\newblock
+\APACrefYearMonthDay{2019}{}{}.
+\newblock
+{\BBOQ}\APACrefatitle {Kites in Spring} {Kites in spring}.{\BBCQ}
+\newblock
+\APACjournalVolNumPages{J. Wind}{3}{2}{45--67}.
+\newblock
+\begin{APACrefDOI} \doi{10.1000/wind.3} \end{APACrefDOI}
+\PrintBackRefs{\CurrentBib}
+""", "Abel, R., Brook, M. Cole, S. 2019. Kites in Spring. J. Wind 3 2 45–67. "
+     "10.1000/wind.3"),
+    "Institute of Electrical and Electronics Engineers": (r"""
+\bibitem{abel19}
+\BIBentryALTinterwordspacing
+R.~Abel, \emph{Kites in spring}, 2nd~ed.\hskip 1em plus 0.5em minus
+  0.4em\relax Skagen: Sand Press, 2019. [Online]. Available:
+  \url{https://kites.example/spring}\relax
+\mciteBstWouldAddEndPunctfalse
+\mciteSetBstMidEndSepPunct{~;\space}{}{\par\BIBentrySTDinterwordspacing}\relax
+\EndOfBibitem
+""", "R. Abel, Kites in spring, 2nd ed. Skagen: Sand Press, 2019. [Online]. "
+     "Available: https://kites.example/spring"),
+    "Royal Astronomical Society": (r"""
+\bibitem[\protect\citeauthoryear{Abel, Brook  \& Cole}{Abel
+  et~al.}{2019}]{abel19}
+Abel R.,  Brook M.,   Cole S.,  2019, \mn@doi [J. Wind] {10.1000/wind.3}, 3, 45
+""", "Abel R., Brook M., Cole S., 2019, J. Wind 10.1000/wind.3, 3, 45"),
+    "the package natbib": (r"""
+\bibitem[Abel et~al.(2019)Abel, Brook, and Cole]{abel19}
+Rita Abel, M.~Brook, and S.~Cole.
+\newblock Kites in spring.
+\newblock \emph{J. Wind}, 3\penalty0 (2):\penalty0 45--67, 2019.
+\newblock \doi{10.1000/wind.3}.
+\newblock URL \url{https://kites.example/a-long-address-with-a%20sign-and%
+  /more}.
+""", "Rita Abel, M. Brook, and S. Cole. Kites in spring. J. Wind, 3(2):45–67, "
+     "2019. 10.1000/wind.3. URL "
+     "https://kites.example/a-long-address-with-a%20sign-and/more."),
+    "Elsevier": (r"""
+\bibitem{abel19}
+\bibinfo{author}{R.~Abel}, \bibinfo{author}{M.~Brook},
+  \bibinfo{title}{Kites in spring}, \bibinfo{journal}{J. Wind}
+  \bibinfo{volume}{3}~(\bibinfo{number}{2}) (\bibinfo{year}{2019})
+  \bibinfo{pages}{45--67}.
+\newblock \href {https://doi.org/10.1000/wind.3}
+  {\path{doi:10.1000/wind.3}}.
+""", "R. Abel, M. Brook, Kites in spring, J. Wind 3 (2) (2019) 45–67. "
+     "doi:10.1000/wind.3."),
+}
+
+
+class TestBibliographyStyles(unittest.TestCase):
+
+    def test_a_work_in_the_styles_of_publishers(self) -> None:
+        # A label can have brackets, and a key space around it.
+        other = ("\\bibitem [{[Dunn](2018)}] { dunn18 }\n"
+                 "I. Dunn, The book of tails (2018).\n")
+        for name, (item, printed) in STYLES.items():
+            # Chemistry has its own name for the environment.
+            kind = "mcite" * ("Chemical" in name) + "thebibliography"
+            bbl = (f"\\providecommand{{\\bibinfo}}[2]{{#2}}\n\\begin{{{kind}}}"
+                   f"{{2}}\n{item}\n{other}\\end{{{kind}}}\n")
+            paper = ("\\begin{document}\nKites fly \\cite{abel19, dunn18}.\n"
+                     "\\bibliography{refs}\n\\end{document}\n")
+            with self.subTest(style=name, file=True):
+                found = latex_references(
+                    _chunks(paper), paper.encode(),
+                    bibliography_files={Path("draft.bbl"): bbl.encode()})
+                self.assertEqual(
+                    [entry.text for entry in found.entries],
+                    [printed, "I. Dunn, The book of tails (2018)."])
+                self.assertEqual(found.keys, {1: "abel19", 2: "dunn18"})
+                self.assertEqual(found.undefined, ())
+            with self.subTest(style=name, file=False):
+                inside = paper.replace("\\bibliography{refs}", bbl + "An end.")
+                found = latex_references(_chunks(inside), inside.encode())
+                self.assertEqual(
+                    [entry.text for entry in found.entries],
+                    [printed, "I. Dunn, The book of tails (2018)."])
+                body = "".join(chunk.text for chunk in found.body)
+                self.assertIn("Kites fly [1, 2].", body)
+                self.assertIn("An end.", body)
+                self.assertNotIn("Dunn", body)
+
+    def test_a_dash_for_the_same_authors(self) -> None:
+        for dash in (
+            "------", "---{}---{}---", "\\bysame", "\\textsc{\\bysame{}}",
+            "\\leavevmode\\vrule height 2pt depth -1.6pt width 23pt",
+        ):
+            paper = (
+                "\\begin{document}\nKites \\cite{abel19}.\n"
+                "\\begin{thebibliography}{2}\n"
+                "\\bibitem{abel18}\nR.~Abel, ``Kites,'' Sand Press, 2018.\n"
+                f"\\bibitem{{abel19}}\n{dash}, ``Tails,'' Sand Press, 2019.\n"
+                "\\end{thebibliography}\n\\end{document}\n")
+            with self.subTest(dash=dash):
+                found = latex_references(_chunks(paper), paper.encode())
+                self.assertEqual(
+                    [entry.text for entry in found.entries],
+                    ["R. Abel, “Kites,” Sand Press, 2018.",
+                     "R. Abel, “Tails,” Sand Press, 2019."])
+
+    def test_arguments_and_braces_of_an_entry(self) -> None:
+        for entry, printed in (
+            # Arguments of a command stand apart, other braces do not.
+            ("\\journal{J. Wind}{3}{45--67}.", "J. Wind 3 45–67."),
+            ("{B}{B}C {K}{ite}s, Ku\\v{c}{e}ra, K\\emph{{it}}es",
+             "BBC Kites, Kučera, Kites"),
+            ("Work{s}{hop} {and} tail{s}", "Workshop and tails"),
+            ("\\bibnamefont {{\\O}{\\'o}st{\\aa}{r}d} {Ek}", "Øóstård Ek"),
+            # The title in two cases, and two numbers that are the same.
+            ("\\title {Kites {A}bove} {{Kites {a}bove}}.", "Kites Above."),
+            ("\\textbf{3}, \\emph{3}", "3, 3"),
+            # A command of the style is no word.
+            ("Kites \\windstop{} in \\ldots{} 2 days.", "Kites in … 2 days."),
+            # A brace too many, and words with a full stop in front.
+            ("M. Odd}, The .NET of ( kites ) .",
+             "M. Odd, The .NET of (kites)."),
+        ):
+            with self.subTest(entry=entry):
+                self.assertEqual(_item_text(entry, None), printed)
 
 
 class TestLatexCheck(unittest.TestCase):

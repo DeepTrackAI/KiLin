@@ -35,7 +35,8 @@ __all__ = [
 ABBREVIATIONS: Final[tuple[str, ...]] = (
     "Ref", "ref", "Refs", "refs", "Fig", "fig", "Figs", "figs", "Eq", "eq",
     "Eqs", "eqs", "Sec", "Secs", "No", "Nos", "Tab", "Vol", "ca", "cf",
-    "vs", "approx", "al", "p", "pp", r"e\.g", r"i\.e",
+    "vs", "approx", "al", "p", "pp", r"e\.g", r"i\.e", "Ch", "Chap", "Cor",
+    "Def", "Lem", "Prop", "Thm",
 )
 # Between two names or numbers: "Smith and Lee", "[2] and [3]".
 AND: Final[str] = "and"

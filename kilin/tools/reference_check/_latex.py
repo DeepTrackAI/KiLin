@@ -28,6 +28,11 @@ Key Features
     ``\\bibliography`` or ``\\addbibresource``. No file is
     discovered or opened outside the authorized source selection.
 
+- **Styles of publishers**
+
+    What a BibTeX style writes around the words of an entry, such as the
+    names of its fields, is left out.
+
 - **Citation commands**
 
     ``\\cite``, ``\\citep``, ``\\citet``, ``\\parencite``, ``\\textcite``,
@@ -57,7 +62,7 @@ Examples
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
 import re
@@ -66,12 +71,13 @@ from typing import Final
 from kilin._latex_sources import bibliography_names, resolve_companion
 from kilin.chunking import Chunk
 from kilin.languages import MESSAGES
+from kilin.tools._shared.author_year import with_authors
 from kilin.tools._shared.latex_text import (
     LATEX_CITE,
-    LATEX_COMMENT,
     NOT_CITING,
     own_commands,
     readable_latex,
+    without_comment,
 )
 from kilin.tools._shared.references import ReferenceEntry
 from .languages import MESSAGES as _WORDS
@@ -85,14 +91,43 @@ __all__ = [
 
 _SHARED: Final = MESSAGES.incomplete_answers
 
-_BIBITEM: Final[re.Pattern[str]] = re.compile(
-    r"\\bibitem\s*(?:\[[^\]]*\])?\s*\{([^{}]*)\}"
-)
+_BIBITEM: Final[re.Pattern[str]] = re.compile(r"\\bibitem\s*")
+_ITEM_KEY: Final[re.Pattern[str]] = re.compile(r"\s*\{\s*([^{}]*?)\s*\}")
+# "\begin{thebibliography}", and "mcitethebibliography" in chemistry.
 _BIBLIOGRAPHY_BEGIN: Final[re.Pattern[str]] = re.compile(
-    r"\\begin\s*\{thebibliography\}"
+    r"\\begin\s*\{\w*thebibliography\}"
 )
 _BIBLIOGRAPHY_END: Final[re.Pattern[str]] = re.compile(
-    r"\\end\s*\{thebibliography\}"
+    r"\\end\s*\{\w*thebibliography\}"
+)
+# What bibliography styles write and do not print: the name of a field
+# ("\bibinfo {author} {Lee}"), the address of a preprint, whose number
+# follows, the key of an entry, and how it ends.
+_UNPRINTED: Final[re.Pattern[str]] = re.compile(
+    r"\\(?:bib(?:info|field)|Eprint|BibitemShut|APACinsertmetastar)"
+    r"\s*\{[^{}]*\}"
+    r"|\\mcite[A-Za-z]+(?:\s*\{[^{}]*\})*"
+)
+# The dash for the authors of the entry before, as a command or as a line.
+_BY_SAME: Final[re.Pattern[str]] = re.compile(
+    r"\\bysame"
+    r"|\\vrule(?:\s*(?:height|depth|width)\s*-?[\d.]+\s*[a-z]{2})+"
+)
+# A command of the style itself: "\mn@doi [Nature] {10.1000/182}".
+_INTERNAL: Final[re.Pattern[str]] = re.compile(
+    r"\\[A-Za-z]*@[A-Za-z@]*\s*(?:\[([^\[\]]*)\])?"
+)
+# "\href{address}{text}", up to the text.
+_LINK: Final[re.Pattern[str]] = re.compile(
+    r"\\href\s*\{([^{}]*)\}\s*(?=\{)"
+)
+# A command, a brace, space, or a word.
+_TOKEN: Final[re.Pattern[str]] = re.compile(
+    r"\\(?:[A-Za-z]+\*?|.)|[{}]|\s+|[^\\{}\s]+"
+)
+# What is left of a command between words: "Lee ,", "( )".
+_LOOSE: Final[re.Pattern[str]] = re.compile(
+    r"\s+(?=[,;:)]|\.(?:\s|$))|(?<=\()\s+"
 )
 _VERBATIM_BEGIN: Final[re.Pattern[str]] = re.compile(
     r"\\begin\s*\{(verbatim\*?|lstlisting|minted|comment|Verbatim)\}"
@@ -215,9 +250,8 @@ def latex_references(
         _read(file) if file is not None else "", ordered
     )
     ignored = _verbatim_lines(numbered)
-    uncommented = "\n".join(
-        "" if number in ignored else LATEX_COMMENT.sub("", line)
-        for number, line in numbered
+    uncommented = _lines_joined(
+        "" if number in ignored else line for number, line in numbered
     )
     commands = own_commands(uncommented)
     cited = list(dict.fromkeys(
@@ -236,7 +270,8 @@ def latex_references(
             compiled = [p for p in available if p.suffix.lower() == ".bbl"]
             bbl_path = compiled[0] if len(compiled) == 1 else None
         if bbl_path is not None and bbl_path in available:
-            items = _bibitems(_read(available[bbl_path]))
+            items = _bibitems(
+                _lines_joined(_read(available[bbl_path]).splitlines()))
             source = bbl_path.as_posix()
     unavailable: tuple[str, ...] = ()
     if items:
@@ -291,6 +326,30 @@ def _read(file: Path | bytes) -> str:
         return ""
 
 
+def _lines_joined(lines: Iterable[str]) -> str:
+    """Return the text of a LaTeX file without its comments.
+
+    Parameters
+    ----------
+    lines: Iterable[str]
+        Its lines. A bibliography style breaks words and addresses with a
+        "%" at the end of a line.
+
+    Returns
+    -------
+    str
+        The text. A line with a comment goes on with the next one.
+
+    """
+
+    joined = []
+    for line in lines:
+        line = line.lstrip()
+        printed = without_comment(line)
+        joined.append(printed if printed != line else f"{line}\n")
+    return "".join(joined)
+
+
 def _keys(text: str) -> list[str]:
     """Return the keys of a citation command's argument.
 
@@ -325,8 +384,9 @@ def _bibitems(
     Returns
     -------
     list[tuple[str, str]]
-        Each entry's key and readable text, in printed order; empty when
-        there is no ``thebibliography`` environment.
+        Each entry's key and readable text, in printed order, with the names
+        for a dash that stands for the authors of the entry before; empty
+        when there is no ``thebibliography`` environment.
 
     """
 
@@ -335,19 +395,90 @@ def _bibitems(
         return []
     end = _BIBLIOGRAPHY_END.search(text, begin.end())
     block = text[begin.end():end.start() if end else len(text)]
-    starts = list(_BIBITEM.finditer(block))
-    items = []
-    for index, match in enumerate(starts):
-        stop = (
-            starts[index + 1].start() if index + 1 < len(starts)
-            else len(block)
-        )
-        words = " ".join(
-            _readable_line(line, {}, commands)
-            for line in block[match.end():stop].splitlines()
-        )
-        items.append((match.group(1).strip(), " ".join(words.split())))
-    return items
+    found = []
+    for match in _BIBITEM.finditer(block):
+        position = match.end()
+        if block.startswith("[", position):  # Its label, for citations.
+            position = _closing(block, position + 1, "[", "]") + 1
+        if key := _ITEM_KEY.match(block, position):
+            found.append((match.start(), key))
+    stops = [*(start for start, _ in found[1:]), len(block)]
+    texts = with_authors([
+        _item_text(block[key.end():stop], commands)
+        for (_, key), stop in zip(found, stops)
+    ])
+    return [(key[1], text) for (_, key), text in zip(found, texts)]
+
+
+def _item_text(entry: str, commands: Mapping[str, str] | None) -> str:
+    """Return a ``\\bibitem`` entry as it is printed.
+
+    Parameters
+    ----------
+    entry: str
+        What a bibliography style has written for one reference, in one or
+        more lines without comments.
+    commands: Mapping[str, str] | None
+        The commands that the paper defines.
+
+    Returns
+    -------
+    str
+        Its words on one line. The address of a link comes last, unless the
+        words have it, because it can stand in front of the journal.
+
+    """
+
+    entry = _BY_SAME.sub("———", _UNPRINTED.sub("", entry))
+    entry = _INTERNAL.sub(r" \1 ", entry)
+    links = [_readable_line(link, {}).strip() for link in _LINK.findall(entry)]
+    words = _readable_line(
+        _arguments_apart(_LINK.sub("", entry)), {}, commands, named=False)
+    words = _LOOSE.sub("", " ".join(words.split()))
+    return " ".join([words, *(
+        link for link in links if link.split("doi.org/")[-1] not in words
+    )])
+
+
+def _arguments_apart(text: str) -> str:
+    """Return LaTeX text with a space between the arguments of a command.
+
+    Parameters
+    ----------
+    text: str
+        The text. "\\journal{Nature}{521}{436}" prints a comma or the like
+        in between, and "\\title {Deep Learning} {Deep learning}" only one
+        of two.
+
+    Returns
+    -------
+    str
+        The text with the arguments apart, and the same one only once.
+
+    """
+
+    parts: list[str] = []
+    # For each open brace, whether it is an argument, where it begins, and
+    # the argument before it.
+    opened: list[tuple[bool, int, str]] = []
+    argument, before = False, ""
+    for token in _TOKEN.findall(text):
+        if token == "{":
+            opened.append((argument, len(parts), before))
+            token = " {" if argument and before else token
+            argument, before = False, ""
+        elif token == "}" and opened:
+            argument, start, last = opened.pop()
+            before = re.sub(r"[{}]", "", "".join(parts[start:])).strip()
+            before = before.casefold()
+            if argument and before and before == last:
+                del parts[start:]
+                continue
+        elif not token.isspace():
+            # Shorter names are those of accents.
+            argument, before = len(token) > 3 and token[0] == "\\", ""
+        parts.append(token)
+    return "".join(parts)
 
 
 def _bib_database(
@@ -558,7 +689,9 @@ def _field(fields: dict[str, str], name: str) -> str:
 
     """
 
-    return " ".join(_readable_line(fields.get(name, ""), {}).split())
+    # A "%" begins no comment in such a file.
+    value = re.sub(r"(?<!\\)%", r"\\%", fields.get(name, ""))
+    return " ".join(_readable_line(value, {}).split())
 
 
 def bib_entry_text(fields: dict[str, str]) -> str:
@@ -583,8 +716,10 @@ def bib_entry_text(fields: dict[str, str]) -> str:
         author.strip() for author in re.split(r"\s+and\s+", names)
         if author.strip()
     ]
-    if len(authors) > _AUTHORS_SHOWN:
-        authors = [*authors[:_AUTHORS_SHOWN], "et al."]
+    # "Lee, B. and others" says that there are more.
+    more = authors[-1:] == ["others"]
+    if more or len(authors) > _AUTHORS_SHOWN:
+        authors = [*authors[:-1 if more else None][:_AUTHORS_SHOWN], "et al."]
     year = _field(fields, "year") or _field(fields, "date")[:4]
     head = "; ".join(authors)
     if year:
@@ -663,7 +798,7 @@ def _verbatim_lines(numbered: Sequence[tuple[int, str]]) -> frozenset[int]:
             if re.search(rf"\\end\s*\{{{re.escape(inside)}\}}", line):
                 inside = None
             continue
-        match = _VERBATIM_BEGIN.search(LATEX_COMMENT.sub("", line))
+        match = _VERBATIM_BEGIN.search(without_comment(line))
         if match is not None:
             ignored.add(number)
             name = match.group(1)
@@ -695,7 +830,7 @@ def _bibliography_lines(
     inside = False
     lines = set()
     for number, line in numbered:
-        line = LATEX_COMMENT.sub("", line)
+        line = without_comment(line)
         if _BIBLIOGRAPHY_BEGIN.search(line):
             inside = True
         if inside:
@@ -769,7 +904,7 @@ def _citation_numbers(match: re.Match[str], numbers: dict[str, int]) -> str:
 
 def _readable_line(
     line: str, numbers: dict[str, int],
-    commands: Mapping[str, str] | None = None,
+    commands: Mapping[str, str] | None = None, *, named: bool = True,
 ) -> str:
     """Return one line of LaTeX as readable text.
 
@@ -781,6 +916,9 @@ def _readable_line(
         Reference number by citation key.
     commands: Mapping[str, str] | None, optional
         The commands that the paper defines. Defaults to ``None``.
+    named: bool, optional
+        Whether an unknown command that is used like a word is printed as
+        its name, as in ``readable_latex``. Defaults to True.
 
     Returns
     -------
@@ -791,5 +929,6 @@ def _readable_line(
     """
 
     return readable_latex(
-        line, lambda match: _citation_numbers(match, numbers), commands
+        line, lambda match: _citation_numbers(match, numbers), commands,
+        named=named,
     )

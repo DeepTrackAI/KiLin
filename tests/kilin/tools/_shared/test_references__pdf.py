@@ -14,13 +14,18 @@ from dataclasses import replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 
 import kilin
 from kilin.sources._extraction import PdfPageExtraction
+from kilin.sources.extensions._pdf_print import Box
 from kilin.sources.extensions.sources_pdf import read_source_file
-from kilin.sources.pdf_marks import authors_passages
+from kilin.sources.pdf_marks import PageText, TextBox, authors_passages
 from kilin.tools._shared.references import (
+    _columns,
+    _in_columns,
     _layout_lines,
+    _PrintedLine,
     joined_text,
     numbered_reference_entries,
     pdf_text,
@@ -99,6 +104,158 @@ class TestPdfText(unittest.TestCase):
             ))),
             "\n".join(text for _, _, text, *_ in (*across, *left, *right)),
         )
+
+    def test_columns_of_a_page(self) -> None:
+        """Read two or three columns, wherever the first one begins."""
+
+        names = ("Ahl", "Berg", "Cho", "Dahl", "Eck", "Fors", "Gill", "Hald",
+                 "Ivar", "Jung", "Kerr", "Lind", "Moe", "Nyl", "Oksa")
+        work = "{} A. Tides at the harbour."
+        title = (72, 742, "These papers stand on the shelf behind the door of "
+                          "the harbour office, and our harbour master keeps.")
+        for count, left, width in (
+            (2, 72, 250), (2, 40, 250), (2, 20, 250), (3, 40, 180),
+            (3, 72, 165),
+        ):
+            rows = -(-len(names) // count)
+            lines = [
+                (left + width * (index // rows), 700 - 12 * (index % rows),
+                 work.format(name)) for index, name in enumerate(names)]
+            for above in ([], [(left, *title[1:])]):
+                # The file has the lines row by row.
+                page = Page([*above, *sorted(
+                    lines, key=lambda line: (-line[1], line[0]))])
+                with self.subTest(count=count, left=left, above=above):
+                    self.assertEqual(
+                        pdf_text(make_pdf(page)).split("\n"),
+                        [line[2] for line in (*above, *lines)])
+
+    def test_list_below_a_text_in_columns(self) -> None:
+        """A journal can end the text in both columns above the list."""
+
+        left, right = 72, 322
+        names = ("Ahl", "Berg", "Cho", "Dahl", "Eck", "Fors", "Gill", "Hald")
+        works = [f"{name} A. Tides and bells at a harbour." for name in names]
+        text = [(left, 700, "The harbour master counts the tides,"),
+                (left, 688, "and the boats that wait for them."),
+                (right, 700, "He thanks the office for its bells,"),
+                (right, 688, "and the town for its fog.")]
+        for heading, place, top, divided in (
+            ("References", left, 650, True), ("Literature", left, 650, True),
+            # A heading of the text; too little space; a line beside it, as
+            # in most papers; nothing above it in the other column.
+            ("Our old bells", left, 650, False),
+            ("References", left, 672, False),
+            ("References", left, 640, False),
+            ("References", right, 650, False),
+        ):
+            above = text if place == left else text[:2]
+            other = top if divided or top == 672 else top + 16
+            page = [*above, (place, top, heading),
+                    *((left, top - 14 - 12 * row, work)
+                      for row, work in enumerate(works[:4])),
+                    *((right, (other if place == left else top - 14)
+                       - 12 * row, work)
+                      for row, work in enumerate(works[4:]))]
+            by_column = [line[2] for column in (left, right)
+                         for line in page if line[0] == column]
+            by_part = [line[2] for line in page]
+            with self.subTest(heading=heading, place=place, top=top):
+                lines = pdf_text(make_pdf(Page(sorted(
+                    page, key=lambda line: (-line[1], line[0])
+                )))).split("\n")
+                self.assertEqual(lines, by_part if divided else by_column)
+
+    def test_numbers_beside_their_references(self) -> None:
+        """Put a number in front of the line that stands at its height."""
+
+        # The numbers are small, and a little lower than the references.
+        lines = [line for row, name in enumerate(
+            ("Ahl", "Berg", "Cho", "Dahl", "Eck", "Fors")) for line in (
+                (72 + 250 * (row // 3), 698 - 30 * (row % 3), f"{row + 1}.",
+                 7),
+                (100 + 250 * (row // 3), 700 - 30 * (row % 3),
+                 f"{name} A. Tides at the harbour."),
+                (100 + 250 * (row // 3), 688 - 30 * (row % 3),
+                 f"Town, 202{row}."))]
+        # The last reference has one line.
+        lines.pop()
+        self.assertEqual(
+            pdf_text(make_pdf(Page(lines))).split("\n"),
+            [line[2] for line in lines])
+
+    def test_columns_whose_lines_have_pieces(self) -> None:
+        """Measure a line with all of its pieces."""
+
+        # The pieces of a line are in the same box, and so is the next line.
+        boxes = [TextBox(tuple(
+            (Box(left, height, right, height + 9), f"{left} {height}\n")
+            for height in (row, row - 12)
+            for left, right in ((column, column + 60),
+                                (column + 62, column + 220))))
+            for row in range(700, 500, -24) for column in (72, 322)]
+        with patch("kilin.sources.extensions._pdf_tables.read_texts",
+                   return_value=([PageText(612, 792, tuple(boxes))], [])):
+            lines = pdf_text(b"%PDF pieces").split("\n")
+        self.assertEqual(lines, [
+            f"{left} {height}" for column in (72, 322)
+            for height in range(700, 490, -12)
+            for left in (column, column + 62)])
+
+    def test_lines_that_make_columns(self) -> None:
+        """Tell columns from a few short lines and from lines over them."""
+
+        def lines(*places: tuple[float, float, int]) -> list[_PrintedLine]:
+            """Return lines from the lower end of a page to the upper one.
+
+            Parameters
+            ----------
+            *places: tuple[float, float, int]
+                Where lines begin and end, and how many do.
+
+            Returns
+            -------
+            list[_PrintedLine]
+                The lines.
+
+            """
+
+            return [
+                _PrintedLine(left, right, 10 * row, 10 * row + 9, [str(row)])
+                for left, right, count in places for row in range(count)]
+
+        for found, edges in (
+            ([], []), (lines((0, 1000, 20)), []),
+            (lines((0, 480, 10), (520, 1000, 10)), [488]),
+            # A mark at the edge of the page does not move them.
+            (lines((0, 480, 20), (520, 1000, 20), (1400, 1410, 2)), [488]),
+            (lines((-400, -390, 2), (0, 480, 20), (520, 1000, 20)), [488]),
+            # The space between them can be elsewhere by the slack.
+            (lines((0, 510, 10), (489, 1000, 10)), [488]),
+            (lines((0, 515, 10), (515, 1000, 10)), []),
+            # Three of 20 lines make a column, two do not.
+            (lines((0, 480, 17), (520, 1000, 3)), [488]),
+            (lines((0, 480, 18), (520, 1000, 2)), []),
+            (lines((0, 480, 2), (520, 1000, 18)), []),
+            # Six of 20 lines can go over the space, seven cannot.
+            (lines((0, 480, 7), (520, 1000, 7), (0, 1000, 6)), [488]),
+            (lines((0, 480, 7), (520, 1000, 6), (0, 1000, 7)), []),
+            (lines((0, 310, 9), (345, 655, 9), (690, 1000, 9)),
+             [1000 / 3 - 12, 2000 / 3 - 12]),
+            (lines((0, 310, 9), (345, 1000, 9)), []),
+            # Numbers of a second column are no column between both.
+            (lines((0, 320, 9), (510, 530, 9), (670, 1000, 9)), [488]),
+            # The words of a figure in the middle are no column.
+            (lines((0, 310, 9), (450, 640, 9), (690, 1000, 9)), []),
+            # A figure as wide as half of a page with three columns.
+            (lines((0, 310, 9), (345, 655, 6), (690, 1000, 6),
+                   (520, 1000, 5)), [1000 / 3 - 12, 2000 / 3 - 12]),
+        ):
+            with self.subTest(edges=edges, lines=len(found)):
+                self.assertEqual([round(edge, 6) for edge in _columns(found)],
+                                 [round(edge, 6) for edge in edges])
+                if not edges:
+                    self.assertEqual(_in_columns(found), found)
 
     def test_lost_signs_are_written_as_in_the_index(self) -> None:
         """Find the same lines, so that the columns of the page are used."""
