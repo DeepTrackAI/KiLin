@@ -28,7 +28,7 @@ from kilin.tools._shared.author_year import (
 )
 
 
-def _cited(text: str) -> list[tuple[str, str, int, str, str]]:
+def _cited(text: str) -> list[tuple[str, str, int | None, str, str]]:
     """Return what each marker in a text cites.
 
     Parameters
@@ -38,7 +38,7 @@ def _cited(text: str) -> list[tuple[str, str, int, str, str]]:
 
     Returns
     -------
-    list[tuple[str, str, int, str, str]]
+    list[tuple[str, str, int | None, str, str]]
         First and second author, author count, year and suffix of each
         work, in order.
 
@@ -66,7 +66,18 @@ class TestMarkers(unittest.TestCase):
             ("(Smith 2020, Lee 2021)",
              [("smith", "", 1, "2020", ""), ("lee", "", 1, "2021", "")]),
             ("(Smith 2020 for a review)", [("smith", "", 1, "2020", "")]),
-            ("(Smith, Lee and Wu 2020)", [("smith", "", 3, "2020", "")]),
+            ("(Smith, Lee and Wu 2020)", [("smith", "lee", 3, "2020", "")]),
+            ("(Abel, et al., 2019; Abel, Brook, et al., 2018)",
+             [("abel", "", 3, "2019", ""), ("abel", "brook", 3, "2018", "")]),
+            ("(Abel and colleagues, 2019; Brook & co-workers 2016)",
+             [("abel", "", None, "2019", ""),
+              ("brook", "", None, "2016", "")]),
+            ("(Abel/Brook 2019; Cole/Dunn/Ek 2018)",
+             [("abel", "brook", 2, "2019", ""),
+              ("cole", "dunn", 3, "2018", "")]),
+            ("(Abel 2019: 17; Brook 2016: 17–19; Cole, 2018:5ff.)",
+             [("abel", "", 1, "2019", ""), ("brook", "", 1, "2016", ""),
+              ("cole", "", 1, "2018", "")]),
             ("(García López 2015)", [("lopez", "", 1, "2015", "")]),
             ("(O’Brien 2020)", [("obrien", "", 1, "2020", "")]),
             ("(Schrödinger 1926)", [("schrodinger", "", 1, "1926", "")]),
@@ -114,6 +125,10 @@ class TestMarkers(unittest.TestCase):
              [("smith", "", 1, "2020", "")]),
             ("Smith et al.(2020) showed", "Smith et al.(2020)",
              [("smith", "", 3, "2020", "")]),
+            ("Abel and colleagues (2019) fly", "Abel and colleagues (2019)",
+             [("abel", "", None, "2019", "")]),
+            ("Abel/Brook (2019: 17) fly", "Abel/Brook (2019: 17)",
+             [("abel", "brook", 2, "2019", "")]),
             ("Smith (2020, Theorem 1.2) showed", "Smith (2020, Theorem 1.2)",
              [("smith", "", 1, "2020", "")]),
             ("Smith (2020, and references therein) showed",
@@ -455,7 +470,7 @@ class TestEntries(unittest.TestCase):
     def test_styles(self) -> None:
         for entry, key in (
             ("Smith, J. A., Lee, B., & Wu, C. (2020). Title. J, 1, 2–3.",
-             ("smith", "", 3, "2020", "")),
+             ("smith", "lee", 3, "2020", "")),
             ("Smith, J. A., & Lee, B. (2020a). Title.",
              ("smith", "lee", 2, "2020", "a")),
             ("Smith JA, Lee B. Title. J Biol. 2020;12:3-4.",
@@ -473,7 +488,7 @@ class TestEntries(unittest.TestCase):
             ("Ding S-L, Royall JJ. 2016. An atlas. J Comp Neurol 524:3.",
              ("ding", "royall", 2, "2016", "")),
             ("Fürth D, Vaissière T, Tzortzi O. 2018. A framework. N 21:1.",
-             ("furth", "", 3, "2018", "")),
+             ("furth", "vaissiere", 3, "2018", "")),
             ("Tyson AL, Rousseau CV. 2020b. brainreg. Zenodo.",
              ("tyson", "rousseau", 2, "2020", "b")),
             ("The pandas development team. 2020. Pandas. Zenodo. 1.2.3.",
@@ -708,6 +723,25 @@ class TestResolve(unittest.TestCase):
         ):
             with self.subTest(work=work):
                 self.assertEqual(resolve(work, keys), ())
+
+    def test_authors_behind_the_first_one(self) -> None:
+        """The second one and their number count as far as they are known."""
+
+        keys = entry_keys([
+            (1, "Abel, R., Brook, M., & Cole, S. (2019). Kites."),
+            (2, "Abel, R., Dunn, I., & Ek, T. (2019). Sand."),
+            (3, "Falk, A., & Gran, B. (2018). Wind."),
+        ])
+        for text, found in (
+            ("(Abel, Brook, et al., 2019)", (1,)),
+            ("(Abel, Dunn and Ek 2019)", (2,)),
+            ("(Abel et al., 2019)", (1, 2)),
+            ("(Falk and colleagues, 2018)", (3,)),
+            ("(Falk et al., 2018)", ()),
+        ):
+            with self.subTest(text=text):
+                (marker,) = find_markers(text)
+                self.assertEqual(resolve(marker.works[0], keys), found)
 
     def test_unknown_author_count_is_not_a_contradiction(self) -> None:
         keys = entry_keys([

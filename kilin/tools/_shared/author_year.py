@@ -36,7 +36,7 @@ Key Features
 
     Several works per marker (";" or ","), several years per author
     ("Smith 2020a, b, 2021"), prefixes ("e.g.", "see"), locators
-    ("p. 5"), "et al.", "and"/"&", "n.d." and "in press".
+    ("p. 5"), "et al.", "and colleagues", "and"/"&", "n.d." and "in press".
 
 - **Entry keys**
 
@@ -135,7 +135,7 @@ _PARTICLE: Final[str] = (
 # word before.
 _NAME_ONE: Final[str] = rf"{_PARTICLE}*{_WORD}"
 _NAME_TWO: Final[str] = rf"{_NAME_ONE}(?:\s+{_NAME_ONE})?"
-_ET_AL: Final[str] = r"\s+et\s+al\.?"
+_ET_AL: Final[str] = rf"\s+(?:et\s+al\.?|{_WORDS.AND_COLLEAGUES})"
 
 
 def _authors(name: str) -> str:
@@ -155,9 +155,9 @@ def _authors(name: str) -> str:
     """
 
     return (
-        rf"{name}(?:\s*,\s*{name})*"
+        rf"{name}(?:\s*[,/]\s*{name})*"
         rf"(?:\s*,?\s+(?:{_COMMON.AND}|&)\s+{name})?"
-        rf"(?:{_ET_AL})?"
+        rf"(?:,?{_ET_AL})?"
     )
 
 
@@ -167,7 +167,8 @@ _YEAR: Final[str] = (
 _YEARS: Final[str] = rf"{_YEAR}(?:\s*,\s*(?:{_YEAR}|[a-z]\b(?!\.)))*"
 _LOCATOR: Final[str] = (
     rf"(?:\s*[,:]\s*(?i:{_WORDS.PLACES_IN_A_WORK})\s*"
-    r"[\w.–\-]+(?:\s*[–\-]\s*\w+)?)"
+    r"[\w.–\-]+(?:\s*[–\-]\s*\w+)?"
+    r"|\s*:\s*\d+(?:\s*[–\-]\s*\d+)?(?:\s?ff?\b\.?)?)"
 )
 _WORK: Final[re.Pattern[str]] = re.compile(
     rf"(?P<authors>{_authors(_NAME_TWO)})\s*,?\s+(?P<years>{_YEARS})"
@@ -209,7 +210,7 @@ _SHORT_NAME: Final[re.Pattern[str]] = re.compile(
 _COUNTRY: Final[re.Pattern[str]] = re.compile(
     rf"^{_UPPER}\.?\s?{_UPPER}\.?\s+")
 _NAME_SPLIT: Final[re.Pattern[str]] = re.compile(
-    rf"\s*,\s*(?:(?:{_COMMON.AND}|&)\s+)?"
+    rf"\s*[,/]\s*(?:(?:{_COMMON.AND}|&)\s+)?"
     rf"|\s*,?\s+(?:{_COMMON.AND}|&)\s+"
 )
 _YEAR_ITEM: Final[re.Pattern[str]] = re.compile(
@@ -351,9 +352,9 @@ class CitedWork:
     second: str
         The second author's, when two are cited ("Smith and Lee"); else
         ``""``.
-    authors: int
+    authors: int | None
         Authors named: 1, 2, or 3 for three or more ("et al.", or three
-        names).
+        names); None for "and colleagues", who can also be one.
     year: str
         "2020", "n.d.", "in press" or "forthcoming".
     suffix: str
@@ -365,7 +366,7 @@ class CitedWork:
 
     first: str
     second: str
-    authors: int
+    authors: int | None
     year: str
     suffix: str
     cited_as: str
@@ -703,6 +704,27 @@ def _parenthetical(inner: str) -> tuple[CitedWork, ...]:
     return tuple(works)
 
 
+def _names(authors: str) -> list[str]:
+    """Return the surnames of a group of authors.
+
+    Parameters
+    ----------
+    authors: str
+        The group as printed: "Smith, Lee, et al.", "Smith and Lee".
+
+    Returns
+    -------
+    list[str]
+        "Smith" and "Lee".
+
+    """
+
+    return [
+        name for name in _NAME_SPLIT.split(
+            re.sub(f",?{_ET_AL}$", "", authors)) if name.strip()
+    ]
+
+
 def _works(
     authors: str, years: str, *, organization: bool = False
 ) -> tuple[CitedWork, ...]:
@@ -732,12 +754,8 @@ def _works(
         first = _normalized_organization(authors)
         second, count = "", 1
     else:
-        et_al = bool(re.search(_ET_AL + "$", authors))
-        names = [
-            name for name in _NAME_SPLIT.split(
-                re.sub(_ET_AL + "$", "", authors)
-            ) if name.strip()
-        ]
+        others = re.search(_ET_AL + "$", authors)
+        names = _names(authors)
         if names and len(names[0].split()) > 1 and (
             names[0].split()[0].casefold() in _WORDS.NOT_NAMES
         ):
@@ -747,9 +765,10 @@ def _works(
             name.split()[-1].casefold() in _WORDS.NOT_NAMES for name in names
         ):
             return ()
-        count = _AUTHORS_MANY if et_al else min(len(names), _AUTHORS_MANY)
+        count = min(len(names), _AUTHORS_MANY) if not others else (
+            _AUTHORS_MANY if others[0].split()[0] == "et" else None)
         first = normalized_name(names[0])
-        second = normalized_name(names[1]) if count == 2 else ""
+        second = normalized_name(names[1]) if len(names) > 1 else ""
     works: list[CitedWork] = []
     year = ""
     for item in re.split(r"\s*,\s*", years.strip()):
@@ -1070,7 +1089,7 @@ def entry_key(number: int, entry: str, form: str = "") -> EntryKey | None:
     )
     if not first:
         return None
-    second = normalized_name(head.names[1]) if head.authors == 2 else ""
+    second = normalized_name(head.names[1]) if len(head.names) > 1 else ""
     return EntryKey(number, first, second, head.authors, year, suffix)
 
 
@@ -1131,7 +1150,8 @@ def resolve(work: CitedWork, keys: Sequence[EntryKey]) -> tuple[int, ...]:
         key for key in keys
         if _same_author(work, key) and key.year == work.year
         and (not work.suffix or key.suffix == work.suffix)
-        and (key.authors is None or key.authors == work.authors)
+        and (None in (key.authors, work.authors)
+             or key.authors == work.authors)
         and (not work.second or not key.second or key.second == work.second)
     ]
     return tuple(key.number for key in found)

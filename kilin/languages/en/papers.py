@@ -27,7 +27,8 @@ import re
 from typing import Final
 
 __all__ = [
-    "ACCESSED", "ADVERB_END", "AFTER_REFERENCES", "BEFORE_A_TABLE_NUMBER",
+    "ACCESSED", "ADVERB_END", "AFTER_REFERENCES", "AND_COLLEAGUES",
+    "BEFORE_A_TABLE_NUMBER",
     "CAPTION", "CAPTION_AFTER_REFERENCES", "CARD_QUERIES", "CITED_THINGS",
     "CRITICAL_WORDS", "EDITORS", "FIGURE_CAPTION", "JUNIOR", "NAMED_HEADING",
     "NOTES_AFTER_REFERENCES", "NOT_NAMES", "OF", "ORGANIZATION_LINKS",
@@ -144,6 +145,11 @@ CAPTION_AFTER_REFERENCES: Final[re.Pattern[str]] = re.compile(
     flags=re.I,
 )
 
+# Behind the name of the first author, besides "et al.": "Smith and colleagues
+# (2020)".
+AND_COLLEAGUES: Final[str] = (
+    r"(?:and|&)\s+(?:colleagues|contributors|co-?workers|others)"
+)
 # Instead of a year: "in press".
 UNDATED: Final[str] = (
     r"n\.\s?d\.|in\s+press|forthcoming|submitted|in\s+preparation"

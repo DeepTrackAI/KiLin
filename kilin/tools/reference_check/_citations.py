@@ -796,7 +796,7 @@ def _author_year(
                     numbers.append(found[0])
                 elif found:
                     ambiguous.setdefault(work.cited_as, found)
-                elif work.authors > 1:
+                elif work.authors != 1:
                     unresolved[work.cited_as] = None
                 else:
                     alone.append(work)
