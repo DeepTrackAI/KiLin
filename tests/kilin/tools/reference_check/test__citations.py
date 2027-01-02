@@ -299,6 +299,29 @@ class TestAuthorYear(unittest.TestCase):
         # Entry 2 is never cited; 6 and 7 may be, by the ambiguous one.
         self.assertEqual(scan.uncited, (2, 5))
 
+    def test_words_in_front_of_the_authors(self) -> None:
+        """What is cited, or its title, can stand there."""
+
+        entries = (*self.ENTRIES,
+                   (8, "Ek, T. & Falk, A. (2017). The flight of nets. J 8."))
+        for text, numbers in (
+            ("Nets grow (NETTOOL, Smith et al., 2020).", (4,)),
+            ("Nets grow (e.g. Net Tool, Brown, 2018).", (1,)),
+            ("Nets fly (The Flight of Nets, Ek and Falk, 2017).", (8,)),
+            ("Nets fly (Falk and Ek 2017).", (8,)),
+            ("Nets fly (FALK and EK, 2017).", (8,)),
+            # Not without the first author, and not in another year.
+            ("Nets grow (Wu and Ode, 2020).", ()),
+            ("Nets grow (NETTOOL, Smith et al., 2019).", ()),
+        ):
+            with self.subTest(text=text):
+                scan = find_citations(
+                    (chunk("a", f"Nets are old (Brown 2018). {text}"),), 8,
+                    None, RULES, entries)
+                self.assertEqual([c.numbers for c in scan.citations[1:]],
+                                 [numbers] if numbers else [])
+                self.assertEqual(len(scan.unresolved), not numbers)
+
     def test_organizations_that_the_list_has(self) -> None:
         entries = (*self.ENTRIES, (8, "Net contributors. (2016). Nets."))
         scan = find_citations((chunk(

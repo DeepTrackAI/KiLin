@@ -187,6 +187,11 @@ far as they are known. Entries with the same first author and year get "a",
 that fits several entries is listed as ambiguous, and these entries are not
 called uncited.
 
+Words in front of the authors can be read as names: in "(KITE, Smith et al.,
+2020)", what is cited stands there. If a citation with several names fits no
+entry, it means the one that has all these names and the year, and whose first
+author is among them, or the one that fits it without the first name.
+
 A citation that fits none is listed as not in the list. What could also be
 something else, because its name is not one family name ("The Ice Office,
 2020"), is listed apart from it, as something that looks like a citation. A

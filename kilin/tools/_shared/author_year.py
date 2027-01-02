@@ -115,6 +115,7 @@ __all__ = [
     "resolve",
     "usual_form",
     "with_authors",
+    "without_first",
 ]
 
 _WORDS: Final = DOCUMENTS.papers
@@ -1241,6 +1242,27 @@ def resolve(work: CitedWork, keys: Sequence[EntryKey]) -> tuple[int, ...]:
         and (not work.suffix or key.suffix == work.suffix)
     ] or [key for key in same if not key.year]
     return tuple(key.number for key in found)
+
+
+def without_first(work: CitedWork) -> CitedWork | None:
+    """Return a cited work without the first of its names.
+
+    Parameters
+    ----------
+    work: CitedWork
+        A work that fits no entry.
+
+    Returns
+    -------
+    CitedWork | None
+        "Smith et al., 2020" for "KITE, Smith et al., 2020": what is cited
+        can stand before its authors. None when it has one name only.
+
+    """
+
+    names, _, year = work.cited_as.rpartition(",")
+    _, comma, rest = names.partition(",")
+    return next(iter(_works(rest.strip(), year)), None) if comma else None
 
 
 def _same_author(work: CitedWork, key: EntryKey) -> bool:

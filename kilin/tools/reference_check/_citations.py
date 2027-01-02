@@ -114,9 +114,12 @@ from kilin.sources._extraction import _readable_signs
 from kilin.tools._shared.author_year import (
     CitedWork,
     entry_keys,
+    EntryKey,
     find_markers,
+    normalized_name,
     organizations_in,
     resolve,
+    without_first,
 )
 from kilin.tools._shared.references import LABEL
 from kilin.tools._shared.sentences import Sentence, split_sentences
@@ -783,6 +786,7 @@ def _author_year(
     """
 
     keys = entry_keys(entries)
+    texts = dict(entries)
     citations: list[Citation] = []
     ambiguous: dict[str, tuple[int, ...]] = {}
     unresolved: dict[str, None] = {}
@@ -793,7 +797,10 @@ def _author_year(
             numbers: list[int] = []
             alone: list[CitedWork] = []
             for work in marker.works:
-                found = resolve(work, keys)
+                found = resolve(work, keys) or _together(
+                    work, keys, texts,
+                ) or (resolve(rest, keys) if (rest := without_first(work))
+                      else ())
                 if len(found) == 1:
                     numbers.append(found[0])
                 elif found:
@@ -812,8 +819,8 @@ def _author_year(
             elif not _VOLUME.match(sentence.text, marker.end):
                 for work in alone:
                     name = work.cited_as.rpartition(",")[0]
-                    if _INITIALS.fullmatch(name) or _together(
-                            name, work.year, entries):
+                    if _INITIALS.fullmatch(name) or _have(
+                            texts, name.split()[-1:], work.year):
                         continue
                     sure = _FAMILY_NAME.fullmatch(name)
                     (unresolved if sure else unsure)[work.cited_as] = None
@@ -834,29 +841,62 @@ def _author_year(
 
 
 def _together(
-    name: str, year: str, entries: Sequence[tuple[int, str]],
-) -> bool:
-    """Return whether a reference has a name and a year, wherever it is.
+    work: CitedWork, keys: Sequence[EntryKey], texts: Mapping[int, str],
+) -> tuple[int, ...]:
+    """Return the references that have the names of a cited work and its year.
 
     Parameters
     ----------
-    name: str
-        A name. Its last word counts.
-    year: str
-        A year.
-    entries: Sequence[tuple[int, str]]
-        The reference list's numbers and texts.
+    work: CitedWork
+        A work with more than one name that fits no reference in the order of
+        its names.
+    keys: Sequence[EntryKey]
+        What the references are cited by.
+    texts: Mapping[int, str]
+        The references by their numbers.
 
     Returns
     -------
-    bool
-        Whether both stand in the same entry. So "(Wu, 2020)" can mean one
-        that has Wu as its second author.
+    tuple[int, ...]
+        Their numbers, if their first author is among the names: "The Flight
+        of Kites, Smith (2020)" has words of the title first. But "Lee and Wu
+        (2020)" is not the work of Smith, Lee and Wu.
 
     """
 
-    last = re.compile(rf"\b{re.escape(name.split()[-1])}\b")
-    return any(year in text and last.search(text) for _, text in entries)
+    words = re.findall(r"[^\W\d_][\w’'-]+", work.cited_as.rpartition(",")[0])
+    words = [word for word in words if word[0].isupper()]
+    first = {normalized_name(word) for word in words}
+    return _have({
+        key.number: texts[key.number] for key in keys if key.first in first
+    }, words, work.year) if len(words) > 1 else ()
+
+
+def _have(
+    texts: Mapping[int, str], words: Sequence[str], year: str,
+) -> tuple[int, ...]:
+    """Return the references that have some words and a year, wherever it is.
+
+    Parameters
+    ----------
+    texts: Mapping[int, str]
+        The references by their numbers.
+    words: Sequence[str]
+        The words, in any case.
+    year: str
+        The year.
+
+    Returns
+    -------
+    tuple[int, ...]
+        Their numbers. So "(Wu, 2020)" can mean one that has Wu as its second
+        author.
+
+    """
+
+    return tuple(number for number, text in texts.items() if (
+        year in text and all(re.search(
+            rf"\b{re.escape(word)}\b", text, re.I) for word in words)))
 
 
 def _superscripts(
