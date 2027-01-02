@@ -551,6 +551,26 @@ class TestSuperscripts(unittest.TestCase):
                 self.assertEqual(
                     [citation.numbers for citation in scan.citations], cited)
 
+    def test_raised_numbers_without_a_comma(self) -> None:
+        # Word prints endnotes that stand together like this.
+        text = ("Kites fly over the sea1234. Strings hold them23, and tails "
+                "help91011 in winds1358 of spring.\n")
+        superscripts = {"1234": ("sea",), "23": ("holdthem",),
+                        "91011": ("help",), "1358": ("inwinds",)}
+        for count, cited in (
+            # A list can be read in part, so 23 can be a reference of it.
+            (10, [(1, 2, 3, 4), (23,)]),
+            (11, [(1, 2, 3, 4), (23,), (9, 10, 11)]),
+        ):
+            with self.subTest(count=count):
+                scan = find_citations(
+                    (chunk("a", text),), count, superscripts, RULES)
+                self.assertEqual(
+                    [citation.numbers for citation in scan.citations], cited)
+                self.assertEqual(
+                    [citation.marker for citation in scan.citations],
+                    [",".join(map(str, numbers)) for numbers in cited])
+
     def test_sentence_broken_by_a_page_number(self) -> None:
         # The page number "13" sits between the halves of the sentence,
         # and the marker is printed first on the new page.

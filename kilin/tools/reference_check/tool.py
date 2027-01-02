@@ -2500,8 +2500,7 @@ def _marked(sentence: Sentence, citations: Sequence[Citation]) -> str:
             shown = f"{shown} [{numbers}]"
             parts.append(text[position : citation.start])
         elif shown[:1] != "[" and not shown[:1].isalpha():
-            numbers = shown.strip("()").replace(" ", "")
-            shown = f" [{numbers}]"
+            shown = f" [{citation.marker.replace(' ', '')}]"
             parts.append(text[position : citation.start].rstrip())
         else:
             parts.append(text[position : citation.start])
@@ -2625,7 +2624,7 @@ def _display(report: ReferenceReport, sentence: Sentence, number: int) -> str:
             place = shown[len(citation.marker) + 1:-1]
             shown = f"⁽{numbers}{place}⁾"
         elif shown[:1].isdigit():
-            shown = shown.replace(" ", "").translate(_SUPERSCRIPT)
+            shown = citation.marker.replace(" ", "").translate(_SUPERSCRIPT)
         else:
             shown = _escape(shown)
         parts.append(f"**{shown}**" if number in citation.numbers else shown)

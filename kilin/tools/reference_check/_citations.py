@@ -175,6 +175,11 @@ _GLUED: Final[re.Pattern[str]] = re.compile(
     r"(?P<n>\d{1,3}(?:[,–-]\d{1,3})*)"
     rf"(?={_AFTER}|$)"
 )
+# Several of them without a comma, as Word prints endnotes: "molecule1234". Two
+# digits can also be one number.
+_TOGETHER: Final[re.Pattern[str]] = re.compile(
+    rf"[^\W\d_][.,;:]?(?P<n>\d{{4,}})(?={_AFTER}|$)"
+)
 # A superscript after a space: "practices 1,8–14.", "petioles 5,14,15 by",
 # and after a symbol or number ("α/2 12,67" for "α/2¹²,⁶⁷").
 _SPACED: Final[re.Pattern[str]] = re.compile(
@@ -320,8 +325,9 @@ class Citation:
     numbers: tuple[int, ...]
         The cited reference numbers, in the marker's order.
     marker: str
-        The marker's numbers as printed ("2, 5–7"), or an author-year
-        marker as printed ("(Smith et al., 2020)").
+        The marker's numbers as printed ("2, 5–7"), with commas where the
+        paper has none ("1234"), or an author-year marker as printed
+        ("(Smith et al., 2020)").
     sentence: Sentence
         The sentence it appears in.
     start: int
@@ -423,6 +429,34 @@ def cited_numbers(marker: str, max_range: int) -> tuple[int, ...] | None:
             numbers.append(ends[0])
 
     return tuple(numbers)
+
+
+def _in_a_row(digits: str, entry_count: int) -> tuple[int, ...]:
+    """Return the numbers that digits without a comma between them can be.
+
+    Parameters
+    ----------
+    digits: str
+        The digits of one marker.
+    entry_count: int
+        Number of entries in the paper's reference list.
+
+    Returns
+    -------
+    tuple[int, ...]
+        (8, 9, 10) for "8910". Empty if they are no numbers of the list
+        that follow one another.
+
+    """
+
+    for first in range(1, entry_count):
+        numbers, printed = [first], str(first)
+        while len(printed) < len(digits):
+            numbers.append(numbers[-1] + 1)
+            printed += str(numbers[-1])
+        if printed == digits and numbers[-1] <= entry_count:
+            return tuple(numbers)
+    return ()
 
 
 def superscript_runs(
@@ -679,7 +713,12 @@ def find_citations(
 
     citations: list[Citation] = []
     for sentence, match in found:
-        numbers = cited_numbers(match.group("n"), rules.max_range)
+        marker = match.group("n")
+        if match.re is _TOGETHER:
+            numbers = _in_a_row(marker, entry_count)
+            marker = ",".join(map(str, numbers))
+        else:
+            numbers = cited_numbers(marker, rules.max_range)
         if not numbers or (
             # Far beyond the list, a number is an exponent ("2^256") or a
             # count ("(405)"), not a citation.
@@ -696,9 +735,7 @@ def find_citations(
             match.end() if match.re in (_BRACKET, _PARENTHESIS)
             else match.end("n")
         )
-        citations.append(
-            Citation(numbers, match.group("n"), sentence, start, end)
-        )
+        citations.append(Citation(numbers, marker, sentence, start, end))
 
     cited = {number for citation in citations for number in citation.numbers}
     return CitationScan(
@@ -864,7 +901,7 @@ def _superscripts(
                 *split,
                 *(
                     match
-                    for pattern in (_GLUED, _SPACED, _AFTER_DIGIT)
+                    for pattern in (_GLUED, _TOGETHER, _SPACED, _AFTER_DIGIT)
                     for match in pattern.finditer(sentence.text)
                     if match.start("n") not in taken
                     and not any(

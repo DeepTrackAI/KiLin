@@ -138,7 +138,8 @@ The text before the list is searched for these forms (`_citations.py`):
   confirm them; exponents, units and subscripts are left out, and so are the
   numbers in a list of authors. A range that is broken over two lines
   ("accumulation⁵⁹⁻" / "⁶¹") is read as one. The count in "high (3)⁴⁵,⁴⁶" is no
-  argument of a function.
+  argument of a function. Four digits and more are numbers of the list in a row,
+  as Word prints endnotes that stand together: "⁸⁹¹⁰" for 8, 9 and 10.
 - **Written numbers**: `Ref. 50`, `refs. 12,13`, `refs 8,19,20`, also in a
   paper that has no others.
 - **Author and year**, if the list has no printed numbers. Then the entries are
@@ -345,7 +346,8 @@ permission for the other.
 
 - Citations by author and year are read only in common forms. A reference that
   is cited in another form is called uncited.
-- Raised numbers are recognized only in PDFs.
+- Raised numbers are recognized only in PDFs. Without a comma between them,
+  "¹²" can only be read as 12, and not as 1 and 2.
 - An unusual layout can still divide or join entries wrongly.
 - A claim is judged from a few passages, and not from the whole work. The
   verdict of the model can be wrong: it tells where to look.
