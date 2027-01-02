@@ -137,7 +137,7 @@ files they read before they read anything:
   [Named documents and the rest of the project](retrieval_pipeline.md#named-documents-and-the-rest-of-the-project).
 - A question that points back to a document which nobody has named, but which the
   last answer cites, reads all files, this one first. `find_fact` answers a
-  question, so it first asks the answering model whether
+  question, so it first asks a model whether
   [this document is enough](retrieval_pipeline.md#the-document-of-the-last-answer).
 - A question about papers ("which papers use …") reads the documents that stand
   on their own: no supplements and other linked files, no old versions, no
@@ -354,9 +354,9 @@ tool would need a place and a limit of their own.
 | `choose_document`, `group_reading`, `search_sources`, `mentions`, `term_filter`, `enough_evidence` | Which source may be read is decided separately. |
 | `assistant_guide`, `project_inventory` | They do not call the answering model. |
 
-`ask_model`, `write`, `ask_router` and `ask_check` therefore work the same with
-and without this setting, also for tools of the user. The router and the
-summary of an answer are independent of it as well.
+`ask_model`, `write`, `ask_router`, `ask_check` and `ask_judge` therefore work
+the same with and without this setting, also for tools of the user. The router
+and the summary of an answer are independent of it as well.
 
 ## Generation settings for tools
 
@@ -371,6 +371,7 @@ and the length that the user allows. The code is in `tools/_model_calls.py`,
 | `ToolContext.write` | As in the chat | The whole reply with its thinking, which is also streamed to the user. |
 | `ToolContext.ask_router` | Never | The reply of the router model, which does not depend on the tool's policy. |
 | `ToolContext.ask_check` | Never | A short yes or no of the answering model. |
+| `ToolContext.ask_judge` | Never | The same of the larger one of the answering model and the router model. |
 
 These calls do not change the conversation or the settings of the chat, and
 their replies are not turns of it. The model has to support the switch for

@@ -6588,7 +6588,7 @@ class RAGSession:
         self: RAGSession, request: ToolRequest, turn_id: str,
         report_phase: Callable[..., None], view: SourceView,
     ) -> bool | None:
-        """Ask the answering model whether one document answers a question.
+        """Ask the larger model whether one document answers a question.
 
         Parameters
         ----------
@@ -6617,7 +6617,7 @@ class RAGSession:
         return passages_answer(
             request.question,
             [_located_text(item.chunk) for item in ranking],
-            self._ask_check, max_characters=_MAX_EVIDENCE_CHECK_CHARACTERS,
+            self._ask_judge, max_characters=_MAX_EVIDENCE_CHECK_CHARACTERS,
             ranked=True,
         )
 
@@ -8094,6 +8094,7 @@ class RAGSession:
             ask_model=ask_model,
             instructions=instructions,
             ask_check=self._ask_check,
+            ask_judge=self._ask_judge,
             model_attempt_count=lambda: len(model_calls),
             write=write,
             model_id=self.chat_session.model_id,
@@ -9739,6 +9740,36 @@ class RAGSession:
 
         return side_reply(
             self.chat_session, system, prompt, max_new_tokens=max_new_tokens
+        )
+
+    def _ask_judge(
+        self: RAGSession, system: str, prompt: str, max_new_tokens: int
+    ) -> str:
+        """Ask the larger model a short question, in the tools' call form.
+
+        A small answering model finds too easily that a document has the
+        answer, and then the other files are not searched. The router model
+        has mostly been loaded already, to route the question.
+
+        Parameters
+        ----------
+        system: str
+            System instruction for the question only.
+        prompt: str
+            The question.
+        max_new_tokens: int
+            Maximum length of the reply.
+
+        Returns
+        -------
+        str
+            The reply of the model from ``_judge_chat``, without thinking
+            text.
+
+        """
+
+        return side_reply(
+            self._judge_chat(), system, prompt, max_new_tokens=max_new_tokens
         )
 
     def _take_note(

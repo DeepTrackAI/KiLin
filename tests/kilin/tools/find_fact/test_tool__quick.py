@@ -348,8 +348,11 @@ class TestQuickAnswer(unittest.TestCase):
         ):
             with self.subTest(reply=reply):
                 context = _quick_context(passages, [])
-                context.ask_check = Mock(return_value=reply)
-                tool.run(tool.FactSettings(extra_searches=0), request, context)
+                context.ask_judge = Mock(return_value=reply)
+                # Another question: are these few passages enough?
+                context.ask_check = Mock(return_value="yes")
+                tool.run(tool.FactSettings(), request, context)
+                context.ask_judge.assert_called_once()
                 context.ask_check.assert_called_once()
                 plan = context.confirm.call_args.args[0]
                 self.assertEqual(plan.scope, scope)

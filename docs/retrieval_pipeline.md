@@ -419,9 +419,9 @@ cancels, the answer names the best matches and asks for a file.
 If the last answer cites one document, and nobody has named it, then it is
 likely that "it" means this document, but not certain. After "Which string stays
 in tune longest?", the question "What are its limitations?" is about the study
-that was cited, and "Who makes it?" can have its answer in another file. So the
-answering model is asked one question first: do the best passages of this
-document answer the question?
+that was cited, and "Who makes it?" can have its answer in another file. So a
+model is asked one question first: do the best passages of this document answer
+the question?
 
 | The model says | Searched | Below the answer |
 | --- | --- | --- |
@@ -432,6 +432,10 @@ document answer the question?
 - **Who asks:** ordinary answers from a search, and `find_fact`. Not a question
   about source code, because other files call a function and test it. Tools that
   list or count something read all files, this document first.
+- **Which model is asked:** the
+  [larger one](model_management.md#router-and-loaded-session-reuse) of the
+  answering model and the router model. The smallest models say yes too easily,
+  and then the answer is not found if it stands in another file.
 - **When:** the question points back to the document, or to it and to others that
   the question names ("Compare it with A"). Not if it needs more than these
   ("Which papers support it?", "Who cites it?"), not if it
