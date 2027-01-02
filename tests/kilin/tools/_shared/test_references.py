@@ -13,6 +13,7 @@ registered tool's configuration.
 from __future__ import annotations
 
 from dataclasses import FrozenInstanceError, replace
+import time
 import unittest
 
 from kilin.tools._shared.references import (
@@ -121,6 +122,20 @@ class TestReferenceList(unittest.TestCase):
         text = ("Kites.\n2. Literature\nAbel (2019) has written about kites "
                 "that fly.\nBrook has more of them.\n")
         self.assertEqual(reference_lists((chunk("a", text),), LAYOUT), [])
+
+    def test_heading_among_thousands_of_empty_lines(self) -> None:
+        """The boxes of a PDF can be empty, and pages begin with a form feed.
+
+        """
+
+        empty = "\n" * 2000
+        text = f"Kites.{empty}They fly.\n\fReferences\n{empty}{ENTRY}\n"
+        start = time.perf_counter()
+        (found,) = reference_lists((pdf_page(text),), LAYOUT)
+        self.assertLess(time.perf_counter() - start, 2)
+        self.assertEqual([entry.text for entry in found.entries], [ENTRY])
+        self.assertEqual(joined_text(found.body).split(),
+                         ["Kites.", "They", "fly."])
 
     def test_number_of_a_page_above_the_heading(self) -> None:
         text = f"Text.\n12\nReferences\n{ENTRY}\n"

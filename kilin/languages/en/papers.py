@@ -104,9 +104,10 @@ SPACED_WORDS: Final[re.Pattern[str]] = re.compile(
 # methods list ("Supplementary References", "Methods references",
 # "References and Notes"). A paper can have several; the caller picks one.
 # It can have a number ("8. References", "VI. REFERENCES") and, in Markdown,
-# be bold.
+# be bold. The pattern stays on its line, because the text of a page can have
+# thousands of empty ones.
 REFERENCES_HEADING: Final[re.Pattern[str]] = re.compile(
-    r"^\s*#*\s*\**"
+    r"^[^\S\n]*#*[ \t]*\**"
     r"(?:(?:(?:[1-9]\d?\.)+|[1-9]\d?|[IVX]+\.)[ \t]*(?-i:(?=[A-Z])))?"
     r"(?:(?:supplementary|supplemental|additional|online|si|methods?)\s+)?"
     rf"({_REFERENCES}(?:\s+{_AND}\s+{_NOTES})?|notes\s+and\s+references"
@@ -120,7 +121,7 @@ REFERENCES_HEADING: Final[re.Pattern[str]] = re.compile(
 # list it can stand above some of the references ("Printed sources" and then
 # "Literature").
 LITERATURE_HEADING: Final[re.Pattern[str]] = re.compile(
-    r"^\s*#*\s*\**(?:(?:[1-9]\d?\.)+[ \t]*|[1-9]\d?[ \t]+)?"
+    r"^[^\S\n]*#*[ \t]*\**(?:(?:[1-9]\d?\.)+[ \t]*|[1-9]\d?[ \t]+)?"
     r"(literature)[\s:*]*$", flags=re.I | re.M,
 )
 # Headings behind a reference list, where it ends. They can also begin a line
