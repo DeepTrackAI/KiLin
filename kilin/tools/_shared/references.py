@@ -244,6 +244,8 @@ _HEAD_LINES: Final[int] = 12
 _LINE_END: Final[re.Pattern[str]] = re.compile(
     r"(?:[.)\]\d]|https?://\S+|\b10\.\d{4,9}/\S+)\s*$"
 )
+# What begins a title in quotation marks.
+_QUOTES: Final[tuple[str, ...]] = ("“", "„", "«", '"', "‘")
 # A heading in a Word or Markdown file: "## Books".
 _MARKDOWN_HEADING: Final[re.Pattern[str]] = re.compile(r"#+\s")
 # A line that ends in the middle of a sentence: "in", "In:".
@@ -1572,21 +1574,24 @@ def _begins(
         without a date has to follow the end of a reference; in a list with
         the year at the end, a line that could be the last one is enough,
         if the name has the form of the others and goes on in the alphabet.
-        Without authors, a line has to follow an end and be a whole
-        reference; where most references begin with something else, each
-        line behind an end begins one.
+        Without authors, a line has to begin with a title in quotation
+        marks, or to follow an end and be a whole reference; where most
+        references begin with something else, each line behind an end
+        begins one.
 
     """
 
     text, last = " ".join(entry), entry[-1]
     ends, finished = _ends_entry(last), bool(_LINE_END.search(last))
+    dated = has_date(text)
+    if head is None and line[:1] in _QUOTES and not only_head(text):
+        return dated and finished
     if head is None:
         whole = has_date(line) and _ends_entry(line)
         return ends and not _CONTINUATION.match(line) and (
             whole or not style.named)
     if only_head(text):
         return False  # Its title follows: "Vitamin D, sand and kites".
-    dated = has_date(text)
     initials, count = head.form in ("comma", "space"), len(head.names)
     # "Sand Press, Skagen, 2016" is no author with a date.
     if head.year and (initials or finished and style.dated):

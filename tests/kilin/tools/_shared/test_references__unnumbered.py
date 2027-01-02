@@ -174,6 +174,30 @@ class TestBeginnings(unittest.TestCase):
                          ["Abel R", "Rules ", "Young "])
         self.assertTrue(entries[2].endswith("the publisher."))
 
+    def test_title_in_quotation_marks_without_authors(self) -> None:
+        text = (
+            "Abel, Ruth. 2019.\n“Kites in Spring.” Journal of Wind 3 (1): "
+            "45–67.\n“Map of the Beach.” Kites Online,\n2017, "
+            "kites.example/map.\nYoung, Zoe, and Ada Zorn. 2018. \n“Why "
+            "Tails Flutter.” Wind Letters 7.\nZorn, Ada. 2016. Silk. Sand "
+            "Press.\n"
+        )
+        for first, last in ("“”", '""', "„“", "«»", "‘’"):
+            with self.subTest(first=first):
+                quoted = text.replace("”", last).replace("“", first)
+                self.assertEqual(
+                    [entry[:10] for entry in _entries(quoted)],
+                    ["Abel, Ruth", f"{first}Map of th", "Young, Zoe",
+                     "Zorn, Ada."])
+        # The reference has no date yet, or a sentence goes on.
+        text = (
+            "Abel, Ruth. Words in front of a book.\n“The Book of Kites” by "
+            "Mia Brook. Sand Press, 2019.\nCole, Sam. 2017. Silk. In\n“Sand "
+            "and Silk.” Sand Press.\nYoung, Zoe. 2018. Tails. Sand Press.\n"
+        )
+        self.assertEqual([entry[:4] for entry in _entries(text)],
+                         ["Abel", "Cole", "Youn"])
+
     def test_sentence_that_goes_on_with_a_name_and_a_year(self) -> None:
         text = (
             "Abel, R., 2019. Kites in spring, and the winds of\n"
