@@ -156,6 +156,7 @@ from kilin.tools._shared._rating import (
     suitability_stars,
     unconfirmed,
 )
+from kilin.tools._shared.author_year import read_head
 from kilin.tools._shared.choose_document import choose_document
 from kilin.tools._shared.claims import (
     VERDICT_BACKGROUND,
@@ -185,6 +186,7 @@ from kilin.tools._shared.planning import number_of
 from kilin.tools._shared.references import (
     ReferenceEntry,
     ReferenceList,
+    has_date,
     reference_lists,
 )
 from kilin.tools._shared.search_sources import discover_documents
@@ -432,6 +434,9 @@ class ReferenceReport:
         cited but missing from its bibliography; for another one, the
         paragraphs of its list that were left out, and whether its text
         could not be read. Empty otherwise.
+    endnotes: bool
+        Whether the endnotes of a Word file are references, so that it has
+        no list.
 
     """
 
@@ -450,6 +455,7 @@ class ReferenceReport:
     model_calls: dict[str, int] = field(default_factory=dict)
     model_attempts: dict[str, int] | None = None
     source_note: str = ""
+    endnotes: bool = False
 
     def count(self, status: str) -> int:
         """Return how many entries have a match status.
@@ -759,7 +765,33 @@ def check_references(
         after=after,
         links=links,
         source_note=source_note,
+        endnotes=_endnotes_are_references(passages),
     )
+
+
+def _endnotes_are_references(passages: Sequence[Chunk]) -> bool:
+    """Return whether the references of a Word file are its endnotes.
+
+    Their text tells it, but not which sentence each one belongs to. So they
+    are not read as a list.
+
+    Parameters
+    ----------
+    passages: Sequence[Chunk]
+        The paper's passages, which can share lines.
+
+    Returns
+    -------
+    bool
+        True for at least two endnotes that begin with authors and have a
+        date, if the other ones are not more.
+
+    """
+
+    notes = {note for passage in passages
+             for note in _WORDS.ENDNOTE.findall(passage.text)}
+    works = sum(bool(read_head(note) and has_date(note)) for note in notes)
+    return works > 1 and 2 * works >= len(notes)
 
 
 def _left_out_note(texts: Sequence[str]) -> str:
@@ -1081,10 +1113,8 @@ def chat_answer(
         text = _WORDS.NO_REFERENCES.format(name=name)
         return f"{text} {report.source_note}", ()
     if not report.entries:
-        return (
-            _WORDS.NO_LISTS.format(name=name),
-            (),
-        )
+        text = _WORDS.ENDNOTES if report.endnotes else _WORDS.NO_LISTS
+        return text.format(name=name), ()
 
     lines = [_WORDS.CHECK_OF.format(name=name), "", _overview(report)]
     if report.source_note:

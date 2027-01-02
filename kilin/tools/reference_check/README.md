@@ -99,6 +99,11 @@ If the text of the paper cannot be separated safely from an earlier list, it is
 not used, and the answer says that citations and claims could not be checked.
 That no list is found does not mean that the paper has none.
 
+Endnotes of a Word file are no list yet, because what is read of the file does
+not tell which sentence each of them belongs to. If most of them are
+references, the answer asks for a PDF of the file, whose raised numbers tell
+it.
+
 ## Matching references to files
 
 Each entry is compared with every file of the project that can be a cited work

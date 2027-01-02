@@ -12,6 +12,7 @@ without any list.
 from __future__ import annotations
 
 from pathlib import Path
+import re
 import unittest
 from unittest.mock import Mock
 
@@ -257,6 +258,37 @@ class TestReferenceLists(ReferenceCheckFixture):
         report = (self.root / result.summary["report"]).read_text(
             encoding="utf-8")
         self.assertIn("protocol of **Mijalkov et al. [2017]**.", report)
+
+    def test_references_that_are_endnotes_of_word(self) -> None:
+        body, refs = PAPER.split("References\n")
+        works = re.split(r"(?m)^\d\. ", refs)[1:]
+        remarks = ["Smith, J., flew the kites.", "We thank a guest (2020)."]
+        for works, remarks, found in (
+            (works, remarks, True), (works[:2], remarks, True),
+            (works[:1], [], False), (works[:2], [*remarks, "None."], False),
+        ):
+            notes = [*remarks, *(" ".join(work.split()) for work in works)]
+            with self.subTest(works=len(works), remarks=len(remarks)):
+                text = "\n\n".join((body, *(
+                    f"Endnote {number}: {note}"
+                    for number, note in enumerate(notes, start=1)), ""))
+                # Passages of a file share lines.
+                self.chunks[:] = [
+                    chunk("p1", text, path="letter.docx"),
+                    chunk("p2", text[text.rindex("Endnote"):],
+                          path="letter.docx", line=9)]
+                result, _ = self._run(
+                    (Path("letter.docx"), "named"),
+                    question="check the references of letter.docx")
+                self.assertIsNone(result.summary["report"])
+                self.assertEqual(result.answer, (
+                    "I can't check the references of letter.docx yet, because "
+                    "they are endnotes of Word. I need a PDF version: in "
+                    "Word, number the endnotes 1, 2, 3, save the file as a "
+                    "PDF, and add that PDF to the project. Then ask me again."
+                ) if found else (
+                    "I found no reference list in letter.docx that could be "
+                    "reliably identified in the indexed text."))
 
     def test_paper_without_reference_list(self) -> None:
         self.chunks[0] = chunk("p1", "Just text [1] here.\n", path="paper.md")

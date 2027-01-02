@@ -82,6 +82,10 @@ Module Structure
     Split the paper's reference list into entries, as printed, with or
     without their reference numbers.
 
+- ``has_date``
+
+    Whether a text has the year of a work, or says where it is.
+
 - ``joined_text``
 
     Join passages without repeating the lines they overlap on.
@@ -139,6 +143,7 @@ __all__ = [
     "ReferenceEntry",
     "ReferenceLayout",
     "ReferenceList",
+    "has_date",
     "joined_text",
     "numbered_reference_entries",
     "pdf_text",
@@ -1576,12 +1581,12 @@ def _begins(
     text, last = " ".join(entry), entry[-1]
     ends, finished = _ends_entry(last), bool(_LINE_END.search(last))
     if head is None:
-        whole = _has_date(line) and _ends_entry(line)
+        whole = has_date(line) and _ends_entry(line)
         return ends and not _CONTINUATION.match(line) and (
             whole or not style.named)
     if only_head(text):
         return False  # Its title follows: "Vitamin D, sand and kites".
-    dated = _has_date(text)
+    dated = has_date(text)
     initials, count = head.form in ("comma", "space"), len(head.names)
     # "Sand Press, Skagen, 2016" is no author with a date.
     if head.year and (initials or finished and style.dated):
@@ -1627,7 +1632,7 @@ def _paragraph_begins(
     """
 
     before = " ".join(entry)
-    dated, finished = _has_date(before), bool(_LINE_END.search(before))
+    dated, finished = has_date(before), bool(_LINE_END.search(before))
     if _CONTINUATION.match(text):
         # A second address is that of another work.
         return "://" in before and text.startswith("http")
@@ -1637,10 +1642,10 @@ def _paragraph_begins(
         return dated or finished
     small = text[:1].islower() or text[:1].isdigit()
     if not dated or _BROKEN_URL.search(before) or (
-        small and not (finished and _has_date(text))
+        small and not (finished and has_date(text))
     ):
         return False
-    return True if _has_date(text) else None
+    return True if has_date(text) else None
 
 
 def _goes_on(lines: Sequence[str], heads: Sequence[EntryHead | None]) -> bool:
@@ -1696,10 +1701,10 @@ def _can_begin(
         index for index, (line, head) in enumerate(zip(lines, heads))
         if head is not None or _ENTRY_START.match(line)
     ), len(lines))
-    return end == 0 or _has_date(" ".join(lines[:end]))
+    return end == 0 or has_date(" ".join(lines[:end]))
 
 
-def _has_date(text: str) -> bool:
+def has_date(text: str) -> bool:
     """Return whether a text has the year of a work, or says where it is.
 
     Parameters
@@ -1835,7 +1840,7 @@ def _first_reference(lines: Sequence[str]) -> int:
                 _ENTRY_START, _LONE_NUMBER, _MARKDOWN_HEADING, _LABELLED,
                 *_OTHER_NUMBERS)):
             return index
-        if _has_date(begin):
+        if has_date(begin):
             break
     return 0
 

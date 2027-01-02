@@ -33,8 +33,8 @@ __all__ = [
     "AND_TOO_SHORT", "APPROVED", "ATTEMPTS", "ATTRIBUTION", "BEFORE",
     "BETTER_MATCH", "BEYOND_LIST", "BY_CITATION", "CANCELLED", "CHAT_LISTS",
     "CHECKED", "CHECK_OF", "CITATIONS", "CITED_FOR_START", "CLAIMS",
-    "COVER_BOX", "DECLINED", "EVERY_REFERENCE", "FILE", "FILES_MISSING",
-    "FIRST_PAGE", "FOUND_LATER", "FROM_DATABASE", "FROM_FILE",
+    "COVER_BOX", "DECLINED", "ENDNOTE", "ENDNOTES", "EVERY_REFERENCE", "FILE",
+    "FILES_MISSING", "FIRST_PAGE", "FOUND_LATER", "FROM_DATABASE", "FROM_FILE",
     "IGNORED_IN_ENTRIES", "INFERRED", "IN_PART", "IN_PROJECT", "ITEM", "JOINS",
     "KEYS_MISSING", "LEFT_OUT", "LINK", "LINKS", "LINK_REQUEST", "LIST_CHOSEN",
     "LIST_FIRST", "LIST_NAMED", "LIST_WORDS", "MAIN_LIST_WORDS", "MORE",
@@ -401,6 +401,14 @@ OFFLINE_LEFT: Final[tuple[str, str]] = (
 
 # The answer in the chat.
 NO_REFERENCES: Final[str] = "I found no references in {name}."
+# An endnote as KíLín writes it below its paragraph: "Endnote 2: Smith (2020)".
+ENDNOTE: Final[re.Pattern[str]] = re.compile(r"^Endnote \d+: (.+)$", re.M)
+# If the endnotes of a Word file are its references.
+ENDNOTES: Final[str] = (
+    "I can't check the references of {name} yet, because they are endnotes of "
+    "Word. I need a PDF version: in Word, number the endnotes 1, 2, 3, save "
+    "the file as a PDF, and add that PDF to the project. Then ask me again."
+)
 NO_LISTS: Final[str] = (
     "I found no reference list in {name} that could be reliably identified in "
     "the indexed text."
