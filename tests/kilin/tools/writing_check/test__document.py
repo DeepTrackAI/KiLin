@@ -116,6 +116,28 @@ class TestLatex(unittest.TestCase):
             [(True, "Title. Text.")],
         )
 
+    def test_keywords_are_marked_and_stay_as_they_are(self) -> None:
+        # Journals have an environment or a command for them, which can go
+        # over several lines and have commands of its own.
+        for keywords, text in (
+            ("\\begin{keyword}\n\nnets \\sep ROV\n\n\\end{keyword}",
+             "nets ROV"),
+            ("\\begin{IEEEkeywords}nets, ROV\\end{IEEEkeywords}",
+             "nets, ROV"),
+            ("\\keywords{\\emph{drift} nets\n\\and ROV}",
+             "drift nets ROV"),
+            ("\\textbf{Key words:} nets, ROV", "Key words: nets, ROV"),
+        ):
+            with self.subTest(keywords=keywords):
+                document = read_document(Path("a.tex"), (
+                    "\\begin{abstract}\nTwo nets.\n\\end{abstract}\n"
+                    f"{keywords}\n\n\\section{{Nets}}\nThe ROV dived.\n"
+                ))
+                self.assertEqual(
+                    [(p.text, p.keywords) for p in document.paragraphs],
+                    [("Two nets.", False), (text, True),
+                     ("The ROV dived.", False)])
+
     def test_source_lines_are_kept(self) -> None:
         paragraph = self.document.paragraphs[1]
         self.assertEqual(
@@ -215,6 +237,18 @@ class TestMarkdownAndText(unittest.TestCase):
             [paragraph.text for paragraph in document.paragraphs],
             ["Actual prose."],
         )
+
+    def test_keywords_have_their_label(self) -> None:
+        for text, expected in (
+            ("Keywords: nets, ROV", True), ("**KEYWORDS** nets, ROV", True),
+            ("Key words nets; ROV", True), ("Index Terms—nets, ROV", True),
+            ("Keywords were drawn from a hat.", False),
+            ("Keywords in the log are short.", False),
+            ("The keywords: nets, ROV.", False),
+        ):
+            with self.subTest(text=text):
+                paragraph, = read_document(Path("a.md"), text).paragraphs
+                self.assertIs(paragraph.keywords, expected)
 
     def test_plain_text(self) -> None:
         document = read_document(Path("a.txt"), "One.\nTwo.\n\nThree.\n")

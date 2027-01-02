@@ -38,11 +38,13 @@ English of my review" stay with the intent for the review.
    [Checks by the model](#checks-by-the-model).
 6. **The answer** has the first `CHAT_FINDINGS` findings under the headings of
    the document: "line 12 · grammar: “We tracks” → “We tracked” (agreement)
-   [1]". Their paragraphs are the evidence, so that a later question about them
-   has the whole paragraph. The report has all findings, with one table for
-   each section, and is saved as `outputs/<document>_writing_check.md`. It is
-   not saved if there are no findings, no dropped suggestions and no failed
-   calls. See
+   [1]". Below them stand the first ten acronyms for which the document has no
+   definition: "line 14 · ROV: “the ROV was lost” [2]". The paragraphs of both
+   are the evidence, so that a later question about them has the whole
+   paragraph. The report has all findings, with one table for each section, and
+   all these acronyms with their sentences. It is saved as
+   `outputs/<document>_writing_check.md`, but not if it would list nothing: no
+   findings, acronyms, dropped suggestions or failed calls. See
    [Generated output safety](../../../docs/tool_packages.md#generated-output-safety).
 
 A call that fails, or whose reply cannot be read, is reported for its
@@ -106,21 +108,46 @@ no citation, and its lines are not given as lines of the document.
 
 | Check | Kind | What is found |
 | --- | --- | --- |
-| Acronyms | consistency | Used before the definition, never defined (unless in `KNOWN_ACRONYMS`), or defined again. |
+| Acronyms | consistency | Used before the definition, defined again, or explained only in another part: in the text and not in the abstract, in the abstract and not in the text, or only in a caption. |
 | Terms | consistency | A term written in several ways, such as "data set", "data-set" and "dataset": each less frequent form, with the most frequent one as the suggestion. |
 | Spelling | consistency | US and UK spelling together: each use of the less frequent one (`SPELLING_PAIRS`, with its common endings). |
 | Promotional words | style | Each word in `PROMOTIONAL_WORDS`. |
 | Repeated words | grammar | A word written twice ("the the"), but not "that that" and "had had". |
-| Long sentences | style | More than `LONG_SENTENCE_WORDS` words. In a caption, each part between full stops, semicolons and colons counts for itself. |
+| Long sentences | style | More than `LONG_SENTENCE_WORDS` words. In a caption, each part between full stops, semicolons and colons counts for itself. The mark `[cite]` is no word. |
 
 A definition is "long form (ACR)" or "ACR (long form)". The first letters of
 the long form have to give the acronym, where parts of a word with a hyphen can
 count and small words such as "of" can be skipped; or its letters stand in this
 order inside the words, as in "multilayer perceptron (MLP)". The abstract is
-checked on its own, because journals expect that it defines its acronyms again.
-Captions are not checked for acronyms. Addresses, file names and names from
-code do not count as terms. If two forms or spellings are equally frequent,
-nothing is reported.
+checked on its own, because journals expect that the text defines its acronyms
+again. It is the section with this title, if it has at most 500 words: in a PDF,
+it can go on into the text. Otherwise it is the first paragraph of at least 40
+words behind the heading, a line or a word "Abstract".
+Captions are not checked for acronyms, because they can define one again. Neither
+is what has no sentences, where initials and addresses look like acronyms:
+
+- lists of references. A list is found by its heading or by its numbered entries,
+  and ends at the latest with its section;
+- keywords: the paragraph that begins with this word, or in LaTeX an environment
+  (`keyword`, `keywords`, `IEEEkeywords`) or a command (`\keywords`);
+- the title, the authors and their addresses: what stands before the abstract
+  without a heading of its own.
+
+Web addresses, file names and names from code do not count as terms. If two
+forms or spellings are equally frequent, nothing is reported.
+
+**An acronym without a definition is no finding.** It can be a name, a unit or a
+word in capitals, and no rule can tell them apart. So these are not counted, and
+the answer gives the sentence in which each of them first stands, cut to the
+words around it: whoever reads it sees whether something is missing. They come
+in the order of the text, and those of one sentence together. Two kinds are left
+out: acronyms that everybody knows (`KNOWN_ACRONYMS`), and those that something
+in the document explains without defining them. This is the case if an acronym
+stands alone in brackets somewhere, as in "die Kamera (MRT)", or if words right
+beside it spell it, as in "SD, standard deviation; SEM = standard error of the
+mean". A row of a table of abbreviations counts too, and so does a command such
+as `\newacronym`. Such an explanation gives no finding, but it can prevent one:
+an acronym that the text explains first is not "used before its definition".
 
 The same pass gives the model what it has to keep: the defined acronyms, the
 preferred terms and the spelling.
@@ -256,7 +283,7 @@ Only the tool uses these values; a project cannot change them.
 | `CHECKS.LONG_SENTENCE_WORDS` | 40 | 10–200 | Words of a sentence that is not yet long. |
 | `CHECKS.PROMOTIONAL_WORDS` | 16 words | lowercase words | Words that praise ("novel", "state-of-the-art"). |
 | `CHECKS.SPELLING_PAIRS` | 82 pairs | `us:uk` | US and UK spelling ("color:colour"). The usual endings of verbs ("-ize", "-yze") and nouns ("-or", "-er") are recognized too. |
-| `CHECKS.KNOWN_ACRONYMS` | 41 words | lowercase words | Acronyms that need no definition ("dna", "pdf", Roman numerals). |
+| `CHECKS.KNOWN_ACRONYMS` | 50 words | lowercase words | Acronyms that need no definition ("dna", "pdf", "gb", Roman numerals). |
 | `ESTIMATES.PROMPT_OVERHEAD_TOKENS` | 700 | 0–100000 | Expected tokens of a prompt: instructions, context and paragraph. |
 | `ESTIMATES.REPLY_TOKENS` | 150 | 1–131072 | Expected tokens of a reply. |
 | `MODEL_CALLS.THINKING` | `off` | `inherit`, `on`, `off` | Whether the model may [think](../../../docs/tool_packages.md#internal-thinking-policy) before it checks a paragraph or rewrites a line. |

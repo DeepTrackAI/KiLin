@@ -137,6 +137,12 @@ _LITERAL: Final[frozenset[str]] = frozenset({
 _CAPTION_COMMAND: Final[re.Pattern[str]] = re.compile(
     r"\\caption\*?\s*(?:\[[^\]]*\])?\s*\{"
 )
+# The keywords of a LaTeX article, as an environment or a command.
+_LATEX_KEYWORDS: Final[re.Pattern[str]] = re.compile(
+    r"\\begin\s*\{(?P<name>keywords?|IEEEkeywords)\}.*?"
+    r"\\end\s*\{(?P=name)\}"
+    r"|\\keywords?\s*\{(?:[^{}]|\{[^{}]*\})*\}", re.DOTALL
+)
 # The end of a PDF paragraph cut mid-sentence ("for the new"), not a page
 # header ending in a number ("Journal 12 (2024) 1234").
 _UNFINISHED: Final[re.Pattern[str]] = re.compile(r"(?:[^\W\d_]|[,;-])$")
@@ -208,6 +214,9 @@ class Paragraph:
     caption: bool
         Whether it is a figure or table caption (a LaTeX ``\\caption``, or
         a paragraph starting "Fig. 1.", "Table 2:" in other files).
+    keywords: bool
+        Whether it is a list of keywords (an environment or a command of
+        LaTeX, or a paragraph starting "Keywords:").
 
     """
 
@@ -220,6 +229,7 @@ class Paragraph:
     pdf_extraction: PdfPageExtraction | None = None
     page_line_offset: int = 0
     caption: bool = False
+    keywords: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -234,12 +244,17 @@ class Document:
         Its headings, in order.
     paragraphs: tuple[Paragraph, ...]
         Its paragraphs of prose, in order.
+    others: tuple[str, ...]
+        Its lines that are not prose, as written, such as the rows of
+        tables; LaTeX without its comments. None for a PDF, where every line
+        is read as prose.
 
     """
 
     path: Path
     sections: tuple[Section, ...]
     paragraphs: tuple[Paragraph, ...]
+    others: tuple[str, ...] = ()
 
 
 def read_document(path: Path, text: str) -> Document:
@@ -264,8 +279,12 @@ def read_document(path: Path, text: str) -> Document:
     lines = text.splitlines()
     suffix = path.suffix.lower()
     captions: frozenset[int] | None = None  # Caption lines, in LaTeX.
+    keywords: set[int] = set()  # Lines with keywords, in LaTeX.
     if suffix in LATEX_SUFFIXES:
         sections, prose, captions = _latex(text, lines)
+        for found in _LATEX_KEYWORDS.finditer(text):
+            first = text.count("\n", 0, found.start()) + 1
+            keywords.update(range(first, first + found[0].count("\n") + 1))
     elif suffix in MARKDOWN_SUFFIXES:
         sections, prose = _markdown(lines)
     else:
@@ -274,10 +293,18 @@ def read_document(path: Path, text: str) -> Document:
         replace(paragraph, caption=bool(
             paragraph.start_line in captions if captions is not None
             else _PAPER.CAPTION.match(paragraph.text)
+        ), keywords=bool(
+            paragraph.start_line in keywords
+            or _PAPER.KEYWORDS.match(paragraph.text)
         ))
         for paragraph in _paragraphs(prose, sections, lines)
     )
-    return Document(path, tuple(sections), paragraphs)
+    others = tuple(
+        line if captions is None else LATEX_COMMENT.sub("", line)
+        for number, line in enumerate(lines, start=1)
+        if not prose.get(number)
+    )
+    return Document(path, tuple(sections), paragraphs, others)
 
 
 def _read_pdf_document(source: SourceFile) -> Document:

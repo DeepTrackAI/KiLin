@@ -70,12 +70,14 @@ class TestFiles(unittest.TestCase):
 
     def test_nothing_is_wrong_in_the_invented_paper(self):
         # Five findings here were wrong before they were corrected.
-        findings, _ = check_document(_read_pdf(_INVENTED, "paper.pdf"))
+        findings, undefined, _ = check_document(
+            _read_pdf(_INVENTED, "paper.pdf"))
         self.assertEqual([(found.check, found.original, found.reason)
                           for found in findings], [])
+        self.assertEqual(undefined, [])
 
     def test_mistake_in_a_figure_caption_is_found(self):
-        findings, _ = check_document(read_document(Path("draft.tex"), (
+        findings, _, _ = check_document(read_document(Path("draft.tex"), (
             "\\documentclass{article}\n\\begin{document}\n"
             "\\section{Results}\nThe mean speed grew in every channel.\n\n"
             "\\begin{figure}\n\\centering\n"

@@ -4,9 +4,12 @@ Private to ``writing_check``. Some problems are only visible across the
 whole document, where a model reading one paragraph cannot see them, and
 are found reliably by code:
 
-- **Acronyms**: used before they are defined, never defined, or defined
-  twice. The abstract is read on its own, as journals expect it to
-  define its acronyms again; captions are not read for acronyms.
+- **Acronyms**: used before they are defined, defined twice, or explained
+  only in another part. The abstract is read on its own, as journals
+  expect it to define its acronyms again; captions, keywords, lists of
+  references and what stands before the abstract are not read for
+  acronyms. Those without a definition are listed apart, because code
+  cannot tell them from names.
 - **Terms written several ways**: "data set", "data-set" and "dataset";
   the less frequent forms are reported, with the most frequent as the
   suggestion. URLs, file names and code names are not counted.
@@ -32,9 +35,10 @@ Key Features
 Module Structure
 ----------------
 
-- ``Finding`` and ``Glossary``
+- ``Finding``, ``UndefinedAcronym`` and ``Glossary``
 
-    One problem found, and what the model is told about the document.
+    One problem found, an acronym that may be a name, and what the model is
+    told about the document.
 
 - ``LEVEL_GRAMMAR``, ``LEVEL_STYLE`` and ``LEVEL_CONSISTENCY``
 
@@ -71,8 +75,10 @@ from dataclasses import dataclass, field
 import re
 from typing import Final
 
+from kilin.tools._shared.references import reference_lines
 from . import _configuration as _config
 from ._document import Document, Paragraph
+from ._scope import Scope, _abstract_scope
 from .languages import DOCUMENTS as _PAPER, MESSAGES as _WORDS
 
 __all__ = [
@@ -81,6 +87,7 @@ __all__ = [
     "LEVEL_STYLE",
     "Finding",
     "Glossary",
+    "UndefinedAcronym",
     "check_document",
     "make_finding",
     "sentences",
@@ -96,6 +103,15 @@ LEVEL_CONSISTENCY: Final[str] = "consistency"
 _ACRONYM: Final[re.Pattern[str]] = re.compile(
     r"(?<![\w-])(?P<short>[a-z]?[A-Z][A-Z0-9]*[A-Z][A-Z0-9]*)s?(?![\w-])"
 )
+# The words behind an acronym up to the next sign, and the sign in front of
+# them, if any: "SD, standard deviation; SEM = standard error of the mean".
+_BEHIND: Final[re.Pattern[str]] = re.compile(
+    r"\s*(?P<sign>[,:=(\[–—]|-\s)?\s*(?P<words>[^;:=()\[\]—]+?)\s*"
+    r"(?:[;:=()\[\]—]|\s–|[,.](?=\s|$)|$)"
+)
+# What stands between the cells of a table or the arguments of a command:
+# "| ROV | remotely operated vehicle |", "\acro{ROV}{remotely ...}".
+_CELLS: Final[re.Pattern[str]] = re.compile(r"\s*[|&{}*][\s|&{}*]*")
 _PIECES: Final[re.Pattern[str]] = re.compile(r"[A-Za-z][a-z]*|[A-Z]+")
 _WORD: Final[re.Pattern[str]] = re.compile(r"[A-Za-z]+(?:-[A-Za-z]+)*")
 # Not words for the terms check: URLs, file names and code names
@@ -109,6 +125,12 @@ _REPEATED: Final[re.Pattern[str]] = re.compile(
 # A caption is often a list of panels or phrases ("a The model; b The
 # fit"), so the length rule counts each part between ".", ";" and ":".
 _CAPTION_PART: Final[re.Pattern[str]] = re.compile(r"(?<=[.;:])\s+")
+# More words than an abstract has. A section "Abstract" with more goes on
+# into the text, because the heading behind it was not recognized.
+_ABSTRACT_WORDS_MAX: Final[int] = 500
+# What stands for "\cite{...}" in the readable text. It is no word of a
+# sentence.
+_CITATION: Final[re.Pattern[str]] = re.compile(r"\s*\[cite\]")
 # Words shown at the start of a long sentence in its finding.
 _SENTENCE_START_WORDS: Final[int] = 8
 
@@ -148,6 +170,36 @@ class Finding:
     suggestion: str
     reason: str
     offset: int = 0
+
+
+@dataclass(frozen=True, slots=True)
+class UndefinedAcronym:
+    """An acronym for which no definition was found.
+
+    It can also be a name, a unit or a word in capitals, which needs none.
+    So it is no finding: the sentence lets the reader judge.
+
+    Attributes
+    ----------
+    short: str
+        The acronym.
+    paragraph: int
+        Index in ``Document.paragraphs`` of the paragraph where it first
+        stands.
+    line: int
+        Its source line.
+    sentence: str
+        The sentence around it, as the readable text has it.
+    word: int
+        Which word of the sentence holds it, from zero.
+
+    """
+
+    short: str
+    paragraph: int
+    line: int
+    sentence: str
+    word: int
 
 
 @dataclass(frozen=True, slots=True)
@@ -197,7 +249,9 @@ class Glossary:
         return "\n".join(lines)
 
 
-def check_document(document: Document) -> tuple[list[Finding], Glossary]:
+def check_document(
+    document: Document,
+) -> tuple[list[Finding], list[UndefinedAcronym], Glossary]:
     """Run every code check on a document.
 
     Parameters
@@ -207,15 +261,15 @@ def check_document(document: Document) -> tuple[list[Finding], Glossary]:
 
     Returns
     -------
-    tuple[list[Finding], Glossary]
-        The findings in document order (by paragraph, then line), and the
-        glossary for the model calls.
+    tuple[list[Finding], list[UndefinedAcronym], Glossary]
+        The findings and the acronyms without a definition, both in document
+        order, and the glossary for the model calls. An acronym that stands
+        in the abstract and in the text is listed for each of them.
 
     """
 
     paragraphs = document.paragraphs
-    abstract = _abstract_paragraphs(document)
-    acronyms, acronym_findings = _acronyms(paragraphs, abstract)
+    acronyms, acronym_findings, undefined = _acronyms(document)
     terms, term_findings = _terms(paragraphs)
     spelling, spelling_findings = _spelling(paragraphs)
     findings = [
@@ -226,7 +280,7 @@ def check_document(document: Document) -> tuple[list[Finding], Glossary]:
     findings.sort(
         key=lambda found: (found.paragraph, found.line, found.offset)
     )
-    return findings, Glossary(acronyms, terms, spelling)
+    return findings, undefined, Glossary(acronyms, terms, spelling)
 
 
 def _abstract_paragraphs(document: Document) -> frozenset[int]:
@@ -240,89 +294,295 @@ def _abstract_paragraphs(document: Document) -> frozenset[int]:
     Returns
     -------
     frozenset[int]
-        Paragraph indices in a section titled "Abstract".
+        Paragraph indices in a section titled "Abstract". Without such a
+        section, or if it is too long for an abstract, the paragraph that
+        "check the abstract" means.
 
     """
 
-    return frozenset(
+    found = frozenset(
         index for index, paragraph in enumerate(document.paragraphs)
         if paragraph.section is not None
         and document.sections[paragraph.section].title.casefold()
         == _PAPER.ABSTRACT
     )
+    words = sum(
+        len(document.paragraphs[index].text.split()) for index in found
+    )
+    if 0 < words <= _ABSTRACT_WORDS_MAX:
+        return found
+    scope = _abstract_scope(document)
+    return frozenset(scope.paragraphs if isinstance(scope, Scope) else ())
 
 
-def _acronyms(
-    paragraphs: Sequence[Paragraph], abstract: frozenset[int]
-) -> tuple[dict[str, str], list[Finding]]:
-    """Find acronyms used before definition, never defined, or redefined.
+def _unread_paragraphs(
+    document: Document, abstract: frozenset[int]
+) -> frozenset[int]:
+    """Return the paragraphs around the text that have no sentences.
+
+    Nobody defines an acronym there, and addresses look like one.
+
+    Parameters
+    ----------
+    document: Document
+        The document.
+    abstract: frozenset[int]
+        Paragraphs of the abstract.
+
+    Returns
+    -------
+    frozenset[int]
+        Paragraph indices of keywords, and of the title, the authors and
+        their addresses: what stands before the abstract, in no section or
+        in the one around it ("# Title"). Other sections before a late
+        abstract are read.
+
+    """
+
+    paragraphs, sections = document.paragraphs, document.sections
+    first = min(abstract, default=0)
+    return frozenset(
+        index for index, paragraph in enumerate(paragraphs)
+        if paragraph.keywords or index < first and (
+            paragraph.section is None
+            or sections[paragraph.section].end_line
+            >= paragraphs[first].start_line
+        )
+    )
+
+
+def _reference_paragraphs(document: Document) -> frozenset[int]:
+    """Return the paragraphs in lists of references.
+
+    Parameters
+    ----------
+    document: Document
+        The document.
+
+    Returns
+    -------
+    frozenset[int]
+        Paragraph indices. A list ends with the section that it stands in
+        at the latest, so that the text behind it is read.
+
+    """
+
+    lines = {
+        section.start_line: section.title for section in document.sections
+    }
+    for paragraph in document.paragraphs:
+        lines.update(enumerate(
+            paragraph.source.split("\n"), paragraph.start_line
+        ))
+    text = "\n".join(
+        lines.get(number, "") for number in range(1, max(lines, default=0) + 1)
+    )
+    listed: set[int] = set()
+    for first, last in reference_lines(text):
+        last = min([last, *(
+            section.end_line for section in document.sections
+            if section.start_line <= first <= section.end_line
+        )])
+        listed.update(range(first, last + 1))
+    return frozenset(
+        index for index, paragraph in enumerate(document.paragraphs)
+        if paragraph.start_line in listed
+    )
+
+
+@dataclass(slots=True)
+class _Part:
+    """What a part of a document says about its acronyms.
+
+    A place is the index of a paragraph and the offset in its readable text,
+    so that two places can be compared.
+
+    Attributes
+    ----------
+    long_forms: dict[str, str]
+        The long form of each acronym, from its first definition.
+    defined: dict[str, tuple[int, int]]
+        Where each acronym is first defined.
+    repeated: list[tuple[str, str, tuple[int, int]]]
+        Each further definition: the acronym, its long form and the place.
+    used: dict[str, tuple[int, int]]
+        Where each acronym first stands without a definition, unless the
+        words beside it or beside an earlier one explain it.
+    explained: set[str]
+        Acronyms that the words beside them explain (``_explained``).
+
+    """
+
+    long_forms: dict[str, str] = field(default_factory=dict)
+    defined: dict[str, tuple[int, int]] = field(default_factory=dict)
+    repeated: list[tuple[str, str, tuple[int, int]]] = field(
+        default_factory=list)
+    used: dict[str, tuple[int, int]] = field(default_factory=dict)
+    explained: set[str] = field(default_factory=set)
+
+
+def _read_part(
+    paragraphs: Sequence[Paragraph], indices: Sequence[int]
+) -> _Part:
+    """Read the acronyms of some paragraphs and their definitions.
 
     Parameters
     ----------
     paragraphs: Sequence[Paragraph]
         The document's paragraphs.
-    abstract: frozenset[int]
-        Paragraphs of the abstract, checked on their own.
+    indices: Sequence[int]
+        Those of the part, in order.
 
     Returns
     -------
-    tuple[dict[str, str], list[Finding]]
-        Each acronym's long form, from its first definition, and the
-        findings: the first use before a definition, the first use of an
-        acronym never defined (unless commonly known), and each definition
-        after the first. Captions are not read for them.
+    _Part
+        Its acronyms, but for those that are commonly known.
 
     """
 
-    long_forms: dict[str, str] = {}
-    findings = []
+    part = _Part()
+    for index in indices:
+        text = paragraphs[index].text
+        for match in _ACRONYM.finditer(text):
+            short, place = match["short"], (index, match.start())
+            if short.casefold() in _config.KNOWN_ACRONYMS:
+                continue
+            long_form = _definition(text, match)
+            if long_form and short in part.defined:
+                part.repeated.append((short, long_form, place))
+            elif long_form:
+                part.long_forms[short] = long_form
+                part.defined[short] = place
+            elif _explained(text, match):
+                part.explained.add(short)
+            elif short not in part.explained:
+                part.used.setdefault(short, place)
+    return part
+
+
+def _acronyms(
+    document: Document,
+) -> tuple[dict[str, str], list[Finding], list[UndefinedAcronym]]:
+    """Find acronyms used before definition, not defined, or redefined.
+
+    Parameters
+    ----------
+    document: Document
+        The document.
+
+    Returns
+    -------
+    tuple[dict[str, str], list[Finding], list[UndefinedAcronym]]
+        Each acronym's long form, from its first definition; the findings:
+        the first use before a definition, each definition after the
+        first, and the first use in the abstract or in the text if only the
+        other one or a caption has a definition; and the first use of each
+        acronym that nothing defines or explains, unless it is commonly
+        known.
+
+    """
+
+    paragraphs = document.paragraphs
+    abstract = _abstract_paragraphs(document)
+    references = _reference_paragraphs(document)
+    unread = references | _unread_paragraphs(document, abstract)
     # Captions are left out: a caption may define its acronyms again, and
     # where it is printed is not where it is read.
-    body = [i for i in range(len(paragraphs)) if not paragraphs[i].caption]
-    for part in (
-        [i for i in body if i in abstract],
-        [i for i in body if i not in abstract],
+    body = [
+        i for i in range(len(paragraphs))
+        if not paragraphs[i].caption and i not in unread
+    ]
+    in_abstract = _read_part(paragraphs, [i for i in body if i in abstract])
+    in_text = _read_part(paragraphs, [i for i in body if i not in abstract])
+    captions = _read_part(paragraphs, [
+        i for i in range(len(paragraphs)) if paragraphs[i].caption
+    ])
+    # A list of abbreviations can stand on the first page.
+    front = _read_part(paragraphs, sorted(unread - references))
+    explained = set(front.defined).union(
+        *(part.explained for part in (in_abstract, in_text, captions, front))
+    )
+    # So can a table, or a command that prints the long forms.
+    for line in document.others:
+        cells = _CELLS.sub(" = ", line)
+        explained.update(
+            match["short"] for match in _ACRONYM.finditer(cells)
+            if _spelled_beside(cells, match)
+        )
+    long_forms: dict[str, str] = {}
+    findings = []
+    undefined = []
+    for part, other, only_there in (
+        (in_abstract, in_text, _WORDS.ONLY_IN_TEXT),
+        (in_text, in_abstract, _WORDS.ONLY_IN_ABSTRACT),
     ):
-        # Paragraph index and offset of each acronym's first definition
-        # and first use, so a use earlier in the same paragraph counts.
-        defined: dict[str, tuple[int, int]] = {}
-        used: dict[str, tuple[int, int]] = {}
-        for index in part:
-            text = paragraphs[index].text
-            for match in _ACRONYM.finditer(text):
-                short = match["short"]
-                if short.casefold() in _config.KNOWN_ACRONYMS:
+        for short, long_form in part.long_forms.items():
+            long_forms.setdefault(short, long_form)
+        for short, long_form, (index, offset) in part.repeated:
+            first = _line_of(paragraphs, *part.defined[short], short)
+            findings.append(make_finding(
+                paragraphs, index, LEVEL_CONSISTENCY, "acronym",
+                f"{long_form} ({short})", short,
+                _WORDS.DEFINED_AGAIN.format(short=short, line=first),
+                max(0, offset - len(long_form) - 2),
+            ))
+        for short, (index, offset) in part.used.items():
+            if short in part.defined:
+                reason, where = _WORDS.DEFINED_LATER, part.defined[short]
+                if where < (index, offset):
                     continue
-                definition = _definition(text, match)
-                if definition:
-                    long_forms.setdefault(short, definition)
-                    if short in defined:
-                        findings.append(make_finding(
-                            paragraphs, index, LEVEL_CONSISTENCY, "acronym",
-                            f"{definition} ({short})", short,
-                            _WORDS.DEFINED_AGAIN.format(
-                                short=short, line=_line_of(
-                                    paragraphs, *defined[short], short)),
-                            max(0, match.start() - len(definition) - 2),
-                        ))
-                    else:
-                        defined[short] = (index, match.start())
-                    continue
-                used.setdefault(short, (index, match.start()))
-        for short, (index, offset) in used.items():
-            if short not in defined:
-                findings.append(make_finding(
-                    paragraphs, index, LEVEL_CONSISTENCY, "acronym", short,
-                    "", _WORDS.NOT_DEFINED.format(short=short), offset,
-                ))
-            elif (index, offset) < defined[short]:
-                findings.append(make_finding(
-                    paragraphs, index, LEVEL_CONSISTENCY, "acronym", short,
-                    "", _WORDS.DEFINED_LATER.format(
-                        short=short, line=_line_of(
-                            paragraphs, *defined[short], short)), offset,
-                ))
-    return long_forms, findings
+            elif short in part.explained:
+                continue
+            elif short in other.defined:
+                reason, where = only_there, other.defined[short]
+            elif short in captions.defined:
+                reason, where = _WORDS.ONLY_IN_CAPTION, captions.defined[short]
+            elif short in explained:
+                continue
+            else:
+                undefined.append(_undefined(paragraphs, index, offset, short))
+                continue
+            line = _line_of(paragraphs, *where, short)
+            findings.append(make_finding(
+                paragraphs, index, LEVEL_CONSISTENCY, "acronym", short, "",
+                reason.format(short=short, line=line), offset,
+            ))
+    undefined.sort(key=lambda one: one.paragraph)
+    return long_forms, findings, undefined
+
+
+def _undefined(
+    paragraphs: Sequence[Paragraph], index: int, offset: int, short: str
+) -> UndefinedAcronym:
+    """Return an acronym without a definition, with its sentence.
+
+    Parameters
+    ----------
+    paragraphs: Sequence[Paragraph]
+        The document's paragraphs.
+    index: int
+        The paragraph where it first stands.
+    offset: int
+        Where it starts in the paragraph's readable text.
+    short: str
+        The acronym.
+
+    Returns
+    -------
+    UndefinedAcronym
+        The acronym, its place, and the sentence around it.
+
+    """
+
+    start, sentence = [
+        found for found in sentences(paragraphs[index].text)
+        if found[0] <= offset
+    ][-1]
+    until = sentence[:offset - start + 1]
+    return UndefinedAcronym(
+        short, index, _line_of(paragraphs, index, offset, short), sentence,
+        len(until.split()) - 1,
+    )
 
 
 def _definition(text: str, match: re.Match[str]) -> str:
@@ -360,7 +620,74 @@ def _definition(text: str, match: re.Match[str]) -> str:
     return ""
 
 
-def _initials_match(words: str, short: str) -> bool:
+def _explained(text: str, match: re.Match[str]) -> bool:
+    """Whether the words beside an acronym explain it without defining it.
+
+    Parameters
+    ----------
+    text: str
+        The paragraph.
+    match: re.Match[str]
+        One acronym in it.
+
+    Returns
+    -------
+    bool
+        True when words right beside it spell it, or when it stands alone in
+        brackets, even if the words in front do not spell it ("die Kamera
+        (MRT)").
+
+    """
+
+    return _spelled_beside(text, match) or (
+        text[:match.start()].rstrip().endswith(("(", "["))
+        and text[match.end():].lstrip().startswith((")", "]"))
+    )
+
+
+def _spelled_beside(text: str, match: re.Match[str]) -> bool:
+    """Whether the words right beside an acronym spell it.
+
+    Parameters
+    ----------
+    text: str
+        The paragraph, or another line of the document.
+    match: re.Match[str]
+        One acronym in it.
+
+    Returns
+    -------
+    bool
+        True for "a remotely operated vehicle, ROV,", "(ROV; built in
+        Oslo)", "SD, standard deviation;", "SD standard deviation,".
+
+    """
+
+    short = match["short"]
+    most = len(short) + 3
+    before, after = text[:match.start()].rstrip(), text[match.end():].lstrip()
+    opened = before.endswith(("(", "["))
+    # Letters from inside the words prove less. So they need the signs that
+    # go with an explanation: not "Cadiz, CA" or "the striatum (SI 2)".
+    beside = []
+    if opened or before.endswith(","):
+        words = before[:-1].split()[-most:]
+        inside = opened and after.startswith((",", ";", ")", "]"))
+        beside += [
+            (" ".join(words[start:]), inside) for start in range(len(words))]
+    behind = _BEHIND.match(text, match.end())
+    if behind and len(behind["words"].split()) <= most:
+        beside.append((behind["words"], bool(behind["sign"])))
+    # Names explain nothing: "PT1, PT2 and PT3", "NET (net-tools)".
+    return any(
+        _initials_match(found, short, inside=inside)
+        and not _ACRONYM.search(found)
+        and short.casefold() not in re.split(r"\W", found.casefold())
+        for found, inside in beside
+    )
+
+
+def _initials_match(words: str, short: str, *, inside: bool = True) -> bool:
     """Whether words spell an acronym by their initials.
 
     Parameters
@@ -369,6 +696,9 @@ def _initials_match(words: str, short: str) -> bool:
         Candidate long form.
     short: str
         The acronym.
+    inside: bool, optional
+        Whether its letters may also stand inside the words. Defaults to
+        ``True``.
 
     Returns
     -------
@@ -395,7 +725,8 @@ def _initials_match(words: str, short: str) -> bool:
     ]
 
     return bool(letters) and (
-        _spells(letters, initials, 0, 0) or _in_order(letters, words)
+        _spells(letters, initials, 0, 0)
+        or inside and _in_order(letters, words)
     )
 
 
@@ -739,13 +1070,12 @@ def _long_sentences(paragraphs: Sequence[Paragraph]) -> list[Finding]:
             else sentences(paragraph.text)
         )
         for start, sentence in parts:
-            words = sentence.split()
-            if len(words) > _config.LONG_SENTENCE_WORDS:
+            count = len(_CITATION.sub("", sentence).split())
+            if count > _config.LONG_SENTENCE_WORDS:
                 findings.append(make_finding(
                     paragraphs, index, LEVEL_STYLE, "long sentence",
-                    " ".join(words[:_SENTENCE_START_WORDS]), "",
-                    _WORDS.LONG_SENTENCE.format(count=len(words)),
-                    start,
+                    " ".join(sentence.split()[:_SENTENCE_START_WORDS]), "",
+                    _WORDS.LONG_SENTENCE.format(count=count), start,
                 ))
     return findings
 

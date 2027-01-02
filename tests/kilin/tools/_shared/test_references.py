@@ -21,6 +21,7 @@ from kilin.tools._shared.references import (
     joined_text,
     numbered_reference_entries,
     reference_entries,
+    reference_lines,
     reference_lists,
 )
 from tests.kilin.tools._shared._references_support import LAYOUT, NUMBERED
@@ -80,6 +81,26 @@ class TestReferenceList(unittest.TestCase):
                 self.assertEqual(
                     reference_entries(passages, layout), expected
                 )
+
+
+class TestReferenceLines(unittest.TestCase):
+    """Tell where the lists of a text stand, without reading them."""
+
+    def test_lines_with_and_without_a_heading(self) -> None:
+        entries = "".join(
+            f"{number}. Smith, J. Cells. Nature {number}, 2-3 (2019).\n"
+            for number in range(1, 6))
+        for text, lines in (
+            ("No list.\n", []),
+            ("Text.\n\n\n## References\n\nA\nB\n", [(4, 7)]),
+            ("Text.\n\nReferences\nA\nAcknowledgements\nWe thank.\n",
+             [(3, 4)]),
+            (f"Text.\n\n{entries}\nText again.\n", [(3, 7)]),
+            (f"References\n{entries}Supplementary references\n{entries}",
+             [(1, 6), (7, 12)]),
+        ):
+            with self.subTest(text=text[:40]):
+                self.assertEqual(reference_lines(text), lines)
 
 
 class TestReferenceBody(unittest.TestCase):

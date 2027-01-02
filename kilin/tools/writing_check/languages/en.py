@@ -37,13 +37,14 @@ __all__ = [
     "DEFINED_LATER", "DETERMINER", "DROPPED", "DROPPED_COLUMNS",
     "DROPPED_REWRITE", "DROPPED_TEXT", "DROPPED_TITLE", "EXTRACTED_LINE",
     "FINDINGS", "FRONT_MATTER", "FUNCTION_WORDS", "GIVE_LINES", "HEDGE",
-    "IN_QUESTION", "ITEM", "JOINING", "KINDS", "LEVELS", "LINE", "LINES",
-    "LINES_OF_TEXT", "LONG", "LONG_SENTENCE", "MORE", "NAMED_SECTION",
-    "NAMES_ABSTRACT", "NAME_HEADING", "NEGATION", "NEW_WORDS", "NONE_SAFE",
-    "NOT_CHECKED", "NOT_DEFINED", "NOT_READABLE", "NOT_SECTIONS",
-    "NO_ABSTRACT", "NO_CALL", "NO_DESCRIPTION", "NO_FINDINGS", "NO_PROSE",
-    "NO_PROSE_AT", "NO_REWRITE", "NO_SECTION", "NO_SECTION_NUMBER", "OLD_TEXT",
-    "ONE_FILE_ONLY", "ONE_LINE", "ORDER_CHANGED", "ORDINALS", "OTHERS_LISTED",
+    "IN_QUESTION", "ITEM", "JOINING", "KEYWORDS", "KINDS", "LEVELS", "LINE",
+    "LINES", "LINES_OF_TEXT", "LONG", "LONG_SENTENCE", "MAYBE_NAMES", "MORE",
+    "NAMED_SECTION", "NAMES_ABSTRACT", "NAME_HEADING", "NEGATION", "NEW_WORDS",
+    "NONE_SAFE", "NOT_CHECKED", "NOT_READABLE", "NOT_SECTIONS", "NO_ABSTRACT",
+    "NO_CALL", "NO_DESCRIPTION", "NO_FINDINGS", "NO_PROSE", "NO_PROSE_AT",
+    "NO_REWRITE", "NO_SECTION", "NO_SECTION_NUMBER", "OLD_TEXT",
+    "ONE_FILE_ONLY", "ONE_LINE", "ONLY_IN_ABSTRACT", "ONLY_IN_CAPTION",
+    "ONLY_IN_TEXT", "ORDER_CHANGED", "ORDINALS", "OTHERS_LISTED",
     "OTHER_SPELLING", "OTHER_TERM", "OWN_TEXT", "PART_CHECKED", "PART_OF",
     "PDF_HEADING_NAMES", "PLACEHOLDER", "PLACES", "POSITION",
     "POSITION_SECTION", "PROMOTIONAL", "PROMPTS_TOO_LONG", "PROMPT_TOO_LONG",
@@ -53,8 +54,8 @@ __all__ = [
     "SECTION_TITLE", "SENTENCE_END", "SEVERAL_SECTIONS", "SHOWN",
     "SKIPPED_WORDS", "SOME_LINES", "SUBJECT_CHANGED", "SUBJECT_SWAPPED",
     "TERM_NOT_USED", "TERM_REMOVED", "THE", "THE_DOCUMENT", "THE_PARAGRAPH",
-    "TOO_FEW", "TOO_MANY_CALLS", "TWICE", "VERIFY", "VERIFY_REWRITE",
-    "WHICH_SECTION", "WHOLE_DOCUMENT",
+    "TOO_FEW", "TOO_MANY_CALLS", "TWICE", "UNDEFINED", "UNDEFINED_COLUMNS",
+    "VERIFY", "VERIFY_REWRITE", "WHICH_SECTION", "WHOLE_DOCUMENT",
 ]
 
 
@@ -261,6 +262,13 @@ FUNCTION_WORDS: Final[frozenset[str]] = frozenset({
     "had", "do", "does", "did",
 })
 
+# A list of keywords: "Keywords: nets, ice" or "Key words nets, ice", but not
+# "Keywords were drawn". IEEE calls them index terms.
+KEYWORDS: Final[re.Pattern[str]] = re.compile(
+    r"^(?:key\s?words?|index terms)\b"
+    rf"(?!\s+(?:{'|'.join(sorted(FUNCTION_WORDS))})\b)", re.IGNORECASE
+)
+
 # What a section is for, by a word in its title.
 ROLE_WORDS: Final[dict[str, str]] = {
     "abstract": "abstract", "introduction": "introduction",
@@ -332,8 +340,17 @@ DEFINED_AGAIN: Final[str] = (
 DEFINED_LATER: Final[str] = (
     "{short} is used before its definition (line {line}); define it here."
 )
-NOT_DEFINED: Final[str] = (
-    "{short} is never defined; spell it out at first use."
+# The document explains it, but not in the part that is read here.
+ONLY_IN_TEXT: Final[str] = (
+    "{short} is explained only in the text (line {line}); spell it out here "
+    "too."
+)
+ONLY_IN_ABSTRACT: Final[str] = (
+    "{short} is explained only in the abstract (line {line}); define it here "
+    "again."
+)
+ONLY_IN_CAPTION: Final[str] = (
+    "{short} is explained only in a caption (line {line}); define it here."
 )
 OTHER_TERM: Final[str] = "the document mostly writes “{term}”."
 # The spelling is US or UK.
@@ -450,6 +467,13 @@ BEFORE_HEADINGS: Final[str] = "Before the first heading"
 IN_QUESTION: Final[str] = "question text"
 EXTRACTED_LINE: Final[str] = "extracted-text line {number}"
 MORE: Final[str] = "… and {number} more in the report."
+# The list of acronyms for which the document has no definition, in the answer
+# and in the report, and what the user can do with one or several of them.
+UNDEFINED: Final[str] = "No definition found"
+MAYBE_NAMES: Final[tuple[str, str]] = (
+    "It may be a name; check whether your readers know it.",
+    "Some may be names; check which ones your readers know.",
+)
 VERIFY: Final[str] = (
     "Suggested edits require author verification for scientific meaning."
 )
@@ -468,6 +492,7 @@ PLACES: Final[dict[str, str]] = {
     "file": "Line",
 }
 COLUMNS: Final[str] = "Level | Original | Suggestion | Reason"
+UNDEFINED_COLUMNS: Final[str] = "Acronyms | Sentence"
 DROPPED_COLUMNS: Final[str] = "Level | Original | Suggestion | Why dropped"
 DROPPED_TITLE: Final[str] = "Dropped suggestions"
 DROPPED_TEXT: Final[str] = (
