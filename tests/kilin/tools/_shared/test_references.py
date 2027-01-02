@@ -369,6 +369,10 @@ class TestReferenceEntries(unittest.TestCase):
             # Astronomy: year, journal, volume, page.
             ("2016, J. Colloid Interface Sci., 461,", "99701",
              "2016, J. Colloid Interface Sci., 461, 99701"),
+            # Three digits could also be the number of a page.
+            ("2019, Kite Lett., 75,", "594", "2019, Kite Lett., 75, 594"),
+            ("Kite Lett., 2019, 75,", "594", "Kite Lett., 2019, 75, 594"),
+            ("Kite Lett 2019;75(2):", "594.", "Kite Lett 2019;75(2): 594."),
         ):
             for gap in ("\n", "\n\n"):
                 with self.subTest(before=before, gap=gap):
@@ -656,6 +660,52 @@ class TestReferenceEntries(unittest.TestCase):
             with self.subTest(printed=printed):
                 self.assertEqual(_accents_joined(printed), name)
 
+    def test_end_in_the_style_of_chemists(self) -> None:
+        """Year, volume, page: it divides a list without its numbers."""
+
+        works = [f"R. {name}, Kite Lett., 201{number}, {number}, {number}0–"
+                 f"{number}9." for number, name in enumerate(
+                     ("Abel", "Brook", "Cole", "Dunn", "Ek"), start=1)]
+        for numbers in ("1.\n2.\n3.\n4.\n5.\n", ""):
+            text = f"References\n{numbers}" + "\n".join(works)
+            with self.subTest(numbers=numbers):
+                self.assertEqual(
+                    reference_entries((pdf_page(text),), LAYOUT), works)
+
+    def test_address_that_ends_a_line_behind_its_first_word(self) -> None:
+        works = ("Abel, R. (2019). Kites. https://kites.example/abel",
+                 "M. Brook, Sand, 2018. http://kites.example/brook",
+                 "Cole, S. (2017). Silk. https://kites.example/cole")
+        for numbers in (("", "", ""), ("1. ", "2. ", "3. ")):
+            text = "References\n" + "\n".join(
+                number + work.replace("://", mark) for number, work, mark in
+                zip(numbers, works, (":\n//", ":\n//", ":/\n/")))
+            with self.subTest(numbers=numbers):
+                self.assertEqual(
+                    reference_entries((pdf_page(text),), LAYOUT), list(works))
+        # The last reference ends with such a line, and a long text follows.
+        lines = [f"The office has counted the kites of beach {number} since"
+                 for number in range(12)]
+        text = "\n".join(("References", *works[:2], works[2].replace(
+            "://", ":\n//"), *lines))
+        self.assertEqual(
+            reference_entries((pdf_page(text),), LAYOUT), list(works))
+
+    def test_address_whose_end_stands_on_the_next_line(self) -> None:
+        """A reference ends with it, though its last word says nothing."""
+
+        for address in ("https://doi.org/10.1000/\nkites.abel",
+                        "http://kites.example/\n2019/rules.asp",
+                        "https://kites.example/data-\nof-abel"):
+            works = (f"Abel, R. (2019). Kites. {address}",
+                     "Brook M. Sand, 2018. Sand Press.",
+                     "Cole, S. (2017). Silk. Sand Press.")
+            text = "\n".join(("References", *works))
+            with self.subTest(address=address):
+                self.assertEqual(
+                    reference_entries((pdf_page(text),), LAYOUT),
+                    [work.replace("\n", "") for work in works])
+
     def test_dois_broken_over_lines(self) -> None:
         # A DOI broken over lines is joined without a space, and a line
         # ending in a DOI ("10.1101/447995") is not a "12 / 25" footer.
@@ -669,16 +719,21 @@ class TestReferenceEntries(unittest.TestCase):
             "Kunst M, Baier H. 2019. An atlas. Neuron 103:21–38. DOI:\n"
             "https://doi.org/10.1016/j.neuron.\n"
             "2019.04.034, PMID: 31147152\n"
+            "Lind R, Moe M. 2018. Kites and sand. Wind 3:4–5. DOI:\n"
+            "https://doi.\n"
+            "org/10.1000/\n"
+            "kites.5, PMID: 31147153\n"
             "Shamash P, Steinmetz N. 2018. A tool for electrode tracks.\n"
             "bioRxiv. DOI: https://doi.org/10.1101/447995\n"
             "12 / 25\n"
         )
         entries = reference_entries((chunk("a", text),), LAYOUT)
-        self.assertEqual(len(entries), 4)
+        self.assertEqual(len(entries), 5)
         for entry, doi in zip(entries, (
             "https://doi.org/10.7554/eLife.53350,",
             "https://doi.org/10.1101/727529",
             "https://doi.org/10.1016/j.neuron.2019.04.034,",
+            "https://doi.org/10.1000/kites.5,",
             "https://doi.org/10.1101/447995",
         )):
             with self.subTest(doi=doi):

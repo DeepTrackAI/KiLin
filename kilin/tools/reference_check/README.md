@@ -97,15 +97,16 @@ their own limits. They copy the entries of the paper and invent nothing.
   A heading in the same list counts more than such a run of numbers.
   The other forms of numbers count in a text that has neither: raised ones, for
   instance, which Word puts in front of endnotes when it saves a PDF.
-- **What belongs to an entry.** Its DOI or PMID on the next line does; text and
-  captions after it do not. Short notes and links to supplements between two
-  printed numbers are kept if the list around them is clear. Page numbers,
-  running heads and the number of the article at the foot of a page are
-  removed, the latter only if it is confirmed by several pages. A head or foot
-  can also look like a reference: the first and last lines of a page are left
-  out if they stand on three pages, also with another page number. Of a heading
-  on each page of the list, the first one counts. Lines that two indexed
-  passages share are read once.
+- **What belongs to an entry.** Its DOI or PMID on the next line does, and the
+  second half of an address or the page behind a volume; text and captions
+  after it do not. Short notes and links to supplements between two printed
+  numbers are kept if the list around them is clear. Page numbers, running
+  heads and the number of the article at the foot of a page are removed, the
+  latter only if it is confirmed by several pages. A head or foot can also look
+  like a reference: the first and last lines of a page are left out if they
+  stand on three pages, also with another page number. Of a heading on each
+  page of the list, the first one counts. Lines that two indexed passages share
+  are read once.
 - **PDF.** The columns can be mixed in the extracted text, so pages with two or
   three columns of the same width are read again column by column, and a number
   that is printed beside a reference comes in front of it. If the text ends in

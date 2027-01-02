@@ -232,7 +232,7 @@ _MARK_BEFORE_NUMBER: Final[re.Pattern[str]] = re.compile(
 )
 # The end of an entry: "(2019).", "2019.", "(Springer, Berlin, 1989).",
 # "2023;24(9):557–74.", a year followed by pages ("1995; 289–300.", "2016,
-# 160422.", "24 (1970) 156."), a PMID, or a DOI.
+# 160422.", "2016, 88, 45.", "24 (1970) 156."), a PMID, or a DOI.
 # PDFs with columns can have the numbers apart from the entries, so ends
 # separate entries more reliably than numbers.
 _ENTRY_END: Final[re.Pattern[str]] = re.compile(
@@ -240,7 +240,7 @@ _ENTRY_END: Final[re.Pattern[str]] = re.compile(
     r"|\b(?:19|20)\d\d[a-z]?\)?\."
     r"|\((?:19|20)\d\d[a-z]?\)\s*[A-Za-z]?\d[\w–-]*\."
     r"|\d+(?:\(\d+\))?:\s*[\w–-]+\."
-    r"|\b(?:19|20)\d\d[a-z]?[;,]\s*[A-Za-z]?\d[\w–-]*\."
+    r"|\b(?:19|20)\d\d[a-z]?[;,]\s*(?:\d+,\s*)?[A-Za-z]?\d[\w–-]*\."
     r"|PMID:\s*\d+"
     r"|doi\.org/\S+[0-9A-Za-z])\s*$"
 )
@@ -265,17 +265,20 @@ _FURNITURE: Final[re.Pattern[str]] = re.compile(
 # missing or merged entry); a larger jump, or a number going back, is a
 # number inside an entry ("…919–\n927. https://doi…"), not a new entry.
 _NUMBER_STEP_MAX: Final[int] = 3
-# A line ending inside a URL or DOI ("https://doi.org/10.1016/j.x.2013."),
-# which continues on the next line even when it looks like an entry end.
+# A line ending inside a URL or DOI ("https://doi.org/10.1016/j.x.2013.",
+# "https:"), which continues on the next line even when it looks like an entry
+# end.
 _BROKEN_URL: Final[re.Pattern[str]] = re.compile(
-    r"(?:https?://|doi\.\s*org/|\b10\.\d{4,9}/)\S*[./_-]\s*$"
+    r"(?:(?:https?://|doi\.\s*org/|\b10\.\d{4,9}/)\S*[./_-]"
+    r"|\bhttps?:/?)\s*$"
 )
 # Lines over which the authors of one reference can go on.
 _HEAD_LINES: Final[int] = 12
 # A line that is the last of an entry or of a part of it: with a full stop, a
-# bracket, a number or an address at its end.
+# bracket, a number or an address at its end, whose "https:" can stand on the
+# line before.
 _LINE_END: Final[re.Pattern[str]] = re.compile(
-    r"(?:[.)\]\d]|https?://\S+|\b10\.\d{4,9}/\S+)\s*$"
+    r"(?:[.)\]\d]|//\S+|\b10\.\d{4,9}/\S+)\s*$"
 )
 # A line behind which the next number is a part of a reference: "a (4, 6," and
 # "1) design".
@@ -305,6 +308,10 @@ _OPEN_PAGE: Final[re.Pattern[str]] = re.compile(
     r"[^\W\d_]\.?\s+\d+\s*\((?:19|20)\d\d[a-z]?\)\s*$"
 )
 _PAGE_LINE: Final[re.Pattern[str]] = re.compile(r"^\s*\d+\.\s*$")
+# A volume in front of the page, which can stand alone on the next line: "Kite
+# Lett., 75," / "594", "2018; 4:" / "594.".
+_OPEN_VOLUME: Final[re.Pattern[str]] = re.compile(
+    r"(?:(?:[^\W\d_]\.?|\b(?:19|20)\d\d),\s+\d+,|\d\)?:)\s*$")
 _SHORT_PMID: Final[re.Pattern[str]] = re.compile(r"PMID:\s*\d{1,6}\s*$")
 _DIGITS_LINE: Final[re.Pattern[str]] = re.compile(r"^\s*\d+\.?\s*$")
 _BARE_DIGITS: Final[re.Pattern[str]] = re.compile(r"^\s*\d+\s*$")
@@ -2032,8 +2039,8 @@ def _begins(
 
     """
 
-    text, last = " ".join(entry), entry[-1]
-    ends, finished = _ends_entry(text), bool(_LINE_END.search(last))
+    text, last = _lines_joined(entry), entry[-1]
+    ends, finished = _ends_entry(text), bool(_LINE_END.search(text))
     dated = has_date(text)
     if head is None and line[:1] in _QUOTES and not only_head(text):
         return dated and finished
@@ -2622,7 +2629,10 @@ def _joined_numbers(lines: list[str]) -> list[str]:
     for line in lines:
         while joined and not joined[-1].strip() and _DIGITS_LINE.match(line):
             joined.pop()  # An empty line before a number says nothing.
-        if joined and _PAGE_LINE.match(line) and _OPEN_PAGE.search(joined[-1]):
+        if joined and (
+            _PAGE_LINE.match(line) and _OPEN_PAGE.search(joined[-1])
+            or _DIGITS_LINE.match(line) and _OPEN_VOLUME.search(joined[-1])
+        ):
             joined[-1] = f"{joined[-1].rstrip()} {line.strip()}"
         elif joined and (
             (_DIGITS_LINE.match(line) and _OPEN_RANGE.search(joined[-1]))
