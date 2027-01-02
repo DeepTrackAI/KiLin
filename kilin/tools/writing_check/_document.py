@@ -74,10 +74,10 @@ from kilin.sources.pdf_marks import authors_text
 from kilin.sources.extensions.sources_md import markdown_headings
 from kilin.sources.extensions.sources_tex import latex_headings
 from kilin.tools._shared.latex_text import (
-    LATEX_COMMENT,
     NOT_CITING,
     own_commands,
     readable_latex,
+    without_comment,
 )
 from .languages import DOCUMENTS as _PAPER
 
@@ -300,7 +300,7 @@ def read_document(path: Path, text: str) -> Document:
         for paragraph in _paragraphs(prose, sections, lines)
     )
     others = tuple(
-        line if captions is None else LATEX_COMMENT.sub("", line)
+        line if captions is None else without_comment(line)
         for number, line in enumerate(lines, start=1)
         if not prose.get(number)
     )
@@ -566,7 +566,7 @@ def _latex(
     display = False
     for number in range(first, last + 1):
         line = lines[number - 1]
-        code = LATEX_COMMENT.sub("", line)
+        code = without_comment(line)
         if skipped is not None:
             part = ""
             if skipped not in _LITERAL:

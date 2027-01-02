@@ -28,14 +28,17 @@ Key Features
 Module Structure
 ----------------
 
-- ``LATEX_CITE``, ``LATEX_COMMENT`` and ``NOT_CITING``
+- ``LATEX_CITE`` and ``NOT_CITING``
 
-    The citation command, a comment, and citation-like commands that
-    do not cite.
+    The citation command, and citation-like commands that do not cite.
 
 - ``LATEX_SUFFIXES``
 
     The suffixes of files with LaTeX text.
+
+- ``without_comment``
+
+    One line without its comment.
 
 - ``own_commands``
 
@@ -72,12 +75,12 @@ from kilin.sources.extensions.sources_tex import _ACCENTS, _LETTERS
 
 __all__ = [
     "LATEX_CITE",
-    "LATEX_COMMENT",
     "LATEX_SUFFIXES",
     "NOT_CITING",
     "own_commands",
     "printed_marks",
     "readable_latex",
+    "without_comment",
 ]
 
 LATEX_SUFFIXES: Final[frozenset[str]] = frozenset({".tex", ".bbl", ".bib"})
@@ -91,10 +94,14 @@ LATEX_CITE: Final[re.Pattern[str]] = re.compile(
 NOT_CITING: Final[frozenset[str]] = frozenset({
     "nocite", "citeauthor", "citeyear", "citeyearpar",
 })
+# A web address, in which "%20" and "~" are signs like others.
+_ADDRESS: Final[str] = r"(https?://(?:[^\s{}%]|%(?=[0-9A-Fa-f]{2}))*)"
 # A comment: from an unescaped % to the end of the line.
-LATEX_COMMENT: Final[re.Pattern[str]] = re.compile(r"(?<!\\)%.*$")
+_COMMENT: Final[re.Pattern[str]] = re.compile(rf"{_ADDRESS}|(?<!\\)%.*$")
+# A space that does not break: "Fig.~2". Behind a backslash, it is an accent.
+_TIE: Final[re.Pattern[str]] = re.compile(rf"{_ADDRESS}|(?<!\\)~")
 _INLINE_MATH: Final[re.Pattern[str]] = re.compile(
-    r"\$([^$]*)\$|\\\((.*?)\\\)"
+    r"(?<!\\)\$((?:\\.|[^$\\])*)\$|\\\((.*?)\\\)"
 )
 # A line that starts a section: its title becomes a sentence of its own.
 _HEADING: Final[re.Pattern[str]] = re.compile(
@@ -159,6 +166,9 @@ _SYMBOLS: Final[dict[str, str]] = {
     "sim": "~", "propto": "∝", "infty": "∞", "cdot": "·", "degree": "°",
     "circ": "°", "to": "→", "rightarrow": "→", "ldots": "…", "dots": "…",
     "cdots": "…", "textmu": "µ", "textdegree": "°",
+    "textendash": "–", "textemdash": "—", "textunderscore": "_",
+    "textasciitilde": "~", "textquoteleft": "‘", "textquoteright": "’",
+    "TeX": "TeX", "LaTeX": "LaTeX",
     "alpha": "α", "beta": "β", "gamma": "γ", "delta": "δ",
     "epsilon": "ε", "varepsilon": "ε", "zeta": "ζ", "eta": "η",
     "theta": "θ", "kappa": "κ", "lambda": "λ", "mu": "µ", "nu": "ν",
@@ -184,11 +194,39 @@ _SINGLE_QUOTES: Final[re.Pattern[str]] = re.compile(r"`([^`]+?)'(?!\w)")
 # can be a derivative.
 _LAST_MARKS: Final[re.Pattern[str]] = re.compile(r"“([^“”]*?)''(?!')")
 # A command that writes a letter with an accent. An accent named by a letter
-# counts only with braces: "\d x" and "\u of" are commands of the author.
+# counts only with braces, "\c{c}" or "{\c c}": "\d x" and "\u of" are commands
+# of the author.
 _ACCENT: Final[re.Pattern[str]] = re.compile(
     r"\\(?:([`'^\"~=.])\s*\{?|([ruvHck])\s*\{|[ruvHckbdt](?![A-Za-z])\s*\{?)"
-    r"\s*([A-Za-zıȷ])\}?"
+    r"\s*([^\W\d_])\}?"
 )
+_ACCENT_IN_BRACES: Final[re.Pattern[str]] = re.compile(
+    r"\{\\([ruvHck])\s+([^\W\d_])\}"
+)
+# A letter can have two accents: "\~{\^e}".
+_ACCENTS_MAX: Final[int] = 2
+# Braces that print nothing, and signs that need a backslash: "50\%", "a\_b".
+_BRACES: Final[re.Pattern[str]] = re.compile(r"(?<!\\)[{}]")
+_SIGN: Final[re.Pattern[str]] = re.compile(r"\\([&%$#_{}~^])")
+
+
+def without_comment(line: str) -> str:
+    """Return a line of LaTeX without its comment.
+
+    Parameters
+    ----------
+    line: str
+        The line.
+
+    Returns
+    -------
+    str
+        The text before the first "%" that has no backslash and is no part
+        of a web address ("https://example.org/a%20b").
+
+    """
+
+    return _COMMENT.sub(r"\1", line)
 
 
 def own_commands(text: str) -> dict[str, str]:
@@ -209,7 +247,7 @@ def own_commands(text: str) -> dict[str, str]:
 
     """
 
-    text = "\n".join(LATEX_COMMENT.sub("", line) for line in text.split("\n"))
+    text = "\n".join(without_comment(line) for line in text.split("\n"))
     commands = {}
     for match in _DEFINITION.finditer(text):
         end = _closing_brace(text, match.end())
@@ -282,11 +320,12 @@ def readable_latex(
 
     """
 
-    text = LATEX_COMMENT.sub("", line)
+    text = without_comment(line)
     if _DEFINITION_LINE.match(text):
         return ""
     text = _LINE_BREAK.sub(" ", text)
     text = _with_definitions(text, commands or {})
+    text = _TIE.sub(lambda match: match[1] or " ", text)
     text = LATEX_CITE.sub(cite, text)
     text = _INLINE_MATH.sub(_math, text)
     text = _SYMBOL.sub(lambda match: _SYMBOLS[match[1]], text)
@@ -303,16 +342,17 @@ def readable_latex(
     heading = _HEADING.match(text) is not None
     text = _REFERENCE.sub("(ref)", text)
     text = _DROPPED.sub("", text)
-    text = _ACCENT.sub(_accented, text)
+    text = _ACCENT_IN_BRACES.sub(r"\\\1{\2}", text)
+    for _ in range(_ACCENTS_MAX):
+        text = _ACCENT.sub(_accented, text)
     # The marks of accents are gone now. What is left opens a quotation, which
     # can end on another line. In Markdown, it would begin code.
     text = _SINGLE_QUOTES.sub(r"‘\1’", text).replace("`", "‘")
     previous = None
     while previous != text:
         previous, text = text, _WRAPPED.sub(r"\1", text)
-    text = text.replace("\\%", "%").replace("\\&", "&")
-    text = _COMMAND.sub("", text)
-    text = text.replace("{", "").replace("}", "").replace("~", " ")
+    text = _BRACES.sub("", _COMMAND.sub("", text))
+    text = _SIGN.sub(r"\1", text)
     if heading and text.strip() and text.rstrip()[-1] not in ".?!:":
         text = text.rstrip() + "."
     return text

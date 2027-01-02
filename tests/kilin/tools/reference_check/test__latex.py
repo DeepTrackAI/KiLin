@@ -116,6 +116,16 @@ class TestBib(unittest.TestCase):
         self.assertTrue(text.endswith("arXiv:2101.00001"))
         self.assertEqual(bib_entry_text({}), "")
 
+    def test_signs_in_fields(self) -> None:
+        self.assertEqual(
+            bib_entry_text({
+                "author": "{\\'A}d{\\'a}m, T. and Ku{\\v c}era, J. and others",
+                "title": "Kites at 50% and 60\\% wind", "year": "2019",
+                "doi": "10.1000/wind\\_3%2815%29",
+            }),
+            "Ádám, T.; Kučera, J.; et al. (2019). Kites at 50% and 60% "
+            "wind. doi:10.1000/wind_3%2815%29")
+
 
 class TestReadableLines(unittest.TestCase):
 
@@ -241,6 +251,25 @@ class TestLatexReferences(unittest.TestCase):
             )
         self.assertEqual(found.source, "draft.bbl")
         self.assertEqual(found.keys[2], "rubinov10")
+
+    def test_an_address_over_two_lines(self) -> None:
+        """A bibliography style breaks it, and hides the break with a "%"."""
+
+        bbl = (
+            "\\begin{thebibliography}{1}\n\\bibitem{mij17}% one\n"
+            "M. Mijalkov,\nBRAPH (2017), \\url{https://braph.example/a%20b%\n"
+            "  /address}.\n\\end{thebibliography}\n")
+        for paper, files in (
+            (PAPER, {Path("draft.bbl"): bbl.encode()}),
+            (PAPER.replace("\\bibliography{refs}", bbl), {}),
+        ):
+            with self.subTest(files=len(files)):
+                found = latex_references(
+                    _chunks(paper), paper.encode(), bibliography_files=files)
+                self.assertEqual(
+                    [entry.text for entry in found.entries],
+                    ["M. Mijalkov, BRAPH (2017), "
+                     "https://braph.example/a%20b/address."])
 
     def test_inline_compiled_database_consumption_precedence(self) -> None:
         # Semantic discovery may link both files; the checker still uses

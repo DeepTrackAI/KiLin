@@ -110,6 +110,8 @@ _ACCENT: Final[re.Pattern[str]] = re.compile(
 _LETTERS: Final[dict[str, str]] = {
     "ss": "ß", "o": "ø", "O": "Ø", "aa": "å", "AA": "Å", "ae": "æ",
     "AE": "Æ", "oe": "œ", "OE": "Œ", "l": "ł", "L": "Ł", "i": "ı",
+    "th": "þ", "TH": "Þ", "dh": "ð", "DH": "Ð", "dj": "đ", "DJ": "Đ",
+    "ng": "ŋ", "NG": "Ŋ",
 }
 _LETTER: Final[re.Pattern[str]] = re.compile(
     rf"\\({'|'.join(sorted(_LETTERS, key=len, reverse=True))})(?![A-Za-z])\s*"

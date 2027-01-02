@@ -57,7 +57,7 @@ Examples
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
 import re
@@ -68,10 +68,10 @@ from kilin.chunking import Chunk
 from kilin.languages import MESSAGES
 from kilin.tools._shared.latex_text import (
     LATEX_CITE,
-    LATEX_COMMENT,
     NOT_CITING,
     own_commands,
     readable_latex,
+    without_comment,
 )
 from kilin.tools._shared.references import ReferenceEntry
 from .languages import MESSAGES as _WORDS
@@ -215,9 +215,8 @@ def latex_references(
         _read(file) if file is not None else "", ordered
     )
     ignored = _verbatim_lines(numbered)
-    uncommented = "\n".join(
-        "" if number in ignored else LATEX_COMMENT.sub("", line)
-        for number, line in numbered
+    uncommented = _lines_joined(
+        "" if number in ignored else line for number, line in numbered
     )
     commands = own_commands(uncommented)
     cited = list(dict.fromkeys(
@@ -236,7 +235,8 @@ def latex_references(
             compiled = [p for p in available if p.suffix.lower() == ".bbl"]
             bbl_path = compiled[0] if len(compiled) == 1 else None
         if bbl_path is not None and bbl_path in available:
-            items = _bibitems(_read(available[bbl_path]))
+            items = _bibitems(
+                _lines_joined(_read(available[bbl_path]).splitlines()))
             source = bbl_path.as_posix()
     unavailable: tuple[str, ...] = ()
     if items:
@@ -289,6 +289,30 @@ def _read(file: Path | bytes) -> str:
         return file.read_text(encoding="utf-8", errors="replace")
     except OSError:
         return ""
+
+
+def _lines_joined(lines: Iterable[str]) -> str:
+    """Return the text of a LaTeX file without its comments.
+
+    Parameters
+    ----------
+    lines: Iterable[str]
+        Its lines. A bibliography style breaks words and addresses with a
+        "%" at the end of a line.
+
+    Returns
+    -------
+    str
+        The text. A line with a comment goes on with the next one.
+
+    """
+
+    joined = []
+    for line in lines:
+        line = line.lstrip()
+        printed = without_comment(line)
+        joined.append(printed if printed != line else f"{line}\n")
+    return "".join(joined)
 
 
 def _keys(text: str) -> list[str]:
@@ -558,7 +582,9 @@ def _field(fields: dict[str, str], name: str) -> str:
 
     """
 
-    return " ".join(_readable_line(fields.get(name, ""), {}).split())
+    # A "%" begins no comment in such a file.
+    value = re.sub(r"(?<!\\)%", r"\\%", fields.get(name, ""))
+    return " ".join(_readable_line(value, {}).split())
 
 
 def bib_entry_text(fields: dict[str, str]) -> str:
@@ -583,8 +609,10 @@ def bib_entry_text(fields: dict[str, str]) -> str:
         author.strip() for author in re.split(r"\s+and\s+", names)
         if author.strip()
     ]
-    if len(authors) > _AUTHORS_SHOWN:
-        authors = [*authors[:_AUTHORS_SHOWN], "et al."]
+    # "Lee, B. and others" says that there are more.
+    more = authors[-1:] == ["others"]
+    if more or len(authors) > _AUTHORS_SHOWN:
+        authors = [*authors[:-1 if more else None][:_AUTHORS_SHOWN], "et al."]
     year = _field(fields, "year") or _field(fields, "date")[:4]
     head = "; ".join(authors)
     if year:
@@ -663,7 +691,7 @@ def _verbatim_lines(numbered: Sequence[tuple[int, str]]) -> frozenset[int]:
             if re.search(rf"\\end\s*\{{{re.escape(inside)}\}}", line):
                 inside = None
             continue
-        match = _VERBATIM_BEGIN.search(LATEX_COMMENT.sub("", line))
+        match = _VERBATIM_BEGIN.search(without_comment(line))
         if match is not None:
             ignored.add(number)
             name = match.group(1)
@@ -695,7 +723,7 @@ def _bibliography_lines(
     inside = False
     lines = set()
     for number, line in numbered:
-        line = LATEX_COMMENT.sub("", line)
+        line = without_comment(line)
         if _BIBLIOGRAPHY_BEGIN.search(line):
             inside = True
         if inside:

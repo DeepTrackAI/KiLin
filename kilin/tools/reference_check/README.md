@@ -182,9 +182,9 @@ only to explain what is missing or ambiguous. See
 Citation commands (`\cite`, `\citep`, `\citet`, `\parencite`, `\autocite`, ...)
 are read as the numbers that they print. The rest is turned into readable text,
 line by line: dashes, letters, accents and common signs as they are printed,
-and a command that the paper defines without arguments as its text. Keys that
-are cited but not in the bibliography are listed in a note. `\nocite` is no
-citation.
+web addresses and DOIs as they are, and a command that the paper defines
+without arguments as its text. Keys that are cited but not in the bibliography
+are listed in a note. `\nocite` is no citation.
 
 ## Checking the claims
 
