@@ -11,8 +11,8 @@ journals print, or (for two-column PDFs, which print the numbers apart
 from the entries) at the ends of entries; numbers printed alone are
 given back to their entries. A list without numbers is split where
 authors begin, in any usual style. Indexed passages overlap, so their
-shared lines are read once. Extracted PDF text can interleave the two
-columns of a reference list, so when the caller passes the PDF, its
+shared lines are read once. Extracted PDF text can interleave the two or
+three columns of a reference list, so when the caller passes the PDF, its
 pages are read again in column order, and the text in which more
 references are read well counts. Every entry is the paper's own text; an
 unusual layout can still split or join entries wrongly. A paper whose
@@ -211,7 +211,7 @@ _MARK_BEFORE_NUMBER: Final[re.Pattern[str]] = re.compile(
 # The end of an entry: "(2019).", "2019.", "(Springer, Berlin, 1989).",
 # "2023;24(9):557–74.", a year followed by pages ("1995; 289–300.", "2016,
 # 160422.", "24 (1970) 156."), a PMID, or a DOI.
-# Two-column PDFs print the numbers apart from the entries, so ends
+# PDFs with columns can have the numbers apart from the entries, so ends
 # separate entries more reliably than numbers.
 _ENTRY_END: Final[re.Pattern[str]] = re.compile(
     r"(?:\((?:19|20)\d\d[a-z]?\)\.?"
@@ -226,9 +226,14 @@ _ENTRY_END: Final[re.Pattern[str]] = re.compile(
 _LONE_NUMBER: Final[re.Pattern[str]] = re.compile(
     rf"^\s*{_NUMBER_MARKER}\s*$"
 )
-# Share of a page's text lines starting in its right half that makes it a
-# two-column page.
-_RIGHT_COLUMN_SHARE: Final[float] = 0.25
+# Fewest lines that begin each column of a page, and most that go over the
+# space between two columns, as a share of its lines. A line begins a column up
+# to this share of the width of the text in front of its edge, or up to this
+# share of the width of the column behind it, as a reference beside its number.
+_COLUMN_SHARE: Final[float] = 0.15
+_ACROSS_MAX: Final[float] = 0.3
+_EDGE_SLACK: Final[float] = 0.012
+_INDENT_MAX: Final[float] = 0.3
 # Running heads and footers: "PLOS ONE | https://...", "12 / 25".
 _FURNITURE: Final[re.Pattern[str]] = re.compile(
     r"\|\s*https?://|(?<![\w./])\d+\s*/\s*\d+\s*$"
@@ -2820,12 +2825,12 @@ def pdf_text(file: Path | bytes) -> str:
     """Return a PDF's text with each page read in column order.
 
     ``pdfminer.six`` orders text boxes in a way that can interleave the
-    two columns of a page (reference 1-4, then 23-28, then 5 ...). Here
-    each page's text lines are read top to bottom: on a two-column page
-    (at least ``_RIGHT_COLUMN_SHARE`` of its lines start in the right
-    half), first the left column (lines starting in the left half,
-    including full-width ones), then the right column; other pages keep
-    ``pdfminer.six``'s order. The pieces of a printed line stay together.
+    columns of a page (reference 1-4, then 23-28, then 5 ...). Here each
+    column of a page with two or three of the same width (``_columns``) is
+    read from top to bottom, and then the next one. Lines over several
+    columns stand in the one where they begin. The pieces of a printed line
+    stay together, and so do those at the same height, such as a number apart
+    from its reference. Other pages keep the order of ``pdfminer.six``.
 
     Parameters
     ----------
@@ -2880,23 +2885,117 @@ def _pdf_text(file: str | bytes, modified: int, size: int) -> str:
 
     texts: list[str] = []
     for page in pages:
-        lines: list[str] = []
-        places: list[tuple[bool, float]] = []
+        lines: list[_PrintedLine] = []
         for text_box in page.boxes:
-            first = None
-            for box, text in text_box.lines:
-                # The pieces of a printed line have the place of its first one.
-                if first is None or (box.y0 + box.y1) / 2 < first.y0:
-                    first = box
-                lines.append(text)
-                places.append((first.x0 >= page.width / 2, -first.y1))
-        right = sum(is_right for is_right, _ in places)
-        if lines and right >= _RIGHT_COLUMN_SHARE * len(lines):
-            order = sorted(range(len(lines)), key=places.__getitem__)
-            lines = [lines[index] for index in order]
+            for index, (box, text) in enumerate(text_box.lines):
+                # A piece below the middle of the line begins the next one.
+                if index and (box.y0 + box.y1) / 2 >= lines[-1].bottom:
+                    lines[-1].right = max(lines[-1].right, box.x1)
+                    lines[-1].pieces.append(text)
+                else:
+                    lines.append(_PrintedLine(
+                        box.x0, box.x1, box.y0, box.y1, [text]))
         # As in the passages, with which these lines are compared.
-        texts.append(_readable_signs(
-            "\n".join(text.rstrip("\r\n") for text in lines)
-        ))
+        texts.append(_readable_signs("\n".join(
+            text.rstrip("\r\n")
+            for line in _in_columns(lines) for text in line.pieces
+        )))
 
     return "\f".join(texts)
+
+
+@dataclass(slots=True)
+class _PrintedLine:
+    """One printed line of a page.
+
+    Attributes
+    ----------
+    left, right: float
+        Where it begins and ends.
+    bottom, top: float
+        The height of its first piece.
+    pieces: list[str]
+        Its texts, from left to right.
+
+    """
+
+    left: float
+    right: float
+    bottom: float
+    top: float
+    pieces: list[str]
+
+
+def _in_columns(lines: list[_PrintedLine]) -> list[_PrintedLine]:
+    """Return the lines of a page, one column after the other.
+
+    Parameters
+    ----------
+    lines: list[_PrintedLine]
+        The lines in the order of the file.
+
+    Returns
+    -------
+    list[_PrintedLine]
+        The same lines. Those at the same height of a column, such as a
+        number and the reference beside it, stand from left to right.
+
+    """
+
+    edges = _columns(lines)
+    if not edges:
+        return lines
+    ordered: list[_PrintedLine] = []
+    for column in range(len(edges) + 1):
+        level: list[_PrintedLine] = []
+        for line in sorted((
+            line for line in lines
+            if sum(line.left >= edge for edge in edges) == column
+        ), key=lambda line: -line.top):
+            if level and (line.bottom + line.top) / 2 < level[0].bottom:
+                ordered += sorted(level, key=lambda line: line.left)
+                level = []
+            level.append(line)
+        ordered += sorted(level, key=lambda line: line.left)
+    return ordered
+
+
+def _columns(lines: Sequence[_PrintedLine]) -> list[float]:
+    """Return where the columns of a page begin, without the first.
+
+    Parameters
+    ----------
+    lines: Sequence[_PrintedLine]
+        The lines of the page.
+
+    Returns
+    -------
+    list[float]
+        One or two positions for two or three columns of the same width, by
+        the number with fewer lines that go over the space between them. The
+        text is divided, not the page, because its margins can differ. Empty
+        when few lines begin a column, or many go over the space.
+
+    """
+
+    if not lines:
+        return []
+    # The few lines that reach farther can be a mark at the edge of the page.
+    few = len(lines) // 20
+    left = sorted(line.left for line in lines)[few]
+    right = sorted(line.right for line in lines)[-1 - few]
+    slack = _EDGE_SLACK * (right - left)
+    found = []
+    for count in (2, 3):
+        width = (right - left) / count
+        edges = [left + number * width for number in range(count)]
+        across = sum(any(
+            line.left < edge - slack and line.right > edge + slack
+            for edge in edges[1:]) for line in lines)
+        begin = min(
+            sum(-slack <= line.left - edge <= _INDENT_MAX * width
+                for line in lines) for edge in edges)
+        if across <= _ACROSS_MAX * len(lines) and (
+                begin >= _COLUMN_SHARE * len(lines)):
+            found.append((across, [edge - slack for edge in edges[1:]]))
+    return min(found, key=lambda item: item[0], default=(0, []))[1]
