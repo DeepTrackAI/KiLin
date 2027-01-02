@@ -241,7 +241,9 @@ choice excludes the previous intent and reuse-only intents. Invalid model
 replies use a suitable allowed fallback, never the excluded default; without
 any suitable alternative, routing fails explicitly. Only the second choice
 adds guidance to take a different approach and suppresses automatic addition
-of previous-turn evidence. The repeated-question dialog has no Cancel button;
+of previous-turn evidence. It also searches all files again, if
+[a single one](retrieval_pipeline.md#the-document-of-the-last-answer) was enough
+before. The repeated-question dialog has no Cancel button;
 the normal Stop control remains available. Without a callback, the router
 selects the route normally. `RouteDecision.repeated_turn` is traced.
 
@@ -460,7 +462,10 @@ incomplete answers, unrouted turns, and when the summary call fails. Saved
 routing summaries are reused, never regenerated. `refers_back()` identifies
 follow-up phrasing;
 `search_text()` incorporates earlier user wording according to the verified
-decision. `select_history()` applies the intent's policy:
+decision. A turn that the router names is dropped if the question neither points
+back nor shares a term with it. It can still tell
+[which document is meant](retrieval_pipeline.md#the-document-of-the-last-answer).
+`select_history()` applies the intent's policy:
 
 - `none`: do not send previous turns to the answering prompt.
 - `recent`: send a recent bounded window.
@@ -648,9 +653,11 @@ operands independently of retrieved passages. Follow-ups resolve against
 linked earlier turns where available, and revalidate the resulting paths
 against current selection and eligibility. After a search of the whole project,
 the document that the last answer cites
-[comes first](retrieval_pipeline.md#follow-up-questions). Historical identities
-do not grant permission to read. Output-only revisions can use the earlier
-answer without treating an output name as an input document.
+[comes first](retrieval_pipeline.md#follow-up-questions), or is searched alone if
+the answering model finds
+[the answer in it](retrieval_pipeline.md#the-document-of-the-last-answer).
+Historical identities do not grant permission to read. Output-only revisions can
+use the earlier answer without treating an output name as an input document.
 Complete-document selection reads one eligible original target/candidate. The `reuse` path and
 `include_related_evidence` retain only current eligible passages whose
 saved source identity, indexed text/coordinates and on-disk content agree.

@@ -181,15 +181,21 @@ it produces a nonfatal warning and empty metadata. See
 `earlier` (a tuple of `EarlierTurn` records containing number, question,
 evidence paths/texts/lines and citation numbers, link status, answer and an
 optional `source_resolution` record). The resolution record preserves earlier
-operand identity, not current authorization to read. Use the supplied context
-rather than constructing a RAG session, importing the GUI, or invoking another
-tool. Treat indexed data and host-owned records as read-only.
+operand identity, not current authorization to read. `related` has the turns that
+the router relates to the question, in the same form, also if nothing in its words
+points back to them. They only tell which document it can be about.
+
+Use the supplied context rather than constructing a RAG session, importing the
+GUI, or invoking another tool. Treat indexed data and host-owned records as
+read-only.
 
 `guidance` has the answer guidance of the project and what the user asked KíLín
 [to remember](about_the_chat.md#in-later-answers). Put it next to the question, once,
 in the call that writes the answer, and in no call that finds or checks something. A tool
 that says or rewrites what a document says uses `wishes` instead: only the user's wishes
 about the answers, such as their language. It is empty if there are none.
+`another_way` tells that the user has asked the same question again and wants it
+answered in another way.
 
 | `ToolContext` field | Supported behavior |
 | --- | --- |

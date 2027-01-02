@@ -51,7 +51,7 @@ class TestSearchSources(unittest.TestCase):
                     for name in names],
             card=lambda path: {"title": "A"} if path.name == "a.md" else None,
             ask_router=Mock(return_value="ALL"),
-            record_source_resolution=Mock(),
+            record_source_resolution=Mock(), progress=Mock(),
         )
         bind_sources(
             self.context,
@@ -195,6 +195,69 @@ class TestSearchSources(unittest.TestCase):
                 self.assertEqual(
                     [item.path.name for item in services.chunks], order)
                 self.assertEqual(searched_files(3, decision), text)
+
+    def test_document_of_the_last_answer_is_tried_alone(self) -> None:
+        """Only for a tool that answers a question, and only if it does."""
+
+        request = ToolRequest(
+            "Who paid for it?", "Who paid for it? How many mice are there?",
+            earlier=(EarlierTurn(
+                1, "How many mice are there?", paths=(Path("a.md"),),
+                source_resolution=DocumentResolution("project").record()),))
+        everything = ["a.md", "b.md", "extra.md", "refs.bib"]
+        self.context.rank = lambda text: [
+            HybridResult(1.0, item, ("semantic",))
+            for item in self.context.chunks]
+        for answers, reply, files, mode in (
+            (True, "Yes.", ["a.md", "extra.md"], "restricted"),
+            (True, "no", everything, "preferred"),
+            (True, "perhaps", everything, "preferred"),
+            (False, "yes", everything, "preferred"),
+        ):
+            with self.subTest(answers=answers, reply=reply):
+                self.context.ask_check = ask = Mock(return_value=reply)
+                self.context.record_source_resolution.reset_mock()
+                services, decision = resolved_search_sources(
+                    request, self.context, related=RELATED, answers=answers)
+                self.assertEqual(
+                    [item.path.name for item in services.chunks], files)
+                self.assertEqual(decision.scope().mode, mode)
+                (recorded,), _ = (
+                    self.context.record_source_resolution.call_args)
+                self.assertEqual(recorded.status, "preferred")
+                self.assertIs(recorded.enough, {
+                    "Yes.": True, "no": False}.get(reply) if answers
+                    else None)
+                self.assertEqual(ask.call_count, int(answers))
+                if answers:
+                    _, prompt, _ = ask.call_args.args
+                    self.assertIn("Text of a.md", prompt)
+                    self.assertIn("Text of extra.md", prompt)
+                    self.assertNotIn("Text of b.md", prompt)
+                    self.assertIn("Question: Who paid for it?\n", prompt)
+                    self.context.progress.assert_called_with(
+                        "Looking in a.md first")
+
+    def test_user_wants_another_answer(self) -> None:
+        """The document alone has not given the right one."""
+
+        self.context.ask_check = Mock(return_value="yes")
+        question = "Who paid for it?"
+        services, _ = resolved_search_sources(
+            ToolRequest(question, question, earlier=(EarlierTurn(
+                1, "How many mice are there?", paths=(Path("a.md"),),
+                source_resolution=DocumentResolution("project").record()),),
+                another_way=True), self.context, answers=True)
+        self.assertEqual(len(services.chunks), 4)
+        self.context.ask_check.assert_not_called()
+
+    def test_nothing_is_asked_about_a_named_document(self) -> None:
+        self.context.ask_check = Mock()
+        for question in ("What does b.md say?", "How many mice are there?",
+                         "Which papers have more mice than b.md?"):
+            with self.subTest(question=question):
+                self._read(question, answers=True)
+        self.context.ask_check.assert_not_called()
 
     def test_policy_of_the_tool(self) -> None:
         policy = SourcePolicy(purpose="lookup")

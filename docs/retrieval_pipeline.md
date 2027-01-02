@@ -336,14 +336,14 @@ so weak matches could incorrectly narrow or prioritize the search.
 
 Which document a follow-up means (`resolve_documents` in
 `kilin/_document_resolution.py`) is decided by its wording when that is clear.
-Words for one document ("What are its limitations?", "Who wrote it?", "that
+Words for one document ("What are its limitations?", "Who is it by?", "that
 study") mean the one that the earlier turns were about:
 
 | The earlier turns | Searched |
 | --- | --- |
 | Named, described or chose one document | This document |
 | Named several, as in "Compare A with B" | Nothing: the answer asks for the name |
-| Named none, so the whole project was searched | The project, first the documents that the last answer cites |
+| Named none, so the whole project was searched | The project, first the documents that the last answer cites. A single one [can be enough](#the-document-of-the-last-answer) |
 | Asked for a document that was not found | Nothing: the answer asks for the name |
 | There are none | Nothing: the answer asks for the name |
 
@@ -363,6 +363,10 @@ A pronoun that stands for nothing ("How long does it take to train the
 network?") or for something in the question itself ("the calibration procedure
 and its limits", "How does yeast keep its shape?") also keeps a document that
 was named before. Without one it is no reason to ask: the project is searched.
+So is "What does it cost?", which is about a thing. The words that can stand
+between an "it" that is a document and the end of the question, as in "What does
+it conclude?", are a short list, `_BEHIND_IT` in the
+[language file](languages.md).
 
 **Words for several** ("Do they agree?", "Which of them is newer?", "these
 articles", "both") can mean documents that the earlier turns compared, those
@@ -393,6 +397,46 @@ passages rank highest for the question, preferring the tool's file types
 project"). The ranking uses the operation's scoped source view and only
 orders the list; it never chooses. Where nobody can be asked, or the user
 cancels, the answer names the best matches and asks for a file.
+
+### The document of the last answer
+
+If the last answer cites one document, and nobody has named it, then it is
+likely that "it" means this document, but not certain. After "Which string stays
+in tune longest?", the question "What are its limitations?" is about the study
+that was cited, and "Who makes it?" can have its answer in another file. So the
+answering model is asked one question first: do the best passages of this
+document answer the question?
+
+| The model says | Searched | Below the answer |
+| --- | --- | --- |
+| Yes | This document alone, with the files that belong to it | If the answer begins with what is not stated: that only `strings.md` was searched, and that "in all files" behind the question searches the others too |
+| No | The project, this document first | "`strings.md`, the file discussed in turn 1, does not seem to say this, so all files were searched." Nothing if the answer cites this document all the same |
+| Neither of them, or the call fails | The project, this document first | Nothing |
+
+- **Who asks:** ordinary answers from a search, and `find_fact`. Not a question
+  about source code, because other files call a function and test it. Tools that
+  list or count something read all files, this document first.
+- **When:** the question points back to the document, or to it and to others that
+  the question names ("Compare it with A"). Not if it needs more than these
+  ("Which papers support it?", "Who cites it?"), not after **Try another way**,
+  and not with `use_router=False`.
+- **Without "it":** nothing in "Who paid for the study?" or "Vem betalade
+  arbetet?" points back, and only the router relates them to the last answer.
+  The document of this turn is tried in the same way, and nothing else of the
+  turn is used. The router often relates questions that stand alone, such as
+  "How much flour does a loaf need?". So if the document is not enough, all
+  files count alike, as without the question to the model, and the line comes
+  only if the words speak of the document: "the study", "the authors", "How many
+  took part in it?", "And the costs?" (`GOES_ON` in the
+  [language file](languages.md)). A question for several documents ("Which files
+  ...?") means all of them. "Yes, please." asks nothing, and what it agrees to
+  can stand in every file, so the model is not asked about it.
+- **What the model gets:** the passages of the document that are ranked best for
+  the question, as many as fit into `RAG.MAX_EVIDENCE_CHECK_CHARACTERS`. It
+  replies with one word and does not think.
+- **What is saved:** the decision for the question itself, and in `alone` the
+  document and what the model said. So after "Who paid for the study?", a later
+  "it" means this study again, also if another document had the answer.
 
 ### Documents named by their kind
 

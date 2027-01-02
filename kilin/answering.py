@@ -306,6 +306,8 @@ _SHORT_QUESTION_MAX_WORDS: Final[int] = require_default_int(
 _REFERS_BACK: Final[re.Pattern[str]] = require_default_pattern(
     _ANSWERING_DEFAULTS, "REFERS_BACK_PATTERN", "ANSWERING", flags=re.I
 )
+# Why a turn that the router names is not taken for a related one.
+_NO_SIGN: Final[str] = "question neither points back nor shares a term"
 # A tool that works on an earlier answer is not meant by a question that
 # names a file and says nothing about earlier answers ("In Figure 1G of
 # smith20.pdf, what does 79.7 represent?").
@@ -423,6 +425,23 @@ class RouteDecision:
     dropped_turns: tuple[tuple[int, str], ...] = ()
     repeated_turn: int | None = None
     another_way: bool = False
+
+    @property
+    def router_turn_ids(self) -> tuple[int, ...]:
+        """All turns that the question can go on from, if the router is right.
+
+        Returns
+        -------
+        tuple[int, ...]
+            The related turns, and those that were only dropped because
+            nothing in the words of the question shows a relation: "Who paid
+            for the study?", or a question in another language.
+
+        """
+
+        return (*self.related_turn_ids, *(
+            number for number, reason in self.dropped_turns
+            if reason == _NO_SIGN))
 
 
 def turn_representation(
@@ -1117,9 +1136,7 @@ def route_question(
         elif pointing or terms & _content_terms(_representation_text(item)):
             kept.append(number)
         else:
-            dropped.append(
-                (number, "question neither points back nor shares a term")
-            )
+            dropped.append((number, _NO_SIGN))
     standalone = decision.standalone or (bool(dropped) and not kept)
 
     selected = decision.intent

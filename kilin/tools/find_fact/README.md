@@ -13,7 +13,10 @@ the fact may not be among them. This tool can read every passage instead.
    `RELATED_EVIDENCE`, such as supplements, are read after them, whether or not
    the question mentions them. Only direct links count, and a bibliography is
    never read as a linked file. A question that names a linked file itself,
-   such as a supplement, reads only the files that it names.
+   such as a supplement, reads only the files that it names. A question that
+   points back to the document of the last answer ("Who paid for it?") reads
+   this one alone if
+   [the answer is in it](../../../docs/retrieval_pipeline.md#the-document-of-the-last-answer).
 2. Reading everything takes time, so by default the user always chooses first:
    read everything, a quick answer, or cancel. See
    [Asking before a run](../../../docs/tool_packages.md#asking-before-a-run).

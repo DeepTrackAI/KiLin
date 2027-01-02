@@ -34,14 +34,15 @@ __all__ = [
     "MODEL_ERROR", "NAMED", "NAMED_EARLIER", "NAME_DOCUMENTS", "NAME_ONE",
     "NAME_ONE_LIKE",
     "NONE_CHOSEN", "NOTHING_TO_REVISE", "NOT_A_CHOICE", "NOT_COMPLETED",
-    "NOT_ELIGIBLE", "NOT_LINKED", "NOT_READABLE", "NOT_READ", "NOT_SELECTED",
-    "NO_ANSWER",
+    "NOT_ELIGIBLE", "NOT_ENOUGH", "NOT_LINKED", "NOT_READABLE", "NOT_READ",
+    "NOT_SELECTED", "NO_ANSWER",
     "NO_DOCUMENT", "NO_DOCUMENTS", "NO_DOCUMENTS_THERE", "NO_DOCUMENTS_YET",
     "NO_EARLIER_DOCUMENT",
     "NO_EVIDENCE", "NO_FITTING_PASSAGES", "NO_HEADLINE", "NO_NOTES",
     "NO_NUMBERS", "NO_PAPER", "NO_PASSAGES", "NO_RESULT",
     "NO_SOURCES_THERE", "NO_TEXT", "NO_TEXT_THERE", "NO_USABLE_NOTES",
-    "NO_WORDS", "ONLY_DOCUMENT", "OTHER_NUMBER", "OUTSIDE_SOURCES",
+    "NO_WORDS", "ONLY_DOCUMENT", "ONLY_SEARCHED", "OTHER_NUMBER",
+    "OUTSIDE_SOURCES",
     "PARTS_OMITTED", "PARTS_UNREAD", "PASSAGES_READ", "POSSIBLE_FILES",
     "READING_COVERAGE", "READING_FAILED", "READING_PART", "READ_FILES",
     "READ_THEM", "REPEATED", "REPEATED_FROM_HERE",
@@ -95,6 +96,22 @@ NOT_READ: Final[tuple[str, str]] = (
 CHANGED_SINCE: Final[tuple[str, str]] = (
     "{names} has changed since the earlier answer.",
     "{names} have changed since the earlier answer.",
+)
+# When a question points back to a document of an earlier answer ("Who funded
+# it?"), which does not answer it, and the answer comes from others. Below the
+# answer, for one document and for several.
+NOT_ENOUGH: Final[tuple[str, str]] = (
+    "{names}, {reason}, does not seem to say this, so all files were "
+    "searched.",
+    "{names} do not seem to say this, so all files were searched.",
+)
+# When only this document was searched, and the answer tells that something is
+# not stated. Another question with the words in quotation marks searches all.
+ONLY_SEARCHED: Final[tuple[str, str]] = (
+    "Only {names} was searched, {reason}. To search the others too, ask again "
+    "with \"in all files\".",
+    "Only {names} were searched. To search the others too, ask again with "
+    "\"in all files\".",
 )
 # For a request to change the last answer.
 ABOUT_THE_ANSWER: Final[str] = (

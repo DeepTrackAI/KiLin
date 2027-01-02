@@ -9,7 +9,7 @@ Key Features
 - Independent filename mentions and description alternatives.
 - Explicit comparison operands and linked conversational antecedents.
 - The documents that the last answer cites, for a follow-up to a search that
-  named none, and for "Do they agree?".
+  named none, and for "Do they agree?". A single one can be enough alone.
 - Documents that a request names by their kind: "the letter", "the two
   studies".
 - Explicit whole-project wording and a router fallback for unanchored
@@ -32,6 +32,8 @@ Module Structure
   roles.
 - ``change_notice``: tell the user which files have changed since an answer
   cited them.
+- ``scope_notice``: tell the user whether only the document of an earlier
+  answer was searched, or all files, if this is not clear.
 - ``resolve_documents``: shared deterministic selection and router fallback.
 - ``with_documents_by_kind``: the same for a search, with the documents that
   the request names by their kind.
@@ -49,7 +51,9 @@ Examples
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import (
+    Callable, Collection, Iterable, Mapping, Sequence,
+)
 from dataclasses import dataclass, replace
 from pathlib import Path
 import re
@@ -179,6 +183,14 @@ class DocumentResolution:
         Earlier turn numbers used to establish the operands.
     mentions: tuple[str, ...]
         Accepted normalized mention spellings for diagnostics.
+    alone: DocumentResolution | None
+        The same with the document of an earlier answer alone, if the question
+        points back to it, or if the router says so, and if it asks for no
+        other one. Nobody has named it, so the answer can also stand
+        elsewhere. A search that answers the question first asks a model
+        whether this document is enough.
+    enough: bool | None
+        What the model said. None if it was not asked, or was not clear.
 
     """
 
@@ -187,11 +199,24 @@ class DocumentResolution:
     reason: str = ""
     antecedents: tuple[int, ...] = ()
     mentions: tuple[str, ...] = ()
+    alone: DocumentResolution | None = None
+    enough: bool | None = None
 
     @property
     def resolved(self) -> bool:
         """Whether the decision can authorize a documentary scope."""
         return self.status in ("project", "restricted", "preferred")
+
+    def used(self) -> DocumentResolution:
+        """Return the decision that the search follows.
+
+        Returns
+        -------
+        DocumentResolution
+            ``alone`` if it is enough, otherwise this one.
+
+        """
+        return self.alone if self.alone and self.enough else self
 
     def scope(self) -> SourceScope:
         """Return a positive scope; never widen a negative decision.
@@ -250,10 +275,12 @@ class DocumentResolution:
         Returns
         -------
         dict[str, object]
-            JSON-safe diagnostics and exact operand identities.
+            JSON-safe diagnostics and exact operand identities. They are those
+            of the question, also if a single document was enough for it: a
+            later question can need the others again.
 
         """
-        return {
+        value: dict[str, object] = {
             "status": self.status,
             "paths": [path.as_posix() for path in self.paths],
             "reason": self.reason,
@@ -262,6 +289,13 @@ class DocumentResolution:
             "semantic_revision": revision,
             "index_generation": index_generation,
         }
+        if self.alone and self.enough is not None:
+            value["alone"] = {
+                "paths": [path.as_posix() for path in self.alone.paths],
+                "reason": self.alone.reason,
+                "enough": self.enough,
+            }
+        return value
 
 
 class DocumentResolutionError(SourceViewConflict):
@@ -772,6 +806,78 @@ def change_notice(paths: Sequence[Path]) -> str:
     ) if paths else ""
 
 
+def _goes_on(question: str) -> bool:
+    """Tell whether a question speaks of the document of the last answer.
+
+    Parameters
+    ----------
+    question: str
+        A question that the router relates to this answer.
+
+    Returns
+    -------
+    bool
+        True for "Who paid for the work?", "And the costs?" and "What did they
+        measure?", but not for "How much flour does a loaf need?".
+
+    """
+
+    return bool(_WORDS.GOES_ON.search(question)
+                or _WORDS.SEVERAL_BACK.search(question))
+
+
+def scope_notice(
+    record: object, question: str, answer: str, cited: Collection[str],
+) -> str:
+    """Tell the user that other files were searched than one may expect.
+
+    Without this line, "Who funded it?" can be answered from another study as
+    if it were the one that was asked about. Or it has no answer, although one
+    stands in a file that was not searched.
+
+    Parameters
+    ----------
+    record: object
+        Saved decision of the answer, from ``DocumentResolution.record``.
+    question: str
+        The question.
+    answer: str
+        The answer, without thinking.
+    cited: Collection[str]
+        Paths of the documents that the answer cites.
+
+    Returns
+    -------
+    str
+        What was searched, in Markdown. Empty if no document was tried alone.
+        If it was enough, only for an answer that begins with what is not
+        stated. If it was not, only for an answer that does not cite it, and
+        not if only the router related the question to it, because then it can
+        stand alone ("How much flour does a loaf need?").
+
+    """
+
+    alone = record.get("alone") if isinstance(record, Mapping) else None
+    if not alone:
+        return ""
+    if alone["enough"]:
+        # Two sentences, because small models repeat the question first. What
+        # is missing further down is a detail.
+        begins = "".join(_USE.SENTENCE.findall(answer)[:2])
+        if not MESSAGES.chats.NOT_STATED.search(begins):
+            return ""
+        texts = _TEXTS.ONLY_SEARCHED
+    else:
+        if not set(cited).isdisjoint(alone["paths"]) or (
+                record["status"] == "project" and not _goes_on(question)):
+            return ""
+        texts = _TEXTS.NOT_ENOUGH
+    return counted(
+        len(alone["paths"]), texts,
+        names=_listed(f"`{path}`" for path in alone["paths"]),
+        reason=alone["reason"])
+
+
 def _references(
     text: str, mentions: Sequence[_Mention],
 ) -> list[_Mention]:
@@ -1012,20 +1118,26 @@ def _without_names(
             "unresolved", reason=_TEXTS.NO_EARLIER_DOCUMENT)
     for turn, record in zip(turns, records, strict=True):
         # A search that began with a document can have used others as well.
-        used = recorded_operands(
-            record, ("restricted", "preferred")) or _cited_by(turn)
+        # The question was about this one all the same.
+        meant = recorded_operands(record, ("restricted", "preferred"))
+        alone = record.get("alone")
+        if alone and not meant and _goes_on(turn.question):
+            meant = tuple(map(Path, alone["paths"]))
+        used = meant or _cited_by(turn)
         paths = used or _unique(turn.paths)
         if paths:
             # A supplement or a bibliography does not count beside its paper.
             own = tuple(path for path in paths
                         if path in documents or not documents)
             if len(own) == 1 or own and used:
+                reason = (
+                    _TEXTS.DISCUSSED_EARLIER if len(own) == 1
+                    else _TEXTS.DISCUSSED_TOGETHER
+                ).format(number=turn.number)
+                if alone and meant and not alone["enough"]:
+                    reason = alone["reason"]
                 return DocumentResolution(
-                    "preferred", own, (
-                        _TEXTS.DISCUSSED_EARLIER if len(own) == 1
-                        else _TEXTS.DISCUSSED_TOGETHER
-                    ).format(number=turn.number), (turn.number,),
-                )
+                    "preferred", own, reason, (turn.number,))
             break
     return DocumentResolution("project", reason="project-wide request")
 
@@ -1368,10 +1480,15 @@ def resolve_documents(
                     spellings,
                 )
             wider = against_all or others or widen and other == "project"
-        return available(DocumentResolution(
+        found = DocumentResolution(
             "preferred" if wider or further else "restricted", paths,
             reason, antecedents, spellings,
-        ))
+        )
+        # Who cites or uses it is written in the others.
+        if (further and not wider and len(earlier.paths) == 1
+                and "used" not in _uses(text, _references(text, named))):
+            found = replace(found, alone=replace(found, status="restricted"))
+        return available(found)
     if allow_revision and request.earlier and _WORDS.REVISION.search(text):
         return DocumentResolution("output_only", reason="answer revision")
     if (widen and request.earlier and not project_wide
@@ -1414,7 +1531,21 @@ def resolve_documents(
                 return DocumentResolution(
                     "unresolved", reason=_TEXTS.NO_DOCUMENT
                 )
-    return project("project-wide request")
+            return project("project-wide request")
+    found = project("project-wide request")
+    if (widen and request.related and not named
+            and not _USE.SEVERAL.search(text)
+            and not _needs_others(text, (), False, True)
+            and "used" not in _uses(text, _references(text, ()))):
+        # Only the router sees that the question goes on.
+        request = replace(request, earlier=request.related)
+        last = _antecedent(request, known, cards, authors)
+        if not last.resolved:
+            last = _without_names(request, documents)
+        if (len(last.paths) == 1 and last.paths != tuple(documents)
+                and available(last).resolved):
+            found = replace(found, alone=replace(last, status="restricted"))
+    return found
 
 
 class _Called(NamedTuple):

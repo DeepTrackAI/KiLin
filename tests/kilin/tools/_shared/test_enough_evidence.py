@@ -62,6 +62,29 @@ class TestPassagesAnswer(unittest.TestCase):
         self.assertIsNone(result)
         ask.assert_not_called()
 
+    def test_best_passages_of_a_long_document_are_checked(self) -> None:
+        """Leave out the end of a ranking, as much as does not fit."""
+
+        ask = Mock(return_value="no")
+        passages = [letter * 300 for letter in "ABCD"]
+        prompts = []
+        for room in (1200, 900, 5000):
+            self.assertIs(
+                passages_answer("Which software?", passages, ask,
+                                max_characters=room, ranked=True), False)
+            system, prompt, _ = ask.call_args.args
+            self.assertLessEqual(len(system) + len(prompt), room)
+            prompts.append("".join(
+                letter for letter in "ABCD" if letter * 300 in prompt))
+        self.assertEqual(prompts, ["AB", "A", "ABCD"])
+        # Without any passage, there is nothing to ask.
+        ask.reset_mock()
+        for texts, room in (([], 5000), (passages, 300)):
+            self.assertIsNone(
+                passages_answer("Which software?", texts, ask,
+                                max_characters=room, ranked=True))
+        ask.assert_not_called()
+
     def test_invalid_check_budget_is_rejected(self) -> None:
         """Require a positive exact integer input cap."""
 

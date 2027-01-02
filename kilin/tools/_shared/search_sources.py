@@ -5,7 +5,9 @@ searches every selected file, with supplements and bibliographies. A request
 that names files searches these, or if it needs others too, such as "Which
 papers give a higher temperature than A?", all of them, the named ones first.
 The files are determined before any passage is ranked or scanned. A file that
-the request names and that cannot be used stops the search.
+the request names and that cannot be used stops the search. A document that it
+only points back to ("Who paid for it?") can be enough: a tool that answers a
+question asks the answering model first, with its best passages.
 
 Key Features
 ------------
@@ -43,12 +45,14 @@ from pathlib import Path
 from kilin._document_resolution import (
     DocumentResolution, resolve_documents, with_documents_by_kind,
 )
+from kilin._evidence_provenance import _located_text
 from kilin.retrievals.strategies.retrieval_hybrid import HybridResult
 from kilin.source_eligibility import paper_request
 from kilin.source_views import SourcePolicy, SourceView
 from kilin.tools._contract import (
     ToolContext, ToolRequest, ToolSourceServices, require_source_services,
 )
+from .enough_evidence import passages_answer
 from .planning import all_of
 
 __all__ = [
@@ -213,7 +217,7 @@ def linked_parents(
 def resolved_search_sources(
     request: ToolRequest, context: ToolContext,
     *, policy: SourcePolicy | None = None,
-    related: tuple[str, ...] = (),
+    related: tuple[str, ...] = (), answers: bool = False,
 ) -> tuple[ToolSourceServices, DocumentResolution]:
     """Resolve first, then bind only the authorized physical scope.
 
@@ -230,6 +234,12 @@ def resolved_search_sources(
     related: tuple[str, ...], optional
         Relations whose directly linked files are read with the documents
         in scope. Ignored with an explicit policy. Defaults to none.
+    answers: bool, optional
+        Whether the tool answers a question. Then the document of an earlier
+        answer that the question points back to is searched alone, if the
+        answering model finds the answer in it. Not if the user wants another
+        answer than the last one. Defaults to ``False``, for a tool that
+        lists or counts something.
 
     Returns
     -------
@@ -254,21 +264,49 @@ def resolved_search_sources(
     decision = resolve_tool_documents(
         request, context, policy, widen=by_wording,
     )
+
+    def services_for(decision: DocumentResolution) -> ToolSourceServices:
+        """Bind the files of a decision.
+
+        Parameters
+        ----------
+        decision: DocumentResolution
+            Which documents are searched.
+
+        Returns
+        -------
+        ToolSourceServices
+            Their services.
+
+        """
+
+        scope, chosen = decision.scope(), policy
+        if (by_wording and policy is lookup and related
+                and scope.mode == "restricted" and scope.paths):
+            view, _, _ = discover_documents(context, documents)
+            independent = {path.as_posix() for path in view.targets}
+            chosen = (
+                documents if all(path.as_posix() in independent
+                                 for path in scope.paths)
+                else SourcePolicy(purpose="lookup")
+            )
+        services = require_source_services(context, chosen, scope)
+        if by_wording and scope.mode == "preferred":
+            services = _named_first(services, scope.paths)
+        return services
+
+    if answers and decision.alone and not request.another_way:
+        names = ", ".join(path.name for path in decision.alone.paths)
+        context.progress(f"Looking in {names} first")
+        ranking = services_for(decision.alone).rank(request.text)
+        decision = replace(decision, enough=passages_answer(
+            request.question,
+            [_located_text(item.chunk) for item in ranking],
+            context.ask_check or context.ask_router, ranked=True,
+        ))
     record_resolution(context, decision)
-    scope = decision.scope()
-    if (by_wording and policy is lookup and related
-            and scope.mode == "restricted" and scope.paths):
-        view, _, _ = discover_documents(context, documents)
-        independent = {path.as_posix() for path in view.targets}
-        policy = (
-            documents if all(path.as_posix() in independent
-                             for path in scope.paths)
-            else SourcePolicy(purpose="lookup")
-        )
-    services = require_source_services(context, policy, scope)
-    if by_wording and scope.mode == "preferred":
-        services = _named_first(services, scope.paths)
-    return services, decision
+    decision = decision.used()
+    return services_for(decision), decision
 
 
 def _named_first(

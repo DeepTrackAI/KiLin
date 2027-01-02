@@ -30,7 +30,7 @@ from .number_words import UP_TO_TWENTY
 __all__ = [
     "ABSENT", "ADDITION", "ANOTHER", "ANOTHER_DOCUMENT", "BACK",
     "BIBLIOGRAPHY_WORDS", "COMPARED_WITH", "COMPARES", "COMPARE_BACK",
-    "COMPARISON", "DOCUMENT_REFERENT", "FIRST_RESULT", "LOCATIVE",
+    "COMPARISON", "DOCUMENT_REFERENT", "FIRST_RESULT", "GOES_ON", "LOCATIVE",
     "LOOKUP_WORDS", "ORPHAN_BACK", "OUTPUT_CLAUSE", "PAPER_WORDS", "PART_OF",
     "PLURAL", "PROJECT", "REMAINDER", "RESULT_BACK", "REVISION",
     "SAME_DOCUMENT", "SET_BACK", "SEVERAL_BACK", "SEVERAL_DOCUMENTS",
@@ -93,11 +93,18 @@ _BEFORE_ITS: Final[str] = (
     r"(?:\w+\s+|\w+\s+(?:i|they|we|you)\s+\w+\s+|(?:\w+\s+){1,2}"
     r"(?:about|all|are|did|do|does|for|has|have|is|of|was|were)\s+)?"
 )
+# What can stand between an "it" that is a document and the end of a question:
+# "Who is it by?", "What does it conclude?". Not "What does it cost?", which is
+# about a thing.
+_BEHIND_IT: Final[str] = (
+    r"(?:\s+(?:about|argue|by|claim|conclude|find|from|in|propose|published"
+    r"|recommend|say|suggest|written(?:\s+by)?))?"
+)
 # A pronoun is not necessarily a reference to an earlier document. "It" often
 # stands for nothing ("How long does it take to ...?"), or for something in the
 # question itself ("What is X, and how is it used?"). Only a question that does
 # not tell what it is about demands an earlier documentary operand: "Explain
-# it", "Who wrote it?", "What is it about?", "What are its limits?".
+# it", "Who wrote it?", "What's it about?", "What are its limits?".
 ORPHAN_BACK: Final[re.Pattern[str]] = re.compile(
     r"\b(?:that|the (?:same|previous))\s+"
     r"(?:(?:paper|article|study|document|pdf|manuscript|publication)\b"
@@ -105,8 +112,8 @@ ORPHAN_BACK: Final[re.Pattern[str]] = re.compile(
     r"|^\s*(?:please\s+)?(?:(?:can|could|would) you\s+)?"
     r"(?:please\s+)?(?:(?:its|itself)\b|"
     r"(?:explain|summari[sz]e|read|describe|review|analyse|analyze|evaluate)"
-    r"\s+(?:it|its)\b|(?:what|which|how|where|why|when|who)\s+"
-    r"(?:(?:\w+\s+){0,3}it(?:\s+(?:about|published|written))?"
+    r"\s+(?:it|its)\b|(?:what|which|how|where|why|when|who)"
+    rf"(?:['\u2019]s)?\s+(?:(?:\w+\s+){{0,3}}it{_BEHIND_IT}"
     rf"\s*(?:[?.!,;:]|$)|{_BEFORE_ITS}its\b))",
     re.I,
 )
@@ -117,6 +124,17 @@ DOCUMENT_REFERENT: Final[re.Pattern[str]] = re.compile(
     r"\b(?:(?:this|that|the (?:same|previous))\s+(?:paper|article|study"
     r"|document|work|pdf|manuscript|publication|one)"
     r"|the\s+(?:paper|study|article))\b",
+    re.I,
+)
+# Less certain, but enough to speak of the document that the last answer was
+# about: "Who paid for the work?", "And the weak points?", "How many took part
+# in it?". In front of other words, "it" and "that" can stand for nothing ("How
+# long does it take to ...?"), and "this" for something else ("this project").
+GOES_ON: Final[re.Pattern[str]] = re.compile(
+    r"^\W*(?:and|but|how\s+about|what\s+about)\b"
+    r"|\bits\b|\b(?:it|that|this)(?=\s*(?:[?.!,;:]|$))"
+    r"|\b(?:the|this)\s+(?:article|authors?|document|manuscript|paper"
+    r"|publication|research(?:ers)?|study|work)\b",
     re.I,
 )
 # The same in a comparison: "Compare it with B".
