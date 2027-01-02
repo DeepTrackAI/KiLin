@@ -1,4 +1,4 @@
-"""Provide a reference list, a page, and the thresholds that read them.
+"""Provide reference lists, a page, and the thresholds that read them.
 
 The tests of printed lists, of lists without a heading and of PDF files
 share them.
@@ -25,6 +25,16 @@ LAYOUT = ReferenceLayout(
 
 
 PAPER_FIXTURES = Path(__file__).resolve().parents[3] / "fixtures" / "pdfs"
+
+
+# Twelve works as many journals print them, in the order of the alphabet.
+NAMES = ("Abel", "Brook", "Cole", "Dunn", "Ek", "Falk", "Gran", "Holm",
+         "Ivar", "Jung", "Kerr", "Lind")
+WORKS = tuple(
+    f"{name}, R. Kites of the north and their strings. J. Wind {number}, "
+    f"{number}0–{number}9 ({2010 + number})."
+    for number, name in enumerate(NAMES, start=1)
+)
 
 
 NUMBERED = """Introduction

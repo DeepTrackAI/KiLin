@@ -23,7 +23,9 @@ entries numbered 1, 2, 3, ... at line starts that read like references
 closing parenthesis, and in a text without any of these the other forms
 of numbers. Compact interior notes can be bounded by successive numbers
 but do not provide evidence by themselves. Explicit headings take
-precedence over a run in their own list. Index-derived list bounds
+precedence over a run in their own list. Other text can divide a list
+whose numbers go on behind it, such as the methods of a paper; then both
+parts are one list, and this text cites it. Index-derived list bounds
 isolate the corresponding citing passages. Alternate PDF representations
 must contain the same identifiable lists, or the same lines on each
 page; then these tell the citing passages from the list. Recorded native
@@ -120,8 +122,8 @@ from __future__ import annotations
 from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
-from itertools import accumulate
 from functools import lru_cache
+from itertools import accumulate, takewhile
 from pathlib import Path
 import re
 from typing import Final
@@ -200,7 +202,8 @@ _LABELLED: Final[re.Pattern[str]] = re.compile(
 _OTHERS_MAX: Final[float] = 0.25
 # Marks of references that a review includes or recommends: "*Smith, J.",
 # "•• 12. Smith, J.". Journals also print them on a line of their own.
-_MARKS: Final[str] = r"^\s*(?:[*∗⁎＊†‡•●○▪▫■□]+|-(?=\s))\s*"
+_MARK_SIGNS: Final[str] = "*∗⁎＊†‡•●○▪▫■□"
+_MARKS: Final[str] = rf"^\s*(?:[{_MARK_SIGNS}]+|-(?=\s))\s*"
 _MARK: Final[re.Pattern[str]] = re.compile(_MARKS)
 _MARK_BEFORE_NUMBER: Final[re.Pattern[str]] = re.compile(
     rf"{_MARKS}(?={_NUMBER_MARKER}(?:\s|$))"
@@ -275,6 +278,11 @@ _PAGE_LINE: Final[re.Pattern[str]] = re.compile(r"^\s*\d+\.\s*$")
 _SHORT_PMID: Final[re.Pattern[str]] = re.compile(r"PMID:\s*\d{1,6}\s*$")
 _DIGITS_LINE: Final[re.Pattern[str]] = re.compile(r"^\s*\d+\.?\s*$")
 _BARE_DIGITS: Final[re.Pattern[str]] = re.compile(r"^\s*\d+\s*$")
+# The year, the volume and the pages of an article on a line of their own:
+# "3356 (2017).", "1133–1142.", "S163–S172.".
+_NUMBERS_LINE: Final[re.Pattern[str]] = re.compile(
+    r"\s*(?:[\d\s().,;:–-]+|[A-Za-z]?\d[\w–-]*)[.)]\s*$"
+)
 # Accents printed apart from their letter, after it ("Fu¨ rth", "Rı´o",
 # "Carle´ n") or before it ("Bostr¨om", "Fern´andez"). "Alzheimer´s", "5´UTR"
 # and "`Omics" have none.
@@ -312,7 +320,7 @@ _CONTINUATION: Final[re.Pattern[str]] = re.compile(
 # A page of extracted PDF text can start after a form feed. In-text
 # citations at a line start ("[35,38] and its saturation") form no run.
 _NUMBERED_MARKER: Final[re.Pattern[str]] = re.compile(
-    rf"(?:^|(?<=\f))[ \t]*{_NUMBER_MARKER}"
+    rf"(?:^|(?<=\f))[ \t]*(?:[{_MARK_SIGNS}]+[ \t]*)?{_NUMBER_MARKER}"
     r"(?=[ \t]+\S|[ \t]*$)",
     re.M,
 )
@@ -321,6 +329,11 @@ _NUMBERED_MARKER: Final[re.Pattern[str]] = re.compile(
 _UNTITLED_ENTRIES_MIN: Final[int] = 5
 _UNTITLED_REFERENCE_SHARE: Final[float] = 0.6
 _UNTITLED_ENTRY_CHARACTERS: Final[int] = 600
+# Longest text between two references that does not divide their list, and most
+# references with such a text behind them or without a clear end, as a share of
+# those beyond the fewest of a list.
+_BETWEEN_CHARACTERS: Final[int] = 400
+_UNCLEAR_SHARE: Final[float] = 0.2
 _REFERENCE_MARK: Final[re.Pattern[str]] = re.compile(
     r"\((?:19|20)\d\d[a-z]?\)|\barXiv:|\bdoi\b|doi\.org/", re.I
 )
@@ -357,6 +370,9 @@ class _ListSpan:
         Its printed heading or a deterministic label for an untitled list.
     untitled: bool
         Whether the list was inferred from a numbered run.
+    number: int
+        The number of its first reference, if it was inferred. It is not 1
+        where a list goes on behind other text.
 
     """
 
@@ -365,6 +381,27 @@ class _ListSpan:
     stop: int
     heading: str
     untitled: bool = False
+    number: int = 1
+
+
+@dataclass(frozen=True, slots=True)
+class _Run:
+    """Numbered references that follow each other.
+
+    Attributes
+    ----------
+    start: int
+        Where the number of the first one stands.
+    stop: int
+        Where the last one ends.
+    number: int
+        The number of the first one.
+
+    """
+
+    start: int
+    stop: int
+    number: int
 
 
 def _untitled_name(number: int, count: int) -> str:
@@ -384,7 +421,7 @@ def _untitled_name(number: int, count: int) -> str:
 
     """
 
-    if count == 1:
+    if count <= 1:
         return _LISTS.UNTITLED
     return _LISTS.UNTITLED_NUMBER.format(number=number)
 
@@ -424,13 +461,14 @@ def _list_spans(
         ))
     if titled_only:
         return found
-    independent = [(first, stop) for first, stop in runs if not any(
-        span.start <= first < span.stop for span in found
+    independent = [run for run in runs if not any(
+        span.start <= run.start < span.stop for span in found
     )]
+    begins = [int(run.number == 1) for run in independent]
     found.extend(
-        _ListSpan(first, first, stop,
-                  _untitled_name(number, len(independent)), True)
-        for number, (first, stop) in enumerate(independent, start=1)
+        _ListSpan(run.start, run.start, run.stop,
+                  _untitled_name(place, sum(begins)), True, run.number)
+        for place, run in zip(accumulate(begins), independent)
     )
     return sorted(found, key=lambda span: span.start)
 
@@ -458,7 +496,7 @@ def _heading(line: str) -> str:
 
 
 def _headed_stop(
-    text: str, start: int, limit: int, runs: list[tuple[int, int]],
+    text: str, start: int, limit: int, runs: Sequence[_Run],
 ) -> int:
     """Bound a headed list by a heading, caption or confirmed restart.
 
@@ -470,7 +508,7 @@ def _headed_stop(
         Offset just after the heading.
     limit: int
         Next reference heading or end of the text.
-    runs: list[tuple[int, int]]
+    runs: Sequence[_Run]
         Independently recognized numbered lists with exact bounds.
 
     Returns
@@ -482,6 +520,9 @@ def _headed_stop(
 
     """
 
+    for run in runs:
+        if start <= run.start < limit and not text[start:run.start].strip():
+            return run.stop
     position = start
     for line in text[start:limit].splitlines(keepends=True):
         if _ends_list(line):
@@ -496,7 +537,7 @@ def _headed_stop(
             # A confirmed next bibliography, or the customary restart
             # after a complete numbered list (possibly a table).
             if last >= _UNTITLED_ENTRIES_MIN or any(
-                first == match.start() for first, _ in runs
+                run.start == match.start() for run in runs
             ):
                 stop = _entry_stop(text, last_offset, match.start())
                 return stop if stop is not None else match.start()
@@ -521,18 +562,20 @@ def _headed_stop(
     return limit
 
 
-def _numbered_runs(text: str) -> list[list[re.Match[str]]]:
-    """Collect candidate runs of roughly consecutive numbers from one.
+def _numbered_runs(text: str, begin: int = 1) -> list[list[re.Match[str]]]:
+    """Collect candidate runs of roughly consecutive numbers.
 
     Parameters
     ----------
     text: str
         Text that may contain numbered bibliography entries.
+    begin: int, optional
+        The number with which a run begins. Defaults to 1.
 
     Returns
     -------
     list[list[re.Match[str]]]
-        Numbered markers in order. A restart at one starts a new run;
+        Numbered markers in order. A restart at ``begin`` starts a new run;
         unrelated page numbers and wrapped locators are not new items.
 
     """
@@ -541,16 +584,16 @@ def _numbered_runs(text: str) -> list[list[re.Match[str]]]:
     last = 0
     for match in _NUMBERED_MARKER.finditer(text):
         number = int(match.group(1) or match.group(2))
-        if number == 1:
+        if number == begin:
             runs.append([match])
-            last = 1
+            last = begin
         elif runs and last < number <= last + _NUMBER_STEP_MAX:
             runs[-1].append(match)
             last = number
     return runs
 
 
-def _untitled_runs(text: str) -> list[tuple[int, int]]:
+def _untitled_runs(text: str) -> list[_Run]:
     """Recognize bounded, sequential reference runs without headings.
 
     Parameters
@@ -560,12 +603,12 @@ def _untitled_runs(text: str) -> list[tuple[int, int]]:
 
     Returns
     -------
-    list[tuple[int, int]]
-        First-entry and exclusive end offsets, never just the start of
-        the last entry. At least five numbered items, adequate reference
-        shape, and a recognizable last-entry end are required. Prose
-        between completed entries invalidates a run; a restart at 1
-        starts another candidate.
+    list[_Run]
+        Their bounds, up to the end of the last entry. At least five
+        numbered items, adequate reference shape, and a recognizable
+        last-entry end are required. A restart at 1 starts another
+        candidate. Where other text divides a run, its parts follow each
+        other (``_divided``), up to the first one that is no list.
 
     """
 
@@ -574,44 +617,161 @@ def _untitled_runs(text: str) -> list[tuple[int, int]]:
     for run_index, run in enumerate(runs):
         if len(run) < _UNTITLED_ENTRIES_MIN:
             continue
-        offsets = [match.start() for match in run]
         limit = (runs[run_index + 1][0].start()
                  if run_index + 1 < len(runs) else len(text))
-        ends = offsets[1:] + [limit]
-        like = 0
-        stop = None
-        continuous = True
-        for index, (begin, end) in enumerate(zip(offsets, ends)):
-            stop = _entry_stop(text, begin, end)
-            # A compact interior note can be bounded by its next printed
-            # number even without a conventional bibliographic ending.
-            # Do not extend an already completed strong entry into prose.
-            if 0 < index < len(offsets) - 1 and (
-                stop is None or not _reads_like_entry(text[begin:stop])
-            ):
-                stop = _bounded_item_stop(text, begin, end) or stop
-            if stop is None:
-                continuous = False
-                break
-            if _reads_like_entry(text[begin:stop]):
-                like += 1
-            elif index in (0, len(offsets) - 1):
-                continuous = False
-                break
-            if index < len(offsets) - 1 and any(
-                line.strip() and not _PAPERS.PAGE_NUMBER.match(line)
-                and not _FURNITURE.search(line)
-                for line in text[stop:end].splitlines()
-            ):
-                continuous = False
-                break
-        if (continuous and stop is not None
-                and like >= _UNTITLED_REFERENCE_SHARE * len(offsets)):
-            found.append((offsets[0], stop))
-    return found if len(found) <= _UNTITLED_LISTS_MAX else []
+        parts = list(takewhile(_is_list, _divided(text, run, limit)))
+        if parts and len(parts[0]) >= _UNTITLED_ENTRIES_MIN:
+            found.append([
+                _Run(part[0].start, part[-1].stop, part[0].number)
+                for part in parts])
+    return [run for parts in found for run in parts] if (
+        len(found) <= _UNTITLED_LISTS_MAX) else []
 
 
-def _other_runs(text: str) -> list[tuple[int, int]]:
+@dataclass(frozen=True, slots=True)
+class _Item:
+    """One numbered item of a text, which can be a reference.
+
+    Attributes
+    ----------
+    number: int
+        Its number.
+    start: int
+        Where the number stands.
+    stop: int | None
+        Where the item ends, or None when that is not clear.
+    like: bool
+        Whether it reads like a reference.
+    clear: bool
+        Whether it ends, and the next item follows on it.
+
+    """
+
+    number: int
+    start: int
+    stop: int | None
+    like: bool
+    clear: bool
+
+
+def _divided(
+    text: str, run: Sequence[re.Match[str]], limit: int,
+) -> list[list[_Item]]:
+    """Return the items of a run, divided where other text stands between.
+
+    In two columns, the last lines of a paper can stand above the second half
+    of its list. Other journals print the methods in front of the references
+    that only these cite.
+
+    Parameters
+    ----------
+    text: str
+        A paper's text.
+    run: Sequence[re.Match[str]]
+        Numbers that follow each other (``_numbered_runs``).
+    limit: int
+        Where the next run begins, or the end of the text.
+
+    Returns
+    -------
+    list[list[_Item]]
+        The parts of the run. A short text between two items, such as the head
+        of a page or a comment on a reference, divides nothing. Empty when
+        the first item is no reference, and when other references stand
+        between or behind them: then the columns are mixed, or the numbers
+        are printed apart from the references.
+
+    """
+
+    parts: list[list[_Item]] = [[]]
+    for index, match in enumerate(run):
+        last = index == len(run) - 1
+        end = limit if last else run[index + 1].start()
+        stop = _item_stop(text, match.start(), end, 0 < index and not last)
+        like = stop is not None and _reads_like_entry(
+            text[match.start():stop])
+        rest = "" if stop is None else text[stop:end]
+        if not (index or like) or any(
+            # No reference goes on behind this many characters.
+            (behind := _entry_stop(
+                rest, begin, begin + _UNTITLED_ENTRY_CHARACTERS + 1,
+            )) is not None and _reads_like_entry(rest[begin:behind])
+            for begin in (0, *(number.start() for number in
+                               _NUMBERED_MARKER.finditer(rest)))
+        ):
+            return []
+        between = [] if last else [
+            line for line in rest.splitlines()
+            if line.strip() and not _PAPERS.PAGE_NUMBER.match(line)
+            and not _FURNITURE.search(line) and not _MARK.fullmatch(line)
+        ]
+        parts[-1].append(_Item(
+            int(match.group(1) or match.group(2)), match.start(), stop, like,
+            stop is not None and not between,
+        ))
+        if len(" ".join(between)) > _BETWEEN_CHARACTERS or any(
+                map(_ends_list, between)):
+            parts.append([])
+    return parts
+
+
+def _is_list(items: Sequence[_Item]) -> bool:
+    """Return whether numbered items are references.
+
+    Parameters
+    ----------
+    items: Sequence[_Item]
+        The items of one part of a run.
+
+    Returns
+    -------
+    bool
+        Whether the first, the last and most others read like references, and
+        most end where the next one begins. Where a list goes on, its first
+        item can also be a note.
+
+    """
+
+    unclear = sum(not item.clear for item in items[:-1])
+    return (
+        (items[0].like or items[0].number > 1) and items[-1].like
+        and sum(item.like for item in items)
+        >= _UNTITLED_REFERENCE_SHARE * len(items)
+        and unclear <= _UNCLEAR_SHARE * max(
+            0, len(items) - _UNTITLED_ENTRIES_MIN)
+    )
+
+
+def _item_stop(text: str, start: int, end: int, inside: bool) -> int | None:
+    """Return where a numbered item ends.
+
+    Parameters
+    ----------
+    text: str
+        A paper's text.
+    start: int
+        Where its number stands.
+    end: int
+        Where the next number stands, or the end of the text.
+    inside: bool
+        Whether items stand in front of and behind it. Then a short note
+        without the end of a reference goes as far as the next number.
+
+    Returns
+    -------
+    int | None
+        Its end, or None when that is not clear.
+
+    """
+
+    stop = _entry_stop(text, start, end)
+    # Do not extend an already completed strong entry into prose.
+    if inside and (stop is None or not _reads_like_entry(text[start:stop])):
+        return _bounded_item_stop(text, start, end) or stop
+    return stop
+
+
+def _other_runs(text: str) -> list[_Run]:
     """Recognize such runs by the numbers that other journals print.
 
     The endnotes of a Word file have raised numbers in a PDF, without a space
@@ -624,8 +784,8 @@ def _other_runs(text: str) -> list[tuple[int, int]]:
 
     Returns
     -------
-    list[tuple[int, int]]
-        Offsets as of ``_untitled_runs``, by the same rules.
+    list[_Run]
+        As of ``_untitled_runs``, by the same rules.
 
     """
 
@@ -638,7 +798,8 @@ def _other_runs(text: str) -> list[tuple[int, int]]:
         offsets = dict(zip(accumulate(map(len, usual), initial=0),
                            accumulate(map(len, lines), initial=0)))
         if runs := _untitled_runs("".join(usual)):
-            return [(offsets[first], offsets[stop]) for first, stop in runs]
+            return [replace(run, start=offsets[run.start],
+                            stop=offsets[run.stop]) for run in runs]
     return []
 
 
@@ -716,7 +877,9 @@ def _entry_stop(text: str, offset: int, limit: int) -> int | None:
                 r"^\S+(?:\s+PMID:\s*\d+)?$", stripped, re.I,
             ))
         ))
-        continuation = broken or bool(_CONTINUATION.match(stripped))
+        numbers = bool(_NUMBERS_LINE.match(stripped))
+        continuation = numbers or broken or bool(
+            _CONTINUATION.match(stripped))
         if not broken and (_PAPERS.PAGE_NUMBER.match(line)
                            or _FURNITURE.search(line)):
             position += len(line)
@@ -739,7 +902,8 @@ def _entry_stop(text: str, offset: int, limit: int) -> int | None:
         complete = not date_only and bool(
             _ENTRY_END.search(previous) or identifier_end
         )
-        if complete and not _OPEN_RANGE.search(previous):
+        if (complete or numbers and stop is not None) and (
+                not _OPEN_RANGE.search(previous)):
             stop = position
         elif continuation:
             stop = None
@@ -1066,13 +1230,44 @@ def reference_lists(
             chunk.pdf_extraction is not None for chunk in passages):
         columns = _by_columns(passages, furniture, file, cached_pdf)
         better = _lists_in(columns, passages, layout, accept_short)
-        if _worth(better) > _worth(found):
+        if _worth(_together(better)) > _worth(_together(found)):
             spans = _list_spans(columns)
-            return [replace(item, body=_body_by_lines(
+            return _together([replace(item, body=_body_by_lines(
                 passages, parts, columns, spans, item.index,
-            )) for item in better]
-    return [replace(item, body=_body_for_span(
-        passages, parts, indexed_spans, item.index)) for item in found]
+            )) for item in better])
+    return _together([replace(item, body=_body_for_span(
+        passages, parts, indexed_spans, item.index)) for item in found])
+
+
+def _together(lists: Sequence[ReferenceList]) -> list[ReferenceList]:
+    """Return lists, with those that go on with the numbers of one in it.
+
+    Parameters
+    ----------
+    lists: Sequence[ReferenceList]
+        The lists of a paper, in order.
+
+    Returns
+    -------
+    list[ReferenceList]
+        One list for "1–56" before the methods of a paper and "57–74" behind
+        them, with the heading of the first and the text that cites both.
+
+    """
+
+    whole: list[ReferenceList] = []
+    for item in lists:
+        first, before = item.entries[0], whole[-1] if whole else None
+        if before and first.printed and (
+                0 < first.number - before.entries[-1].number
+                <= _NUMBER_STEP_MAX):
+            whole[-1] = replace(
+                before, entries=(*before.entries, *item.entries),
+                body=(*before.body, *item.body),
+                left_out=(*before.left_out, *item.left_out))
+        else:
+            whole.append(item)
+    return whole
 
 
 def _lists_in(
@@ -1169,11 +1364,14 @@ def _body_by_lines(
     tuple[Chunk, ...]
         The passages with the lines between the list before and this one.
         Empty lines stand for all others, so each line keeps its number.
+        None when these lines seem to have another list (``_body_for_span``).
 
     """
 
     begin = spans[which - 1].stop if which else 0
     end = spans[which].start
+    if _contains_uncertain_list(columns[begin:end]):
+        return ()
     numbers = sorted({chunk.pdf_extraction.page for chunk in passages
                       if chunk.pdf_extraction is not None})
     others, position = {}, 0
@@ -1343,7 +1541,7 @@ def _paged(passages: Sequence[Chunk]) -> bool:
 
 
 def _inferred_lines(
-    text: str, repeats: Counter[str], layout: ReferenceLayout,
+    text: str, number: int, repeats: Counter[str], layout: ReferenceLayout,
 ) -> list[str]:
     """Put each bounded inferred item on one numbered line.
 
@@ -1351,6 +1549,8 @@ def _inferred_lines(
     ----------
     text: str
         Text within one inferred bibliography, possibly length-limited.
+    number: int
+        The number of its first item.
     repeats: collections.Counter[str]
         Repetition counts from the selected document representation.
     layout: ReferenceLayout
@@ -1366,7 +1566,7 @@ def _inferred_lines(
 
     """
 
-    runs = _numbered_runs(text)
+    runs = _numbered_runs(text, number)
     if not runs:
         return []
     run = runs[0]
@@ -1432,8 +1632,8 @@ def _parse_entries(
         if 0 < len(line.split()) <= layout.running_line_words
     )
     if span.untitled:
-        raw = "\n".join(_usual_numbers(raw.splitlines()))
-        lines = _inferred_lines(raw, repeats, layout)
+        raw = "\n".join(_usual_numbers(raw.splitlines(), span.number))
+        lines = _inferred_lines(raw, span.number, repeats, layout)
     else:
         lines = [
             line for line in raw.splitlines() if (line.strip() or not paged)
@@ -2077,13 +2277,15 @@ def _labels(lines: Sequence[str]) -> tuple[list[str], dict[int, str]]:
     return changed, labels
 
 
-def _usual_numbers(lines: list[str]) -> list[str]:
+def _usual_numbers(lines: list[str], begin: int = 1) -> list[str]:
     """Return the lines of a list with the numbers of its entries as "1. ".
 
     Parameters
     ----------
     lines: list[str]
         The list's lines below its heading.
+    begin: int, optional
+        The number of its first entry. Defaults to 1.
 
     Returns
     -------
@@ -2105,7 +2307,7 @@ def _usual_numbers(lines: list[str]) -> list[str]:
             int(match[1]) if (match := pattern.match(line)) else 0
             for line in lines
         ]
-        changed, last = list(lines), 0
+        changed, last = list(lines), begin - 1
         for index, number in enumerate(numbers):
             # The number of a page also stands in front of its entry.
             alone = lines[index].strip().isdigit()
@@ -2116,9 +2318,9 @@ def _usual_numbers(lines: list[str]) -> list[str]:
                 rest = pattern.sub("", lines[index], count=1)
                 changed[index] = f"{number}. {rest}"
                 last = number
-            if not last and lines[index] == first:
+            if last < begin and lines[index] == first:
                 break  # The list does not begin with such a number.
-        if last > 1:
+        if last > begin:
             return changed
     return lines
 

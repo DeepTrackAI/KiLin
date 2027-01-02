@@ -26,20 +26,19 @@ from kilin.tools._shared.references import (
     reference_lists,
 )
 from tests.kilin.tools._shared._pdf_support import pdf_chunk
-from tests.kilin.tools._shared._references_support import LAYOUT
+from tests.kilin.tools._shared._references_support import (
+    LAYOUT,
+    NAMES,
+    WORKS as ALL_WORKS,
+)
 
 
-NAMES = ("Abel", "Brook", "Cole", "Dunn", "Ek", "Falk", "Gran", "Holm")
-WORKS = [
-    f"{name}, R. Kites of the north and their strings. J. Wind {index}, "
-    f"{index}0–{index}9 ({2010 + index})."
-    for index, name in enumerate(NAMES, start=1)
-]
+WORKS = list(ALL_WORKS[:8])
 NUMBERED = [f"{index}. {work}" for index, work in enumerate(WORKS, start=1)]
 DATED = [
     f"{name}, R. ({2010 + index}). Kites of the north and their strings. J. "
     f"Wind, {index}, {index}0–{index}9."
-    for index, name in enumerate(NAMES, start=1)
+    for index, name in enumerate(NAMES[:8], start=1)
 ]
 TEXT = ["Kites fly well [1,2].", "Their strings are", "long in spring [3–8]."]
 
@@ -197,6 +196,32 @@ class TestMixedColumns(unittest.TestCase):
         found = _read([(mixed, other)])
         self.assertNotIn("tails", "".join(
             entry.text for item in found for entry in item.entries))
+
+    def test_text_above_the_second_half_of_a_list(self) -> None:
+        # The columns end at the same height, so the last lines of the text
+        # stand above the references 5–8.
+        above = ["All kites are counted in the office [5].", *(
+            f"The wind of day {day} was weak, and the sand of the northern "
+            "beach was dry." for day in range(1, 8))]
+        for heading in (["References"], []):
+            left = [*TEXT, *heading, *NUMBERED[:5]]
+            right = [*above, *NUMBERED[5:]]
+            with self.subTest(heading=heading):
+                (found,) = _read([(_mixed(left, right), [*left, *right])])
+                self.assertEqual(
+                    [entry.text for entry in found.entries], WORKS)
+                self.assertCountEqual(
+                    [line for passage in found.body
+                     for line in passage.text.split("\n") if line],
+                    [*TEXT, *above])
+
+    def test_lines_of_an_uncertain_list_cite_nothing(self) -> None:
+        # Three references are too few for a list of their own.
+        left = [*NUMBERED[:3], *TEXT, "References", *NUMBERED[:3]]
+        (found,) = _read([(
+            _mixed(left, NUMBERED[3:]), [*left, *NUMBERED[3:]])])
+        self.assertEqual([entry.text for entry in found.entries], WORKS)
+        self.assertEqual(found.body, ())
 
     def test_two_lists(self) -> None:
         left = [*TEXT, "References", *NUMBERED[:3]]

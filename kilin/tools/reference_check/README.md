@@ -76,12 +76,17 @@ their own limits. They copy the entries of the paper and invent nothing.
   numbered from 1. The one that the question names is checked; otherwise the
   user chooses. Where nobody can be asked, it is the first one, and the answer
   says so. Citations are looked for in the text that belongs to the chosen
-  list.
+  list. A list that goes on with the numbers of the one before is a part of it:
+  some journals print the references 1–56, then the methods, and then those
+  that only the methods cite, 57–74. The text in between cites the list, too.
 - **No heading.** A list without one needs at least five entries in order,
   numbered with brackets, a full stop or a closing parenthesis, with authors
   and dates, a place in a journal or a strong identifier, and a recognizable
   end. Dates in a chronology or instructions that mention an identifier are not
-  enough. A heading in the same list counts more than such a run of numbers.
+  enough. Other text can divide the list, for instance the last lines of the
+  paper, above the second column. A short text in between, such as the head of a
+  page or a comment on a reference, does not matter if few references have one.
+  A heading in the same list counts more than such a run of numbers.
   The other forms of numbers count in a text that has neither: raised ones, for
   instance, which Word puts in front of endnotes when it saves a PDF.
 - **What belongs to an entry.** Its DOI or PMID on the next line does; text and
