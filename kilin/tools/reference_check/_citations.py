@@ -10,6 +10,8 @@ list) and maps each to reference numbers. These styles are supported:
    Parentheses (``(3)``, ``(15,30–32)``, Cell Press and PNAS) are used
    the same way when a paper has more of them than brackets; a number
    shortly after an equation sign is an equation number, not a citation.
+   Labels for numbers (``[Ash70, LDS+02]``, mathematics) are changed into
+   the numbers of their references first (``labels_as_numbers``).
 2. **Superscripts** (Nature, Science, many medical journals): extracted
    text glues them to the word (``polygenic15``) or to a number
    (``BRAPH 2.087`` for 2.0 and 87, ``Braph288`` for 2 and 88), or leaves
@@ -74,6 +76,10 @@ Module Structure
 
     The reference numbers of one marker ("2, 5–7" is 2, 5, 6, 7).
 
+- ``labels_as_numbers``
+
+    Put the numbers of references in the place of their labels.
+
 - ``Citation``, ``CitationScan`` and ``find_citations``
 
     Find every citation in a paper's body.
@@ -95,7 +101,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 import re
 import statistics
@@ -104,6 +110,7 @@ from typing import Final
 from kilin.chunking import Chunk
 from kilin.sources._extraction import _readable_signs
 from kilin.tools._shared.author_year import entry_keys, find_markers, resolve
+from kilin.tools._shared.references import LABEL
 from kilin.tools._shared.sentences import Sentence, split_sentences
 from .languages import DOCUMENTS as _PAPER
 
@@ -121,6 +128,7 @@ __all__ = [
     "Superscripts",
     "cited_numbers",
     "find_citations",
+    "labels_as_numbers",
     "superscript_runs",
 ]
 
@@ -133,6 +141,9 @@ STYLE_NONE: Final[str] = "none"
 
 # A list of numbers and ranges: "3", "3,4", "1–4", "2, 5–7".
 _NUMBERS: Final[str] = r"\d{1,3}(?:\s*[,–-]\s*\d{1,3})*"
+# What stands in square brackets, and a label such as "Ash70" there.
+_IN_BRACKETS: Final[re.Pattern[str]] = re.compile(r"\[[^\[\]]+\]")
+_LABEL: Final[re.Pattern[str]] = re.compile(rf"\b{LABEL}(?!\w)")
 # A bracketed citation: "[3]", "[1–4]", "[2, 5–7]".
 _BRACKET: Final[re.Pattern[str]] = re.compile(rf"\[(?P<n>{_NUMBERS})\]")
 # A parenthesized citation (Cell Press, PNAS): "(3)", "(6,7)", "(15,30–32)".
@@ -478,6 +489,52 @@ def superscript_runs(
                     run = ""
 
     return {digits: tuple(found) for digits, found in runs.items()}
+
+
+def labels_as_numbers(
+    passages: Sequence[Chunk], labels: Mapping[str, int],
+) -> tuple[Chunk, ...]:
+    """Return a paper's body with numbers for the labels of its references.
+
+    Parameters
+    ----------
+    passages: Sequence[Chunk]
+        The paper's body.
+    labels: Mapping[str, int]
+        The number of each reference with a label.
+
+    Returns
+    -------
+    tuple[Chunk, ...]
+        The passages, with "[1, 4]" for "[Ash70; LDS+02]". A label that no
+        reference has, or that stands outside brackets, is kept.
+
+    """
+
+    def numbered(brackets: re.Match[str]) -> str:
+        """Return a pair of brackets with its labels as numbers.
+
+        Parameters
+        ----------
+        brackets: re.Match[str]
+            The brackets and what stands in them.
+
+        Returns
+        -------
+        str
+            With commas between the numbers; as printed without a label.
+
+        """
+
+        text = _LABEL.sub(
+            lambda label: str(
+                labels.get("".join(label[0].split()), label[0])),
+            brackets[0])
+        return text if text == brackets[0] else text.replace(";", ",")
+
+    return tuple(
+        replace(passage, text=_IN_BRACKETS.sub(numbered, passage.text))
+        for passage in passages)
 
 
 def find_citations(

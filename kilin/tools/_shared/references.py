@@ -42,13 +42,14 @@ Key Features
 
 - **Layout-aware splitting**
 
-    Numbered lists split at their numbers. Lists without numbers split at
-    their authors, also when those go on in the next lines; the style and the
-    order of the whole list tell them from names in a title. Other lists
-    split after a line that ends an entry. In files without pages, such as
-    Word files, most paragraphs are an entry; those that do not look like
-    one are returned apart from them, and so is a note below the heading.
-    Marks in front of entries ("*Smith, J.") are dropped.
+    Numbered lists split at their numbers, and lists with labels
+    ("[LDS+02]") at these. Lists without numbers split at their authors,
+    also when those go on in the next lines; the style and the order of the
+    whole list tell them from names in a title. Other lists split after a
+    line that ends an entry. In files without pages, such as Word files,
+    most paragraphs are an entry; those that do not look like one are
+    returned apart from them, and so is a note below the heading. Marks in
+    front of entries ("*Smith, J.") are dropped.
 
 - **Page furniture removed**
 
@@ -132,6 +133,7 @@ from kilin.tools._shared.author_year import (
 )
 
 __all__ = [
+    "LABEL",
     "ReferenceEntry",
     "ReferenceLayout",
     "ReferenceList",
@@ -164,6 +166,25 @@ _OTHER_NUMBERS: Final[tuple[re.Pattern[str], ...]] = (
 )
 # The mark of an item in a list that Word or Markdown numbers itself.
 _ITEM_MARK: Final[re.Pattern[str]] = re.compile(r"\s*[-*•]\s")
+# A label of authors and year, which mathematics prints for a number: "Ash70",
+# "LDS+02", "vdB15b", and "Ash" or "LDS+" without the year. Also the number of
+# a supplement, "S1".
+LABEL: Final[str] = (
+    r"(?:[^\W\d_](?:[^\W\d_]|[’'-]){0,14}(?:\s?[+*]\s?)?\d{1,4}[a-z]?"
+    r"|[A-Z][^\W\d_]{0,3}\+?)"
+)
+# Fewest labels of a list in which fewer than two of them have digits.
+_LABELS_MIN: Final[int] = 5
+# The year at the end of a label that has the authors as they are cited:
+# "Ashkin et al., 1986", "Ashkin and Dziedzic1987", "Ashkin(1970)".
+_LABEL_YEAR: Final[str] = (
+    rf"[\s,]*\(?(?P<year>(?:19|20)\d\d[a-z]?|{_PAPERS.UNDATED})\)?"
+)
+# A label in front of a reference.
+_LABELLED: Final[re.Pattern[str]] = re.compile(
+    rf"\s*\[(?P<label>(?P<short>{LABEL})"
+    rf"|[^\W\d_][^\[\]\d]{{1,80}}?{_LABEL_YEAR})\]\s+(?=\S)"
+)
 # Most lines without the mark that can begin with authors behind the end of a
 # sentence, as a share of the items.
 _OTHERS_MAX: Final[float] = 0.25
@@ -861,15 +882,19 @@ class ReferenceEntry:
         The entry's reference number: as printed, or (when ``printed`` is
         False) the number after the previous entry's.
     text: str
-        The entry as printed, without its number.
+        The entry as printed, without its number or label.
     printed: bool
         Whether the paper prints the number with this entry.
+    label: str, optional
+        What the paper prints in place of a number: "Ash70", or "Ashkin et
+        al., 1986". Defaults to "".
 
     """
 
     number: int
     text: str
     printed: bool
+    label: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -1258,7 +1283,8 @@ def _parse_entries(
     ]
     lines = lines[start:]
 
-    items = _items(lines)
+    labelled, labels = _labels(lines)
+    items = labelled or _items(lines)
     lines = items or _usual_numbers(lines)
     numbered = sum(bool(_ENTRY_START.match(line)) for line in lines)
     lone_numbers = sum(bool(_LONE_NUMBER.match(line)) for line in lines)
@@ -1388,14 +1414,15 @@ def _parse_entries(
             continue
         number = item[0] if item[0] is not None else numbers.get(index)
         previous = number if number is not None else previous + 1
-        cleaned.append(ReferenceEntry(previous, item[1], number is not None))
+        cleaned.append(ReferenceEntry(
+            previous, item[1], number is not None, labels.get(previous, "")))
 
     printed = sum(entry.printed for entry in cleaned)
     if items or printed < _PRINTED_SHARE_MIN * len(cleaned):
         # The places of items, or a few stray numbers in an unnumbered list:
         # number it in order.
         cleaned = [
-            ReferenceEntry(position, entry.text, False)
+            replace(entry, number=position, printed=False)
             for position, entry in enumerate(cleaned, start=1)
         ]
     texts = with_authors([entry.text for entry in cleaned])
@@ -1769,7 +1796,7 @@ def _first_reference(lines: Sequence[str]) -> int:
     for index, line in enumerate(lines):
         begin = _MARK.sub("", line)
         if read_head(begin) or any(pattern.match(begin) for pattern in (
-                _ENTRY_START, _LONE_NUMBER, _MARKDOWN_HEADING,
+                _ENTRY_START, _LONE_NUMBER, _MARKDOWN_HEADING, _LABELLED,
                 *_OTHER_NUMBERS)):
             return index
         if _has_date(begin):
@@ -1838,6 +1865,44 @@ def _items(lines: Sequence[str]) -> list[str]:
             line = f"{number}. {line[len(mark[0]):]}"
         changed.append(line)
     return changed
+
+
+def _labels(lines: Sequence[str]) -> tuple[list[str], dict[int, str]]:
+    """Return the lines of a list with numbers for labels, and the labels.
+
+    Parameters
+    ----------
+    lines: Sequence[str]
+        The list's lines below its heading.
+
+    Returns
+    -------
+    tuple[list[str], dict[int, str]]
+        "1. A. Ashkin" for "[Ash70] A. Ashkin" and so on, and "Ash70" for 1,
+        or "Ashkin et al., 1986" where the labels have whole names. Both
+        empty when the list does not begin with a label, or has too few:
+        two with digits are enough, otherwise ``_LABELS_MIN``.
+
+    """
+
+    found = [_LABELLED.match(line) for line in lines]
+    printed = [match["label"] for match in found if match]
+    dated = sum(any(map(str.isdigit, label)) for label in printed)
+    if not _LABELLED.match(_first_line(lines)) or (
+            dated < 2 and len(printed) < _LABELS_MIN):
+        return [], {}
+    short = all(match["short"] for match in found if match)
+    labels: dict[int, str] = {}
+    changed = []
+    for line, match in zip(lines, found):
+        if match:
+            number = len(labels) + 1
+            words = match["label"].split()
+            labels[number] = "".join(words) if short else re.sub(
+                rf"{_LABEL_YEAR}$", r", \g<year>", " ".join(words))
+            line = f"{number}. {line[match.end():]}"
+        changed.append(line)
+    return changed, labels
 
 
 def _usual_numbers(lines: list[str]) -> list[str]:

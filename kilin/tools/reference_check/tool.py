@@ -196,6 +196,7 @@ from ._citations import (
     Citation,
     CitationScan,
     find_citations,
+    labels_as_numbers,
     superscript_runs,
 )
 from ._latex import latex_references
@@ -684,6 +685,8 @@ def check_references(
                selected_list.entries if selected_list is not None else ())
     body = (latex.body if latex is not None else
             selected_list.body if selected_list is not None else ())
+    labels = {entry.label: entry.number for entry in entries if entry.label}
+    body = labels_as_numbers(body, labels)
     matches = settle_duplicates(
         [
             match_reference(
@@ -704,7 +707,7 @@ def check_references(
     superscripts = (
         superscript_runs(file, _config.CITATION_RULES)
         if file is not None and paper.suffix.lower() == ".pdf"
-        and not recognized and body
+        and not recognized and body and not labels
         else None
     )
     scan = find_citations(
@@ -714,7 +717,7 @@ def check_references(
         _config.CITATION_RULES,
         # An unnumbered list may be cited by author and year.
         entries=(
-            tuple((entry.number, entry.text) for entry in entries)
+            tuple((entry.number, _labelled(entry)) for entry in entries)
             if latex is None and not any(entry.printed for entry in entries)
             else ()
         ),
@@ -2110,6 +2113,24 @@ def _listed(
     return lines
 
 
+def _labelled(entry: ReferenceEntry) -> str:
+    """Return a reference behind its label, if the paper prints one.
+
+    Parameters
+    ----------
+    entry: ReferenceEntry
+        The reference.
+
+    Returns
+    -------
+    str
+        "[Ash70] A. Ashkin. …", or the text alone.
+
+    """
+
+    return f"[{entry.label}] {entry.text}" if entry.label else entry.text
+
+
 def _printed(entry: ReferenceEntry) -> str:
     """Return a reference as the answer and the report show it.
 
@@ -2122,13 +2143,14 @@ def _printed(entry: ReferenceEntry) -> str:
     Returns
     -------
     str
-        The text, without the full stop behind a title that ends with "?",
-        "!" or a full stop of its own, and without numbers that can be read
-        as links to evidence (``_escape``).
+        The text, behind its label if it has one, without the full stop
+        behind a title that ends with "?", "!" or a full stop of its own,
+        and without numbers that can be read as links to evidence
+        (``_escape``).
 
     """
 
-    return _escape(_SECOND_STOP.sub(r"\1", entry.text))
+    return _escape(_SECOND_STOP.sub(r"\1", _labelled(entry)))
 
 
 def _problems(report: ReferenceReport) -> list[str]:

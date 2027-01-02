@@ -26,6 +26,7 @@ from kilin.tools.reference_check._citations import (
     CitationRules,
     cited_numbers,
     find_citations,
+    labels_as_numbers,
     superscript_runs,
 )
 from tests.kilin.sources._pdf_support import Font, Page, make_pdf
@@ -55,6 +56,30 @@ class TestCitedNumbers(unittest.TestCase):
         for marker in ("0", "7–3", "1–90", "1–2–3"):
             with self.subTest(marker=marker):
                 self.assertIsNone(cited_numbers(marker, 50))
+
+
+class TestLabels(unittest.TestCase):
+    """A label in brackets means the number of its reference."""
+
+    def test_labels_in_brackets_become_numbers(self) -> None:
+        labels = {"Abe19": 1, "BC16": 2, "DEF+18b": 3, "S1": 4, "S3": 6,
+                  "Gra": 7}
+        for text, expected in (
+            ("Kites fly [Abe19].", "Kites fly [1]."),
+            ("Kites fly [Abe19, BC16], and far.", "Kites fly [1, 2], and "
+             "far."),
+            ("Kites fly [BC16;\nDEF + 18b].", "Kites fly [2,\n3]."),
+            ("By [Abe19, Theorem 3], kites fly.",
+             "By [1, Theorem 3], kites fly."),
+            ("Kites fly [S1–S3, Gra].", "Kites fly [4–6, 7]."),
+            ("Neither Abe19 nor [Xyz99], [Abe190], [a; b] and [Kite].", None),
+            ("Nor [2Abe19] and [Abe19_2].", None),
+        ):
+            with self.subTest(text=text):
+                (changed,) = labels_as_numbers((chunk("a", text),), labels)
+                self.assertEqual(
+                    changed, chunk("a", text if expected is None
+                                   else expected))
 
 
 class TestBrackets(unittest.TestCase):

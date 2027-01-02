@@ -197,7 +197,7 @@ _BRACKETS: Final[tuple[re.Pattern[str], ...]] = (
     re.compile(r"\[(?P<inner>[^\[\]]{4,400})\]"),
 )
 _NARRATIVE: Final[re.Pattern[str]] = re.compile(
-    rf"(?<![\w(])(?P<authors>{_authors(_NAME_ONE)})(?:['’]s)?\s+"
+    rf"(?<![\w(])(?P<authors>{_authors(_NAME_ONE)})(?:['’]s)?\s*"
     rf"[(\[](?P<years>{_YEARS})(?:{_LOCATOR})?[)\]]"
 )
 _NAME_SPLIT: Final[re.Pattern[str]] = re.compile(
@@ -305,6 +305,8 @@ _SMALL_WORD: Final[re.Pattern[str]] = re.compile(
 _BEFORE_STOP: Final[re.Pattern[str]] = re.compile(
     rf"(?={_UPPER})[^.,:;()\d]{{2,100}}(?=[.,:;(]|$)"
 )
+# What a list can print in front of an entry: "[Smith et al., 2020]".
+_ENTRY_LABEL: Final[re.Pattern[str]] = re.compile(r"\[[^\[\]]+\]")
 # The date behind the authors, or behind "(Eds.)": "(2020, May)", "2020a.".
 _DATE: Final[re.Pattern[str]] = re.compile(
     rf"(?:[.,]?\s*\(?(?i:{_WORDS.EDITORS})\b\.?\)?)?[.,:]?\s*"
@@ -1010,7 +1012,8 @@ def entry_key(number: int, entry: str, form: str = "") -> EntryKey | None:
     number: int
         The entry's number.
     entry: str
-        The entry as printed.
+        The entry as printed, also with its label in front: "[Smith et al.,
+        2020] Jo Smith, …".
     form: str, optional
         The form of the authors in the rest of the list (``read_head``).
         Defaults to none.
@@ -1023,10 +1026,16 @@ def entry_key(number: int, entry: str, form: str = "") -> EntryKey | None:
         year and printed suffix; an organization's complete normalized name
         ("The pandas development team. 2020."). The year is the one behind
         the authors, otherwise the last one of the entry. None without a
-        year or a first author.
+        year or a first author. A label says itself how the entry is cited.
 
     """
 
+    if label := _ENTRY_LABEL.match(entry):
+        if markers := find_markers(label[0]):
+            work = markers[0].works[0]
+            return EntryKey(number, work.first, work.second, work.authors,
+                            work.year, work.suffix)
+        entry = entry[label.end():].lstrip()
     head = read_head(entry, form)
     if head is None:
         name = entry.split(",", 1)[0].split("(", 1)[0].strip()

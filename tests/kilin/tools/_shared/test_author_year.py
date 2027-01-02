@@ -110,6 +110,8 @@ class TestMarkers(unittest.TestCase):
              [("smith", "", 3, "2020", "")]),
             ("Smith’s (2020) model", "Smith’s (2020)",
              [("smith", "", 1, "2020", "")]),
+            ("Smith et al.(2020) showed", "Smith et al.(2020)",
+             [("smith", "", 3, "2020", "")]),
         ):
             with self.subTest(text=text):
                 markers = find_markers(text)
@@ -492,6 +494,22 @@ class TestEntries(unittest.TestCase):
                 )
                 self.assertEqual(found.number, 7)
         self.assertIsNone(entry_key(1, "Smith, J. Title without a year."))
+
+    def test_label_in_front_of_an_entry(self) -> None:
+        for label, cited in (
+            ("Abel, 2019", ("abel", "", 1, "2019", "")),
+            ("Abel and Brook, 2019b", ("abel", "brook", 2, "2019", "b")),
+            ("Abel et al., 2018", ("abel", "", 3, "2018", "")),
+            ("KO, 2018", ("ko", "", 1, "2018", "")),
+            # None that is cited by: the entry counts.
+            ("in Danish", ("cole", "dunn", 2, "2017", "")),
+        ):
+            with self.subTest(label=label):
+                key = entry_key(
+                    3, f"[{label}] Cole, S. and Dunn, I. (2017). Kites.")
+                self.assertEqual(
+                    (key.number, key.first, key.second, key.authors, key.year,
+                     key.suffix), (3, *cited))
 
     def test_year_behind_the_title(self) -> None:
         """The last year counts that is no other date and no number.

@@ -15,6 +15,9 @@ from pathlib import Path
 import unittest
 from unittest.mock import Mock
 
+from kilin.tools.reference_check.tool import check_references
+from tests.kilin.sources._pdf_support import Page, make_pdf
+from tests.kilin.tools._shared._references_support import pdf_page
 from tests.kilin.tools._shared._support import chunk
 from tests.kilin.tools.reference_check._support import (
     PAPER,
@@ -194,6 +197,66 @@ class TestReferenceLists(ReferenceCheckFixture):
                 self.assertIn(f"*{words}*", result.answer)
                 report = self.root / result.summary["report"]
                 self.assertIn(words, report.read_text(encoding="utf-8"))
+
+    def test_labels_in_place_of_numbers(self) -> None:
+        text = PAPER
+        for number, label in enumerate(
+                ("Spo05", "MKP+17", "CMV25", "LBH15", "Nev20"), start=1):
+            text = text.replace(f"\n{number}. ", f"\n[{label}] ")
+            text = text.replace(f"[{number}", f"[{label}").replace(
+                f", {number}]", f", {label}]")
+        self.chunks[0] = chunk("p1", text, path="paper.md")
+        result, _ = self._run((Path("paper.md"), "named"), verify=False,
+                              max_listed=5)
+        self.assertEqual(result.summary["citation_style"], "brackets")
+        self.assertEqual(result.summary["citations"], 4)
+        self.assertEqual(result.summary["uncited"], [5])
+        self.assertIn("- **2.** [MKP+17] Mijalkov, M. et al. BRAPH",
+                      result.answer)
+        report = (self.root / result.summary["report"]).read_text(
+            encoding="utf-8")
+        self.assertIn("### 2. (number inferred) [MKP+17] Mijalkov, M. et al.",
+                      report)
+        self.assertIn("implements these measures **⁽²,³⁾**.", report)
+
+    def test_raised_number_in_a_paper_with_labels(self) -> None:
+        lines = ("Kites fly well in spring [Abe19]. Their long tails",
+                 "help them [BC16]. They are old.", "References",
+                 "[Abe19] R. Abel. Kites in spring. J. Wind, 3:156, 2019.",
+                 "[BC16] M. Brook and S. Cole. The book of kites and their "
+                 "strings. Sand Press, 2016.")
+        pdf = make_pdf(Page(words=(
+            (72, 700, lines[0]), (276, 704, "1", 6),
+            *((72, 686 - 14 * row, line)
+              for row, line in enumerate(lines[1:])))))
+        text = "\n".join((f"{lines[0]}1", *lines[1:]))
+        report = check_references(
+            Path("paper.pdf"), (pdf_page(text),), pdf, ())
+        self.assertEqual(
+            [citation.numbers for citation in report.scan.citations],
+            [(1,), (2,)])
+
+    def test_authors_and_year_as_labels(self) -> None:
+        text = PAPER
+        for number, label in enumerate((
+                "Sporns, 2005", "Mijalkov et al., 2017", "Chang et al., 2025",
+                "LBH, 2015", "Never, 2020"), start=1):
+            text = text.replace(f"\n{number}. ", f"\n[{label}] ")
+            text = text.replace(f"[{number}", f"[{label}").replace(
+                f", {number}]", f"; {label}]")
+        text = text.replace("protocol of [Mijalkov et al., 2017]",
+                            "protocol of Mijalkov et al. [2017]")
+        self.chunks[0] = chunk("p1", text, path="paper.md")
+        result, _ = self._run((Path("paper.md"), "named"), verify=False,
+                              max_listed=5)
+        self.assertEqual(result.summary["citation_style"], "author_year")
+        self.assertEqual(result.summary["citations"], 4)
+        self.assertEqual(result.summary["uncited"], [5])
+        self.assertIn("- **2.** [Mijalkov et al., 2017] Mijalkov, M. et al. "
+                      "BRAPH", result.answer)
+        report = (self.root / result.summary["report"]).read_text(
+            encoding="utf-8")
+        self.assertIn("protocol of **Mijalkov et al. [2017]**.", report)
 
     def test_paper_without_reference_list(self) -> None:
         self.chunks[0] = chunk("p1", "Just text [1] here.\n", path="paper.md")

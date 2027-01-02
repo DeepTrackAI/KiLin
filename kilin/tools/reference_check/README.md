@@ -46,6 +46,11 @@ their own limits. They copy the entries of the paper and invent nothing.
   ("…919–\n927."), stays inside its entry. Where Word or Markdown numbers the
   list, the text has only a mark for each entry; its number is then its place
   in the list.
+- **Labels.** Some lists print a label in place of a number: "[LDS+02] J.
+  Liphardt, …" in mathematics, "[Liphardt et al., 2002] Jan Liphardt, …" in
+  computer science, "[S3]" in a supplement. The entries are then numbered in
+  their order, and the answer shows the label behind the number. A list has
+  labels if it begins with one, and two of them have digits or there are five.
 - **Authors.** In a list without numbers, a reference begins where the one
   before is complete and a line begins with authors in a usual form: "Smith,
   J. A.", "Smith JA", "Smith, John A.", "John A. Smith", or an organization
@@ -125,6 +130,8 @@ The text before the list is searched for these forms (`_citations.py`):
 - **Numbers in brackets** (`[3]`, `[2, 5–7]`) or parentheses (`(6,7)`), if the
   paper uses parentheses more often. The number of an equation or a step is no
   citation.
+- **Labels in brackets** (`[Ash70, LDS+02]`, `[S1–S3]`), if the list has these
+  labels. The answer shows the numbers of the entries in their place.
 - **Raised numbers** in a PDF. The font size and position of the print have to
   confirm them; exponents, units and subscripts are left out, and so are the
   numbers in a list of authors. A range that is broken over two lines
@@ -140,18 +147,19 @@ The text before the list is searched for these forms (`_citations.py`):
   form is used if more of its citations fit entries than numbers are found.
 
 A citation by author and year means the entry with the same first author and
-year. The list can print the authors in every usual form: "Smith, J. A.",
-"Smith JA", "Smith, John A.", "John A. Smith" or the name of an organization.
-The year stands behind them or at the end of the entry; the day on which a page
-was read is not meant. The last word of a family name counts, without accents,
-hyphens and case, also if the end of a line divides it ("Heu-" / "vel"). Names
-of organizations count as a whole, also those with "of". A second author and
-the number of authors have to agree, as far as they are known. Entries with the
-same first author and year get "a", "b", ... in the order of the list, if these
-letters are not printed. A citation that fits several entries is listed as
-ambiguous, and these entries are not called uncited. One that fits none is
-listed as not in the list, but only if its form is certain ("et al.", two
-authors, or next to another citation), so "(Phase 2020)" is ignored.
+year. A label in front of the entry says both. Otherwise, the list can print
+the authors in every usual form: "Smith, J. A.", "Smith JA", "Smith, John A.",
+"John A. Smith" or the name of an organization. The year stands behind them or
+at the end of the entry; the day on which a page was read is not meant. The
+last word of a family name counts, without accents, hyphens and case, also if
+the end of a line divides it ("Heu-" / "vel"). Names of organizations count as
+a whole, also those with "of". A second author and the number of authors have
+to agree, as far as they are known. Entries with the same first author and year
+get "a", "b", ... in the order of the list, if these letters are not printed. A
+citation that fits several entries is listed as ambiguous, and these entries
+are not called uncited. One that fits none is listed as not in the list, but
+only if its form is certain ("et al.", two authors, or next to another
+citation), so "(Phase 2020)" is ignored.
 
 A sentence that is broken by the end of a page is put together first, also
 around a page number, a running head, or the caption of a figure at the top of
