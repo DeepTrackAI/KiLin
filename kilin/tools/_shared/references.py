@@ -18,7 +18,8 @@ entries wrongly. A paper whose list has no heading at all (Physical Review
 Letters prints it right after the acknowledgments) has it found by its
 shape instead: a run of entries numbered 1, 2, 3, ... at line starts that
 read like references (not merely contain dates). Numbering may use
-brackets, a full stop or a closing parenthesis. Compact interior notes
+brackets, a full stop or a closing parenthesis, and in a text without any
+of these the other forms of numbers. Compact interior notes
 can be bounded by successive numbers but do not provide evidence by
 themselves. Explicit headings take precedence over a run in their
 own list. Index-derived list bounds isolate
@@ -112,6 +113,7 @@ from __future__ import annotations
 from collections import Counter
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
+from itertools import accumulate
 from functools import lru_cache
 from pathlib import Path
 import re
@@ -400,6 +402,8 @@ def _list_spans(
 
     headings = list(_PAPERS.REFERENCES_HEADING.finditer(text))
     runs = _untitled_runs(text)
+    if not runs and not headings:
+        runs = _other_runs(text)
     found = []
     for index, match in enumerate(headings):
         limit = (headings[index + 1].start()
@@ -595,6 +599,37 @@ def _untitled_runs(text: str) -> list[tuple[int, int]]:
                 and like >= _UNTITLED_REFERENCE_SHARE * len(offsets)):
             found.append((offsets[0], stop))
     return found if len(found) <= _UNTITLED_LISTS_MAX else []
+
+
+def _other_runs(text: str) -> list[tuple[int, int]]:
+    """Recognize such runs by the numbers that other journals print.
+
+    The endnotes of a Word file have raised numbers in a PDF, without a space
+    behind them, "1A. Ashkin", and no heading.
+
+    Parameters
+    ----------
+    text: str
+        A paper's text, without a heading or a run of usual numbers.
+
+    Returns
+    -------
+    list[tuple[int, int]]
+        Offsets as of ``_untitled_runs``, by the same rules.
+
+    """
+
+    lines = text.splitlines(keepends=True)
+    for pattern in _OTHER_NUMBERS:
+        usual = [
+            f"{match[1]}. {line[match.end():]}"
+            if (match := pattern.match(line)) and line[match.end():].strip()
+            else line for line in lines]
+        offsets = dict(zip(accumulate(map(len, usual), initial=0),
+                           accumulate(map(len, lines), initial=0)))
+        if runs := _untitled_runs("".join(usual)):
+            return [(offsets[first], offsets[stop]) for first, stop in runs]
+    return []
 
 
 def _reads_like_entry(text: str) -> bool:
@@ -1266,6 +1301,7 @@ def _parse_entries(
         if 0 < len(line.split()) <= layout.running_line_words
     )
     if span.untitled:
+        raw = "\n".join(_usual_numbers(raw.splitlines()))
         lines = _inferred_lines(raw, repeats, layout)
     else:
         lines = [

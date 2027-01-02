@@ -81,6 +81,8 @@ their own limits. They copy the entries of the paper and invent nothing.
   and dates, a place in a journal or a strong identifier, and a recognizable
   end. Dates in a chronology or instructions that mention an identifier are not
   enough. A heading in the same list counts more than such a run of numbers.
+  The other forms of numbers count in a text that has neither: raised ones, for
+  instance, which Word puts in front of endnotes when it saves a PDF.
 - **What belongs to an entry.** Its DOI or PMID on the next line does; text and
   captions after it do not. Short notes and links to supplements between two
   printed numbers are kept if the list around them is clear. Page numbers,

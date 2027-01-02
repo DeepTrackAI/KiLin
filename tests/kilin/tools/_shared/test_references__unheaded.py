@@ -13,6 +13,7 @@ from __future__ import annotations
 
 from dataclasses import replace
 from pathlib import Path
+import re
 from unittest import mock
 import unittest
 
@@ -110,6 +111,62 @@ class TestUntitledReferenceList(unittest.TestCase):
                 self.assertEqual(numbered_reference_entries(
                     [chunk("page", page)], LAYOUT,
                 ), expected)
+
+    def test_numbers_of_other_journals(self) -> None:
+        # Endnotes of Word have raised numbers in a PDF, without a space.
+        expected = [
+            replace(entry, text=entry.text) for entry in
+            numbered_reference_entries(
+                [chunk("base", UNTITLED_BODY + UNTITLED_ENTRIES)], LAYOUT)]
+        body = ("1 Kites\n\n2 Strings\n\nWe fly kites for 5 hours, with a "
+                "string of\n3 metres. Kites1,2 are old.\n\n")
+        for form in ("{}", "{} ", "({}) ", "({})"):
+            for end in ("", "\n", "\n\nAcknowledgements\nWe thank all.\n"):
+                text = re.sub(
+                    r"(?m)^\[(\d)\] ", lambda match, form=form:
+                    form.format(match[1]), UNTITLED_ENTRIES).rstrip()
+                # The number of a page stands between two references.
+                text = text.replace("(1994).\n", "(1994).\n\n7\n")
+                passages = [chunk("a", f"{body}{text}{end}")]
+                with self.subTest(form=form, end=end):
+                    (found,) = reference_lists(passages, LAYOUT)
+                    self.assertEqual(list(found.entries), expected)
+                    self.assertEqual(
+                        found.label,
+                        "References (no heading) (6 entries, 1–6)")
+                    self.assertIn("Kites1,2 are old.",
+                                  joined_text(found.body))
+                    self.assertNotIn("Gallavotti", joined_text(found.body))
+
+    def test_other_numbers_that_are_no_list(self) -> None:
+        places = "\n".join(
+            f"{number}{place}, 21{number} 00 Lindby" for number, place in
+            enumerate(("Kite Office", "Wind Institute", "Society of J. Abel",
+                       "String Museum", "Sand Library"), start=1))
+        entries = re.sub(r"(?m)^\[(\d)\] ", r"\1", UNTITLED_ENTRIES)
+        for text in (
+            places,
+            # Four are too few.
+            entries[:entries.index("5G. ")],
+        ):
+            with self.subTest(text=text[:20]):
+                self.assertEqual(
+                    reference_lists([chunk("a", text + "\n")], LAYOUT), [])
+
+    def test_usual_lists_count_more_than_other_numbers(self) -> None:
+        other = re.sub(r"(?m)^\[(\d)\] ", r"(\1) ", UNTITLED_ENTRIES)
+        usual = re.sub(r"(?m)^\[(\d)\] ", r"\1. ", UNTITLED_ENTRIES)
+        headed = ("References\n\n1. R. Abel, Kites, Wind 3, 1 (2019).\n"
+                  "2. M. Brook, Strings, Wind 4, 2 (2020).\n")
+        for text, label in (
+            (usual, "References (no heading) (6 entries, 1–6)"),
+            (headed, "References (2 entries, 1–2)"),
+        ):
+            for both in (f"{other}\nWe fly.\n\n{text}",
+                         f"{text}\nWe fly.\n\n{other}"):
+                with self.subTest(both=both[:30]):
+                    (found,) = reference_lists([chunk("a", both)], LAYOUT)
+                    self.assertEqual(found.label, label)
 
     def test_ends_of_entries_in_other_journals(self) -> None:
         """A book, and a page behind the year, end an entry as well.
