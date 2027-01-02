@@ -171,17 +171,18 @@ the paper uses. The text behind the last list is searched for the same form
 A citation by author and year means the entry with the same first author and
 year. A label in front of the entry says both. Otherwise, the list can print
 the authors in every usual form: "Smith, J. A.", "Smith JA", "Smith, John A.",
-"John A. Smith" or the name of an organization. The year stands behind them or
-at the end of the entry; the day on which a page was read is not meant. The
-last word of a family name counts, without accents, hyphens and case, also if
-the end of a line divides it ("Heu-" / "vel"). Names of organizations count as
-a whole, also those with "of". Their short name fits too ("WHO 2020" for the
-"World Health Organization"): in capitals, the first letters of the words with
-more than three letters. A second author and the number of authors have to
-agree, as far as they are known. Entries with the same first author and year
-get "a", "b", ... in the order of the list, if these letters are not printed. A
-citation that fits several entries is listed as ambiguous, and these entries
-are not called uncited.
+"John A. Smith", "Smith et al." or the name of an organization, with a comma,
+"and", "&" or a slash between them. The year stands behind them, also with its
+month ("Mar. 2020"), or at the end of the entry; the day on which a page was
+read is not meant. The last word of a family name counts, without accents,
+hyphens and case, also if the end of a line divides it ("Heu-" / "vel"). Names
+of organizations count as a whole, also those with "of". Their short name fits
+too ("WHO 2020" for the "World Health Organization"): in capitals, the first
+letters of the words with more than three letters. A second author and the
+number of authors have to agree, as far as they are known. Entries with the
+same first author and year get "a", "b", ... in the order of the list, if these
+letters are not printed. A citation that fits several entries is listed as
+ambiguous, and these entries are not called uncited.
 
 A citation that fits none is listed as not in the list. What could also be
 something else, because its name is not one family name ("The Ice Office,

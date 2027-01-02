@@ -234,13 +234,14 @@ _JUNIOR: Final[str] = (
 # What comes behind a name. Any other word behind it is one of a title, and a
 # full name right before a year can be a journal: "Sci Rep 2015".
 _NAME_STOP: Final[str] = (
-    rf"(?=\s*(?:[,;.:()\[“\"‘]|{_AND}|et\s+al\b|$))"
+    rf"(?=\s*(?:[,;.:()\[“\"‘]|/\s*{_NAME_TWO},|{_AND}|et\s+al\b|$))"
 )
 _INITIALS_STOP: Final[str] = rf"(?:{_NAME_STOP}|(?=\s+{_YEAR}))"
-# "Smith, J. A." (APA, Nature), also "Smith, JA".
+# "Smith, J. A." (APA, Nature), also "Smith, JA" and "Heuvel, M. van den".
 _COMMA_AUTHOR: Final[re.Pattern[str]] = re.compile(
     rf"(?P<name>{_FAMILY}){_JUNIOR}?,\s*"
-    rf"(?:{_POINTED}|{_PLAIN}{_INITIALS_STOP}){_JUNIOR}?"
+    rf"(?:{_POINTED}|{_PLAIN}{_INITIALS_STOP})"
+    rf"(?:(?:\s+{_PARTICLES}){{1,2}}{_NAME_STOP})?{_JUNIOR}?"
 )
 # "Smith JA" (Vancouver), also "Smith J. A.". A PDF can lose the space behind
 # an accent: "RenéR".
@@ -248,11 +249,11 @@ _SPACE_AUTHOR: Final[re.Pattern[str]] = re.compile(
     rf"(?P<name>{_FAMILY}){_JUNIOR}?(?:\s+|(?<=[ß-ÿ]))"
     rf"(?:{_POINTED}|{_PLAIN}){_JUNIOR}?{_INITIALS_STOP}"
 )
-# "Smith, John A." (Chicago), also "Kolk, Jan van der".
+# "Smith, John A." (Chicago), also "Kolk, Jan van der" and "Smith, John 2020.".
 _GIVEN_AUTHOR: Final[re.Pattern[str]] = re.compile(
     rf"(?P<name>{_FAMILY}){_JUNIOR}?,\s+(?!{_INITIAL}){_WORD}"
     rf"(?:\s+(?:{_POINTED}|{_WORD})){{0,2}}(?:\s+{_PARTICLES}){{0,2}}"
-    rf"{_JUNIOR}?{_NAME_STOP}"
+    rf"{_JUNIOR}?(?:{_NAME_STOP}|(?=\s+{_YEAR}\.))"
 )
 # "J. A. Smith", "John A. Smith" (natbib); not "Smith JA".
 _SPOKEN_AUTHOR: Final[re.Pattern[str]] = re.compile(
@@ -275,7 +276,7 @@ _FORMS: Final[
 }
 # Between two authors, also where some are left out: "Lee, B., . . . Wu, C.".
 _BETWEEN: Final[re.Pattern[str]] = re.compile(
-    r"\.?\s*(?:[,;]\s*(?:(?:…|\.\s?\.\s?\.)\s*,?\s*)?"
+    r"\.?\s*(?:[,;/]\s*(?:(?:…|\.\s?\.\s?\.)\s*,?\s*)?"
     rf"(?:{_AND}\s*)?|{_AND}\s*)"
 )
 # An author in none of the forms, between others: "deBrook, A.,".
@@ -288,6 +289,8 @@ _CUT_AUTHOR: Final[re.Pattern[str]] = re.compile(
     rf"(?:{_BETWEEN.pattern}(?:{_POINTED}|{_FAMILY})?)?[\s.,:;]*"
 )
 _OTHERS: Final[re.Pattern[str]] = re.compile(rf"[,;]?{_ET_AL}")
+# Authors without their first names: "Smith et al.", "Smith, & Lee".
+_SURNAMES: Final[re.Pattern[str]] = re.compile(_authors(_NAME_ONE))
 # More authors in a form that is not read, up to the date if there is one:
 # "Smith, J., and the Ice Study Group (2020)". The last word is a name, and
 # not one of a title.
@@ -316,10 +319,11 @@ _BEFORE_STOP: Final[re.Pattern[str]] = re.compile(
 )
 # What a list can print in front of an entry: "[Smith et al., 2020]".
 _ENTRY_LABEL: Final[re.Pattern[str]] = re.compile(r"\[[^\[\]]+\]")
-# The date behind the authors, or behind "(Eds.)": "(2020, May)", "2020a."; not
-# in a title, "Smith, J. (1733) and his readers".
+# The date behind the authors, or behind "(Eds.)": "(2020, May)", "2020a.",
+# "Mar. 2020."; not in a title, "Smith, J. (1733) and his readers".
 _DATE: Final[re.Pattern[str]] = re.compile(
     rf"(?:[.,]?\s*\(?(?i:{_WORDS.EDITORS})\b\.?\)?)?[.,:]?\s*"
+    rf"(?:(?i:{_WORDS.MONTHS})\.?\s+)?"
     rf"(?P<date>\({_YEAR}[^()]{{0,20}}\)|{_YEAR}(?![\w–/-]))"
     rf"(?!\s+{_COMMON.AND}\s+(?!{_YEAR}))"
 )
@@ -816,16 +820,24 @@ def read_head(text: str, form: str = "") -> EntryHead | None:
         # López, María José" is one.
         if stop > end or stop == end and len(found) > max(2, len(names)):
             names, end, read = found, stop, name
-    form = read
+    form, others = read, False
     # "U.S. Food and Drug Administration" are no two persons.
     if (len(names) < 2 or _WORDS.ORGANIZATION_WORDS.intersection(
             map(str.casefold, names))) and form in ("", "spoken") and (
             group := _group_author(text, bool(names))):
         names, form, end = [group[0].strip(" .")], "group", group.end()
-    if not names:
-        return None
-    authors = min(len(names), _AUTHORS_MANY) if form != "group" else None
-    if more := _OTHERS.match(text, end):
+        if _SURNAMES.fullmatch(names[0]):
+            others = bool(re.search(_ET_AL + "$", names[0]))
+            names = _names(names[0])
+    first, *rest = names[0].split() if names else ("",)
+    if not names or form != "group" and rest and (
+            first.casefold() in _WORDS.NOT_NAMES):
+        return None  # "In Smith, J., Kites of the north" goes on.
+    authors = min(len(names), _AUTHORS_MANY) if (
+        form != "group" or len(names) > 1) else None
+    if others:
+        authors = _AUTHORS_MANY
+    elif more := _OTHERS.match(text, end):
         authors, end = _AUTHORS_MANY, more.end()
     date = _DATE.match(text, end)
     if unread := date is None and _UNREAD.match(text, end):

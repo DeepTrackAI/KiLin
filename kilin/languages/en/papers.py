@@ -30,7 +30,8 @@ __all__ = [
     "ACCESSED", "ADVERB_END", "AFTER_REFERENCES", "AND_COLLEAGUES",
     "BEFORE_A_TABLE_NUMBER",
     "CAPTION", "CAPTION_AFTER_REFERENCES", "CARD_QUERIES", "CITED_THINGS",
-    "CRITICAL_WORDS", "EDITORS", "FIGURE_CAPTION", "JUNIOR", "NAMED_HEADING",
+    "CRITICAL_WORDS", "EDITORS", "FIGURE_CAPTION", "JUNIOR", "MONTHS",
+    "NAMED_HEADING",
     "NOTES_AFTER_REFERENCES", "NOT_NAMES", "OF", "ORGANIZATION_LINKS",
     "ORGANIZATION_SMALL_WORDS", "ORGANIZATION_WORDS", "PAGE_NUMBER",
     "PLACEHOLDER_TITLE", "PLACES_IN_A_WORK", "REFERENCES_HEADING",
@@ -159,6 +160,11 @@ UNDATED: Final[str] = (
 ACCESSED: Final[str] = (
     r"accessed|retrieved|cited|viewed|last\s+access|epub"
 )
+# Before the year, as some journals print it: "Smith, J., Mar. 2020. Ice.".
+MONTHS: Final[str] = (
+    r"jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?"
+    r"|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?"
+)
 # Behind the names of those who made a book: "Smith, J. (Ed.)".
 EDITORS: Final[str] = r"eds?|editors?"
 # Behind the name of a son: "King, M. L., Jr.".
@@ -193,6 +199,7 @@ NOT_NAMES: Final[frozenset[str]] = frozenset({
     "indeed", "here", "there", "then", "also", "yet", "still", "later",
     "first", "second", "third", "finally", "instead", "conversely",
     "similarly", "likewise", "notably", "previously", "recently", "this",
+    "note", "notes", "todo", "nb", "we",
     "these", "that", "those", "as", "but", "while", "whereas", "although",
     "when", "where", "if", "unlike", "like", "following", "according",
 })

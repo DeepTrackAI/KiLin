@@ -1866,7 +1866,8 @@ def _heads(
     """
 
     texts = [
-        " ".join(lines[index:index + _HEAD_LINES]) if read_head(line) else ""
+        " ".join(lines[index:index + _HEAD_LINES])
+        if read_head(line) or _name_alone(lines, index) else ""
         for index, line in enumerate(lines)
     ]
     first = [
@@ -2191,13 +2192,37 @@ def _first_reference(lines: Sequence[str]) -> int:
 
     for index, line in enumerate(lines):
         begin = _MARK.sub("", line)
-        if read_head(begin) or any(pattern.match(begin) for pattern in (
-                _ENTRY_START, _LONE_NUMBER, _MARKDOWN_HEADING, _LABELLED,
-                *_OTHER_NUMBERS)):
+        if read_head(begin) or _name_alone(lines, index) or any(
+                pattern.match(begin) for pattern in (
+                    _ENTRY_START, _LONE_NUMBER, _MARKDOWN_HEADING, _LABELLED,
+                    *_OTHER_NUMBERS)):
             return index
         if has_date(begin):
             break
     return 0
+
+
+def _name_alone(lines: Sequence[str], index: int) -> bool:
+    """Return whether a line has a family name, and the next one its initials.
+
+    Parameters
+    ----------
+    lines: Sequence[str]
+        Lines of a list.
+    index: int
+        The place of the line.
+
+    Returns
+    -------
+    bool
+        True for "Smith," above "J. A., Lee, B., 2020. Kites.": a PDF can have
+        what stands behind a wide space on a line of its own.
+
+    """
+
+    return lines[index].rstrip().endswith(",") and any(
+        _FIRST_INITIAL.match(line.lstrip())
+        for line in lines[index + 1:index + 2])
 
 
 def _first_line(lines: Sequence[str]) -> str:

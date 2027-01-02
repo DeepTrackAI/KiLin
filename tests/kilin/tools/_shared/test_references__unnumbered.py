@@ -98,6 +98,17 @@ STYLES = {
         "YOUNG, Z. AND A. ZORN (2018): “Why Tails Flutter,” Wind Letters, 7, "
         "12–19.",
     ),
+    "social sciences": (
+        "Abel, Ruth / Brook, Mia / Cole, Sam (2019): Kites in Spring. In: "
+        "Journal of Wind 3, 45–67.",
+        "Castro Pérez, L./Dunn, I. (2016): The Book of Kites. Skagen.",
+        "Young, Zoe (2018): Why Tails Flutter. In: Wind Letters 7, 12–19.",
+    ),
+    "with months": (
+        "Abel, R., Brook, M., Mar. 2019. Kites in spring. J. Wind 3, 45–67.",
+        "Kolk, J. van der and Ek, L., Dec. 2017. A kite for two. Sand Press.",
+        "Young, Z., July 2018. Why tails flutter. Wind Lett. 7, 12–19.",
+    ),
 }
 
 
@@ -161,6 +172,27 @@ class TestBeginnings(unittest.TestCase):
         )
         self.assertEqual([entry[:6] for entry in _entries(text)],
                          ["Abel R", "Hill A"])
+
+    def test_names_without_first_names(self) -> None:
+        text = (
+            "Abel, R. T., & Brook, M. (2019). Kites. J. Wind 3, 4–5.\n"
+            "Dunn et al. (2015). Sand. https://sand.example/dunn\n"
+            "Ek, & Fox. (2024). Lines of silk\n(Version 1.2).\n"
+            "Gray, E. (2018). Tails. J. Wind 2, 3–4.\n"
+        )
+        self.assertEqual([entry[:8] for entry in _entries(text)],
+                         ["Abel, R.", "Dunn et ", "Ek, & Fo", "Gray, E."])
+
+    def test_name_alone_on_its_line(self) -> None:
+        """A wide space behind it can divide the line of a PDF."""
+
+        text = (
+            "Abel,\nR., Brook, M., 2019. Kites in spring. J. Wind 3, 4–5.\n"
+            "Cole, S.,\nDunn, I., 2018. Sand in the wind. J. Wind 2, 3–4.\n"
+            "Ek,\nL., Fox, P., and Gray, E., 2017. Lines. J. Wind 1, 2–3.\n"
+        )
+        self.assertEqual([entry[:10] for entry in _entries(text)],
+                         ["Abel, R., ", "Cole, S., ", "Ek, L., Fo"])
 
     def test_work_without_authors(self) -> None:
         text = (

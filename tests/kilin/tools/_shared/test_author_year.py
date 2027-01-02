@@ -288,6 +288,14 @@ class TestHeads(unittest.TestCase):
              ("Abel", "deBrook", "Cole"), 3, "2019", ". Kites."),
             ("Abel, R., Brook, Mary K., 2019. Kites.", ("Abel", "Brook"), 2,
              "2019", ". Kites."),
+            ("Kolk, J. van der and Brook, M. 2019. Kites.",
+             ("Kolk", "Brook"), 2, "2019", ". Kites."),
+            ("Abel, R./Brook, M. (2019): Kites.", ("Abel", "Brook"), 2,
+             "2019", ": Kites."),
+            ("Abel, R., Brook, M., Mar. 2019. Kites.", ("Abel", "Brook"), 2,
+             "2019", ". Kites."),
+            ("Abel, R., March 2019a. Kites.", ("Abel",), 1, "2019a",
+             ". Kites."),
             ("Abel, R. (in press). Kites.", ("Abel",), 1, "in press",
              ". Kites."),
             ("Abel, R. (n. d.). Kites.", ("Abel",), 1, "n.d.", ". Kites."),
@@ -340,6 +348,9 @@ class TestHeads(unittest.TestCase):
              "2019", ". Kites."),
             ("Abel, R John, Brook, Mia, 2019. Kites.", ("Abel", "Brook"), 2,
              "2019", ". Kites."),
+            ("Abel, Ruth 2019. Kites.", ("Abel",), 1, "2019", ". Kites."),
+            ("Abel, Ruth / Brook, Mia (2019): Kites.", ("Abel", "Brook"), 2,
+             "2019", ": Kites."),
         ))
 
     def test_names_as_they_are_spoken(self) -> None:
@@ -385,6 +396,15 @@ class TestHeads(unittest.TestCase):
             ("Map of the windy beaches. (2019). Sand.",
              ("Map of the windy beaches",), None, "2019", ". Sand."),
             ("van den Brook. 2019. Kites.", ("van den Brook",), None, "2019",
+             ". Kites."),
+        ))
+
+    def test_names_without_first_names(self) -> None:
+        """A list can have them as they are cited."""
+
+        self._check("group", (
+            ("Abel et al. (2019). Kites.", ("Abel",), 3, "2019", ". Kites."),
+            ("Abel, & Brook. (2019). Kites.", ("Abel", "Brook"), 2, "2019",
              ". Kites."),
         ))
 
@@ -439,6 +459,7 @@ class TestHeads(unittest.TestCase):
             "research on kites in spring. Wind, 2019.",
             "We fly them on the beach, as Abel (2019) has shown.",
             "Rules for kites on the beach, City of Skagen, 2019.",
+            "In Abel, R., Kites of the north (pp. 3–4). Sand Press.",
         ):
             with self.subTest(text=text):
                 self.assertIsNone(read_head(text))
