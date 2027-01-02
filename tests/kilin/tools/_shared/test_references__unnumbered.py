@@ -15,7 +15,7 @@ import textwrap
 import unittest
 
 from kilin.tools._shared.references import reference_entries
-from tests.kilin.tools._shared._references_support import LAYOUT
+from tests.kilin.tools._shared._references_support import LAYOUT, pdf_page
 from tests.kilin.tools._shared._support import chunk
 
 
@@ -172,6 +172,22 @@ class TestBeginnings(unittest.TestCase):
         )
         self.assertEqual([entry[:6] for entry in _entries(text)],
                          ["Abel R", "Hill A"])
+
+    def test_short_reference(self) -> None:
+        """Its authors and its year are enough, if its title is short."""
+
+        works = ["Abel, R. (2019). Kites in spring. J. Wind 3, 4–5.",
+                 "Ek, L. (2018). Silk.", "GeoKites. (2024). Sand.",
+                 "Gray, E. (2018). Tails in the sand. J. Wind 2, 3–4."]
+        text = "Kites fly.\nReferences\n" + "\n".join(works)
+        self.assertEqual(reference_entries((pdf_page(text),), LAYOUT), works)
+        # Parts of a page are none.
+        for line in ("Ek, L. (2018).", "Kites 2018.", "J. Wind 2"):
+            with self.subTest(line=line):
+                found = reference_entries((pdf_page("\n".join((
+                    "Kites fly.", "References", *works[:2], works[3], line
+                ))),), LAYOUT)
+                self.assertEqual(len(found), 3)
 
     def test_names_without_first_names(self) -> None:
         text = (

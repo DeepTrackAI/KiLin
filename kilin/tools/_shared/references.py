@@ -1892,8 +1892,10 @@ def _parse_entries(
         whole = (by_number or not paged) and (
             len(words) > 1 or "://" in joined
             or _REFERENCE_IDENTIFIER.search(joined))
+        named = by_name and not only_head(joined) and bool(
+            (head := read_head(joined)) and head.year)
         if (
-            len(words) >= layout.entry_min_words
+            len(words) >= layout.entry_min_words or named
             or (
                 (item[0] is not None or not paged)
                 and accept_short is not None
