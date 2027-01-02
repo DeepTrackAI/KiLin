@@ -163,7 +163,7 @@ class TestMarkers(unittest.TestCase):
 
     def test_not_citations(self) -> None:
         for text in ("(Phase 2020)", "(n = 2020)", "(Figure 2020)",
-                     "In 2020 (Table 1) we", "(WHO 2020)", "(see below)",
+                     "In 2020 (Table 1) we", "(see below)",
                      "since (2020)", "(March 2020)"):
             with self.subTest(text=text):
                 self.assertEqual(find_markers(text), [])
@@ -640,6 +640,57 @@ class TestResolve(unittest.TestCase):
                 self.assertEqual(
                     [work.cited_as for work in marker.works], [cited_as])
                 self.assertEqual(resolve(marker.works[0], keys), (number,))
+
+    def test_short_name_of_an_organization(self) -> None:
+        keys = entry_keys([
+            (1, "Danish Society for Kites and Wind. (2018). Rules."),
+            (2, "International Panel on Kite Safety. (2018). Strings."),
+            (3, "DKO. (2019). Tails."), (4, "Dunn, I. (2018). Wind."),
+            (5, "Danish Kite Administration. (2020). One."),
+            (6, "Dutch Kite Association. (2020). Two."),
+            (7, "WHO. (2021). Kites and health."),
+            (8, "U.S. Wind and Kite Administration. (2022). Ice."),
+            (9, "World Kite Office [WKO]. (2023). Snow."),
+            (10, "WHO Kite Office. (2024). Rain."),
+        ])
+        self.assertEqual(
+            [key.first for key in keys[7:]],
+            ["wind and kite administration", "world kite office",
+             "who kite office"])
+        for text, cited_as, numbers in (
+            ("(Danish Society for Kites and Wind [DSKW], 2018)",
+             "Danish Society for Kites and Wind, 2018", (1,)),
+            ("(see Danish Society for Kites and Wind [DSKW] 2018, p. 3)",
+             "Danish Society for Kites and Wind, 2018", (1,)),
+            ("Danish Society for Kites and Wind (DSKW, 2018) says",
+             "DSKW, 2018", (1,)),
+            ("DSKW (2018) says", "DSKW, 2018", (1,)),
+            ("(DSK, 2018)", "DSK, 2018", (1,)),
+            ("(IPKS, 2018)", "IPKS, 2018", (2,)),
+            ("(DKO, 2019)", "DKO, 2019", (3,)),
+            ("(DKA, 2020)", "DKA, 2020", (5, 6)),
+            ("(WHO, 2021)", "WHO, 2021", (7,)),
+            # With or without the country.
+            ("(U.S. Wind and Kite Administration, 2022)",
+             "Wind and Kite Administration, 2022", (8,)),
+            ("US Wind and Kite Administration (2022) says",
+             "US Wind and Kite Administration, 2022", (8,)),
+            ("(WKA, 2022)", "WKA, 2022", (8,)),
+            ("(WKO, 2023)", "WKO, 2023", (9,)),
+            ("(World Kite Office, 2023)", "World Kite Office, 2023", (9,)),
+            ("(WHO Kite Office, 2024)", "WHO Kite Office, 2024", (10,)),
+            ("(Kite Office, 2024)", "Kite Office, 2024", ()),
+            # Too little of the name, or no short name.
+            ("(DS, 2018)", "DS, 2018", ()),
+            ("(SKW, 2018)", "SKW, 2018", ()),
+            ("(Dskw, 2018)", "Dskw, 2018", ()),
+            ("(D, 2018)", "D, 2018", ()),
+        ):
+            with self.subTest(text=text):
+                (marker,) = find_markers(text)
+                self.assertEqual(
+                    [work.cited_as for work in marker.works], [cited_as])
+                self.assertEqual(resolve(marker.works[0], keys), numbers)
 
     def test_author_disagreements_do_not_resolve(self) -> None:
         keys = entry_keys([

@@ -21,12 +21,13 @@ reads both sides:
 Personal names are compared by their last word, without accents and
 case, so "(van den Heuvel 2020)" and "van den Heuvel MP" agree. Known
 author counts and second authors must also agree; an incomplete entry
-may remain a candidate, but a conflicting one cannot. Organization
-names with institutional cues retain all their words, so two development
-teams or commissions remain distinct. Unmarked multiword personal names
-retain surname matching; institutional detection is heuristic.
-Anything that only looks like a citation ("(Phase 2020)") may be found:
-callers count only markers that resolve.
+may remain a candidate, but a conflicting one cannot. Organization names
+with institutional cues retain all their words, so two development teams
+or commissions remain distinct; they can also be cited by their short
+name ("WHO 2020"). Unmarked multiword personal names retain surname
+matching; institutional detection is heuristic. Anything that only looks
+like a citation ("(Phase 2020)") may be found: callers count only
+markers that resolve.
 
 Key Features
 ------------
@@ -200,6 +201,13 @@ _NARRATIVE: Final[re.Pattern[str]] = re.compile(
     rf"(?<![\w(])(?P<authors>{_authors(_NAME_ONE)})(?:['’]s)?\s*"
     rf"[(\[](?P<years>{_YEARS})(?:{_LOCATOR})?[)\]]"
 )
+# The short name behind the name of an organization: "World Health Organization
+# [WHO], 2020".
+_SHORT_NAME: Final[re.Pattern[str]] = re.compile(
+    rf"\s*\[{_UPPER}[^\[\]\d]{{1,11}}\](?=\s*,?\s*{_YEAR}|$)")
+# The country in front of it: "U.S. Census Bureau".
+_COUNTRY: Final[re.Pattern[str]] = re.compile(
+    rf"^{_UPPER}\.?\s?{_UPPER}\.?\s+")
 _NAME_SPLIT: Final[re.Pattern[str]] = re.compile(
     rf"\s*,\s*(?:(?:{_COMMON.AND}|&)\s+)?"
     rf"|\s*,?\s+(?:{_COMMON.AND}|&)\s+"
@@ -493,10 +501,13 @@ def _normalized_organization(name: str) -> str:
     Returns
     -------
     str
-        Its complete normalized name, with collapsed whitespace.
+        Its complete normalized name, with collapsed whitespace, and without
+        a country in front of it or a short name behind it, which citations
+        often leave out.
 
     """
 
+    name = _COUNTRY.sub("", _SHORT_NAME.sub("", name))
     return " ".join(normalized_name(word) for word in name.split())
 
 
@@ -665,7 +676,7 @@ def _parenthetical(inner: str) -> tuple[CitedWork, ...]:
     """
 
     works: list[CitedWork] = []
-    for group in inner.split(";"):
+    for group in _SHORT_NAME.sub("", inner).split(";"):
         matches: list[tuple[int, int, tuple[CitedWork, ...]]] = []
         organizations: list[tuple[int, int]] = []
         for match in _ORGANIZATION.finditer(group):
@@ -785,7 +796,9 @@ def read_head(text: str, form: str = "") -> EntryHead | None:
         if stop > end or stop == end and len(found) > max(2, len(names)):
             names, end, read = found, stop, name
     form = read
-    if len(names) < 2 and form in ("", "spoken") and (
+    # "U.S. Food and Drug Administration" are no two persons.
+    if (len(names) < 2 or _WORDS.ORGANIZATION_WORDS.intersection(
+            map(str.casefold, names))) and form in ("", "spoken") and (
             group := _group_author(text, bool(names))):
         names, form, end = [group[0].strip(" .")], "group", group.end()
     if not names:
@@ -1114,9 +1127,38 @@ def resolve(work: CitedWork, keys: Sequence[EntryKey]) -> tuple[int, ...]:
 
     found = [
         key for key in keys
-        if key.first == work.first and key.year == work.year
+        if _same_author(work, key) and key.year == work.year
         and (not work.suffix or key.suffix == work.suffix)
         and (key.authors is None or key.authors == work.authors)
         and (not work.second or not key.second or key.second == work.second)
     ]
     return tuple(key.number for key in found)
+
+
+def _same_author(work: CitedWork, key: EntryKey) -> bool:
+    """Return whether a cited work has the first author of an entry.
+
+    Parameters
+    ----------
+    work: CitedWork
+        The cited work.
+    key: EntryKey
+        What the entry is cited by.
+
+    Returns
+    -------
+    bool
+        True for the same name, and for the short name of an organization:
+        the first letters of its words, or at least three of them. "CDC"
+        means the "Centers for Disease Control and Prevention". Words of up
+        to three letters do not count.
+
+    """
+
+    if work.first == key.first:
+        return True
+    words = key.first.split()
+    short = work.cited_as.rpartition(",")[0].isupper() and len(words) > 1
+    letters = "".join(word[0] for word in words if len(word) > 3)
+    return short and (letters == work.first or (
+        len(work.first) > 2 and letters.startswith(work.first)))

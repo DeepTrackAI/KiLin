@@ -170,7 +170,7 @@ NOT_NAMES: Final[frozenset[str]] = frozenset({
     "fig", "table", "section", "chapter", "step", "version", "eq", "ref",
     "january", "february", "march", "april", "may", "june", "july",
     "august", "september", "october", "november", "december", "spring",
-    "summer", "autumn", "fall", "winter", "covid", "sars", "who",
+    "summer", "autumn", "fall", "winter", "covid", "sars",
     "however", "moreover", "furthermore", "thus", "therefore", "hence",
     "indeed", "here", "there", "then", "also", "yet", "still", "later",
     "first", "second", "third", "finally", "instead", "conversely",
@@ -181,11 +181,12 @@ NOT_NAMES: Final[frozenset[str]] = frozenset({
 # A distinctive institutional word also identifies two-word organizations.
 # A generic capitalized pair can instead be a compound personal surname.
 ORGANIZATION_WORDS: Final[frozenset[str]] = frozenset({
-    "academy", "agency", "association", "authority", "bank", "board",
-    "bureau", "center", "centre", "collaboration", "commission",
-    "committee", "consortium", "council", "department", "foundation",
-    "government", "institute", "institutes", "laboratory", "ministry",
-    "nations", "office", "organisation", "organization", "research",
+    "academy", "administration", "agency", "association", "authority",
+    "bank", "board", "bureau", "center", "centre", "collaboration",
+    "commission", "committee", "consortium", "council", "department",
+    "federation", "foundation", "government", "institute", "institutes",
+    "laboratory", "ministry", "nations", "office", "organisation",
+    "organization", "panel", "research",
     "service", "services", "society", "statistics", "team", "union",
     "university",
 })

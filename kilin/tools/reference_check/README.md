@@ -153,8 +153,10 @@ the authors in every usual form: "Smith, J. A.", "Smith JA", "Smith, John A.",
 at the end of the entry; the day on which a page was read is not meant. The
 last word of a family name counts, without accents, hyphens and case, also if
 the end of a line divides it ("Heu-" / "vel"). Names of organizations count as
-a whole, also those with "of". A second author and the number of authors have
-to agree, as far as they are known. Entries with the same first author and year
+a whole, also those with "of". Their short name fits too ("WHO 2020" for the
+"World Health Organization"): in capitals, the first letters of the words with
+more than three letters. A second author and the number of authors have to
+agree, as far as they are known. Entries with the same first author and year
 get "a", "b", ... in the order of the list, if these letters are not printed. A
 citation that fits several entries is listed as ambiguous, and these entries
 are not called uncited.
