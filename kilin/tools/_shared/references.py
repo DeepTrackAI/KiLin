@@ -254,7 +254,7 @@ _ORDERED_SHARE: Final[float] = 0.7
 # The date of an entry: "(2020)", "(in press)", or a year alone, which is no
 # part of a number, a range or an address.
 _ENTRY_HAS_YEAR: Final[re.Pattern[str]] = re.compile(
-    rf"\((?:(?:19|20)\d\d[a-z]?|(?i:{_PAPERS.UNDATED}))[^()]{{0,20}}\)"
+    rf"\((?:(?:1[5-9]|20)\d\d[a-z]?|(?i:{_PAPERS.UNDATED}))[^()]{{0,20}}\)"
     r"|(?<![\w–./-])(?:19|20)\d\d[a-z]?(?![\w–/-])"
 )
 # A number broken off the line before: the rest of a PMID ("PMID: 1772" /

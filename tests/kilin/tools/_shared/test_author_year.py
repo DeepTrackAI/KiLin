@@ -70,6 +70,8 @@ class TestMarkers(unittest.TestCase):
             ("(García López 2015)", [("lopez", "", 1, "2015", "")]),
             ("(O’Brien 2020)", [("obrien", "", 1, "2020", "")]),
             ("(Schrödinger 1926)", [("schrodinger", "", 1, "1926", "")]),
+            ("(Hooke 1678; Euler, 1744)",
+             [("hooke", "", 1, "1678", ""), ("euler", "", 1, "1744", "")]),
             ("(Smith n.d.)", [("smith", "", 1, "n.d.", "")]),
             ("(Smith, in press)", [("smith", "", 1, "in press", "")]),
             ("(data from Wang et al., 2020)", [("wang", "", 3, "2020", "")]),

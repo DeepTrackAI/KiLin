@@ -221,6 +221,14 @@ class TestParagraphs(unittest.TestCase):
         self.assertEqual(_texts(found), [ABEL, BROOK])
         self.assertEqual(found.left_out, ())
 
+    def test_works_of_earlier_centuries(self) -> None:
+        guild = "Guild of Kites (1612). Rules of the guild. London."
+        hooke = "Hooke, R. (1678). Lectures of spring. John Martyn."
+        found = _list("## Printed sources", guild, hooke, "## Literature",
+                      ABEL, "## Thanks", "We thank the archive.")
+        self.assertEqual(_texts(found), [guild, hooke, ABEL])
+        self.assertEqual(found.left_out, ())
+
     def test_empty_lines_on_a_page_say_nothing(self) -> None:
         """A manuscript with double spacing has one behind each line."""
 

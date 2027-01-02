@@ -162,7 +162,7 @@ def _authors(name: str) -> str:
 
 
 _YEAR: Final[str] = (
-    rf"(?:(?:1[89]\d{{2}}|20\d{{2}})[a-z]?|{_WORDS.UNDATED})"
+    rf"(?:(?:1[5-9]|20)\d\d[a-z]?|{_WORDS.UNDATED})"
 )
 _YEARS: Final[str] = rf"{_YEAR}(?:\s*,\s*(?:{_YEAR}|[a-z]\b(?!\.)))*"
 _LOCATOR: Final[str] = (
@@ -213,7 +213,7 @@ _NAME_SPLIT: Final[re.Pattern[str]] = re.compile(
     rf"|\s*,?\s+(?:{_COMMON.AND}|&)\s+"
 )
 _YEAR_ITEM: Final[re.Pattern[str]] = re.compile(
-    rf"(?P<year>1[89]\d{{2}}|20\d{{2}}|{_WORDS.UNDATED})?"
+    rf"(?P<year>(?:1[5-9]|20)\d\d|{_WORDS.UNDATED})?"
     r"(?P<suffix>[a-z])?$"
 )
 
@@ -315,13 +315,15 @@ _BEFORE_STOP: Final[re.Pattern[str]] = re.compile(
 )
 # What a list can print in front of an entry: "[Smith et al., 2020]".
 _ENTRY_LABEL: Final[re.Pattern[str]] = re.compile(r"\[[^\[\]]+\]")
-# The date behind the authors, or behind "(Eds.)": "(2020, May)", "2020a.".
+# The date behind the authors, or behind "(Eds.)": "(2020, May)", "2020a."; not
+# in a title, "Smith, J. (1733) and his readers".
 _DATE: Final[re.Pattern[str]] = re.compile(
     rf"(?:[.,]?\s*\(?(?i:{_WORDS.EDITORS})\b\.?\)?)?[.,:]?\s*"
     rf"(?P<date>\({_YEAR}[^()]{{0,20}}\)|{_YEAR}(?![\w–/-]))"
+    rf"(?!\s+{_COMMON.AND}\s+(?!{_YEAR}))"
 )
 _YEAR_AND_SUFFIX: Final[re.Pattern[str]] = re.compile(
-    rf"(?P<year>1[89]\d{{2}}|20\d{{2}}|{_WORDS.UNDATED})(?P<suffix>[a-z]?)",
+    rf"(?P<year>(?:1[5-9]|20)\d\d|{_WORDS.UNDATED})(?P<suffix>[a-z]?)",
     re.I,
 )
 # Otherwise the last year in the entry. In a number, a range or an address it

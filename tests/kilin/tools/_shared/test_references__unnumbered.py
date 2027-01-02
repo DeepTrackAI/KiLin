@@ -174,6 +174,16 @@ class TestBeginnings(unittest.TestCase):
                          ["Abel R", "Rules ", "Young "])
         self.assertTrue(entries[2].endswith("the publisher."))
 
+    def test_sentence_that_goes_on_with_a_name_and_a_year(self) -> None:
+        text = (
+            "Abel, R., 2019. Kites in spring, and the winds of\n"
+            "Brook, M. (1733) and others. J. Wind 3, 4–5.\n"
+            "Cole, S. (1678). Sand. Sand Press\n"
+            "Young, Z., 2018 and 2019. Why tails flutter. Sand Press.\n"
+        )
+        self.assertEqual([entry[:4] for entry in _entries(text)],
+                         ["Abel", "Cole", "Youn"])
+
     def test_names_that_go_on_in_the_next_line(self) -> None:
         text = (
             "Abel, Ruth, and Mia\nBrook. 2019. Kites. Sand Press.\n"
