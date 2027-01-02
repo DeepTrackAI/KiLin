@@ -2619,8 +2619,9 @@ def _display(report: ReferenceReport, sentence: Sentence, number: int) -> str:
         if citation.author_year:
             shown = _escape(shown)
         elif shown[:1] in "[(":
-            inner = shown[1:-1].replace(" ", "")
-            shown = f"⁽{inner.translate(_SUPERSCRIPT)}⁾"
+            numbers = citation.marker.replace(" ", "").translate(_SUPERSCRIPT)
+            place = shown[len(citation.marker) + 1:-1]
+            shown = f"⁽{numbers}{place}⁾"
         elif shown[:1].isdigit():
             shown = shown.replace(" ", "").translate(_SUPERSCRIPT)
         else:

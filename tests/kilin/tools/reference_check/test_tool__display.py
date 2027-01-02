@@ -79,7 +79,8 @@ def _citations(sentence: Sentence, *markers) -> list[Citation]:
     for text, *numbers in markers:
         start = sentence.text.index(text)
         # A numeric marker is recorded without what stands around it.
-        printed = re.fullmatch(r"(?:Ref\. |[\[(])?(\d[^])]*).?", text)
+        printed = re.fullmatch(
+            r"(?:Ref\. |[\[(])?(\d+(?:[, –]+\d+)*)(?:, p.*)?.?", text)
         found.append(Citation(
             tuple(numbers), printed[1] if printed else text, sentence, start,
             start + len(text),
@@ -123,6 +124,9 @@ class TestSentences(unittest.TestCase):
              [("[5, 7–9]", 5, 7, 8, 9), ("[2]", 2)],
              "Cells grow **⁽⁵,⁷⁻⁹⁾** fast ⁽²⁾.",
              "Cells grow [5, 7–9] fast [2]."),
+            ("Cells grow [5, 7, p. 12] fast.", [("[5, 7, p. 12]", 5, 7)],
+             "Cells grow **⁽⁵,⁷, p. 12⁾** fast.",
+             "Cells grow [5, 7, p. 12] fast."),
             ("Cells grow (5) fast.", [("(5)", 5)],
              "Cells grow **⁽⁵⁾** fast.", "Cells grow [5] fast."),
             ("As Ref. 5 shows, cells grow.", [("Ref. 5", 5)],

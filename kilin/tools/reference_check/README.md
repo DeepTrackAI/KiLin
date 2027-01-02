@@ -127,9 +127,9 @@ claims are provisional until the file has been checked.
 
 The text before the list is searched for these forms (`_citations.py`):
 
-- **Numbers in brackets** (`[3]`, `[2, 5–7]`) or parentheses (`(6,7)`), if the
-  paper uses parentheses more often. The number of an equation or a step is no
-  citation.
+- **Numbers in brackets** (`[3]`, `[2, 5–7]`, `[3, Theorem 1.2]`) or
+  parentheses (`(6,7)`), if the paper uses parentheses more often. The number
+  of an equation or a step is no citation.
 - **Labels in brackets** (`[Ash70, LDS+02]`, `[S1–S3]`), if the list has these
   labels. The answer shows the numbers of the entries in their place.
 - **Raised numbers** in a PDF. The font size and position of the print have to

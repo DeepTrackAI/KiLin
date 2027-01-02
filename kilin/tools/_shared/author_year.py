@@ -166,7 +166,7 @@ _YEAR: Final[str] = (
 _YEARS: Final[str] = rf"{_YEAR}(?:\s*,\s*(?:{_YEAR}|[a-z]\b(?!\.)))*"
 _LOCATOR: Final[str] = (
     rf"(?:\s*[,:]\s*(?i:{_WORDS.PLACES_IN_A_WORK})\s*"
-    r"[\w–\-]+(?:\s*[–\-]\s*\w+)?)"
+    r"[\w.–\-]+(?:\s*[–\-]\s*\w+)?)"
 )
 _WORK: Final[re.Pattern[str]] = re.compile(
     rf"(?P<authors>{_authors(_NAME_TWO)})\s*,?\s+(?P<years>{_YEARS})"

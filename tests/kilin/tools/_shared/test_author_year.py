@@ -112,6 +112,11 @@ class TestMarkers(unittest.TestCase):
              [("smith", "", 1, "2020", "")]),
             ("Smith et al.(2020) showed", "Smith et al.(2020)",
              [("smith", "", 3, "2020", "")]),
+            ("Smith (2020, Theorem 1.2) showed", "Smith (2020, Theorem 1.2)",
+             [("smith", "", 1, "2020", "")]),
+            ("Smith (2020, and references therein) showed",
+             "Smith (2020, and references therein)",
+             [("smith", "", 1, "2020", "")]),
         ):
             with self.subTest(text=text):
                 markers = find_markers(text)

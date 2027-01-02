@@ -34,14 +34,18 @@ class TestSplitSentences(unittest.TestCase):
     def test_abbreviations_do_not_end_sentences(self) -> None:
         text = (
             "Together with Ref. 50, these data agree (Fig. 5A). As in "
-            "Eq. 3 and refs. 12,13, the fit holds. A new sentence starts."
+            "Eq. 3 and refs. 12,13, the fit holds [3, Thm. 2; 4, Prop. A.1; "
+            "5, Lem. 7; 6, Cor. 8; 7, Def. 9; 8, Ch. 1; 9, Chap. 2]. A new "
+            "sentence starts."
         )
         sentences = split_sentences([chunk("a", text)], min_words=1)
         self.assertEqual(
             [s.text for s in sentences],
             [
                 "Together with Ref. 50, these data agree (Fig. 5A).",
-                "As in Eq. 3 and refs. 12,13, the fit holds.",
+                "As in Eq. 3 and refs. 12,13, the fit holds [3, Thm. 2; 4, "
+                "Prop. A.1; 5, Lem. 7; 6, Cor. 8; 7, Def. 9; 8, Ch. 1; 9, "
+                "Chap. 2].",
                 "A new sentence starts.",
             ],
         )

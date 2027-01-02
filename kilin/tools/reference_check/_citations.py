@@ -5,8 +5,9 @@ reference, the sentence that cites it. This module finds numbered
 citation markers in the paper's body (the passages before its reference
 list) and maps each to reference numbers. These styles are supported:
 
-1. **Brackets**: ``[3]``, ``[3,4]``, ``[1–4]``, ``[2, 5–7]``. Brackets are
-   unambiguous, so only numbers outside 1–``max_range`` are rejected.
+1. **Brackets**: ``[3]``, ``[3,4]``, ``[1–4]``, ``[2, 5–7]``, also with a
+   place in the work, ``[3, Theorem 1.2]``. Brackets are unambiguous, so
+   only numbers outside 1–``max_range`` are rejected.
    Parentheses (``(3)``, ``(15,30–32)``, Cell Press and PNAS) are used
    the same way when a paper has more of them than brackets; a number
    shortly after an equation sign is an equation number, not a citation.
@@ -108,6 +109,7 @@ import statistics
 from typing import Final
 
 from kilin.chunking import Chunk
+from kilin.languages import DOCUMENTS
 from kilin.sources._extraction import _readable_signs
 from kilin.tools._shared.author_year import entry_keys, find_markers, resolve
 from kilin.tools._shared.references import LABEL
@@ -144,8 +146,11 @@ _NUMBERS: Final[str] = r"\d{1,3}(?:\s*[,–-]\s*\d{1,3})*"
 # What stands in square brackets, and a label such as "Ash70" there.
 _IN_BRACKETS: Final[re.Pattern[str]] = re.compile(r"\[[^\[\]]+\]")
 _LABEL: Final[re.Pattern[str]] = re.compile(rf"\b{LABEL}(?!\w)")
-# A bracketed citation: "[3]", "[1–4]", "[2, 5–7]".
-_BRACKET: Final[re.Pattern[str]] = re.compile(rf"\[(?P<n>{_NUMBERS})\]")
+# A bracketed citation: "[3]", "[1–4]", "[2, 5–7]", "[3, Theorem 1.2]".
+_BRACKET: Final[re.Pattern[str]] = re.compile(
+    rf"\[(?P<n>{_NUMBERS})"
+    rf"(?:,\s*(?i:{DOCUMENTS.papers.PLACES_IN_A_WORK})[^\[\]]{{0,60}})?\]"
+)
 # A parenthesized citation (Cell Press, PNAS): "(3)", "(6,7)", "(15,30–32)".
 _PARENTHESIS: Final[re.Pattern[str]] = re.compile(rf"\((?P<n>{_NUMBERS})\)")
 # Characters shortly before a parenthesized number that make it an

@@ -104,6 +104,25 @@ class TestBrackets(unittest.TestCase):
         self.assertEqual(scan.uncited, (3, 6))
         self.assertEqual(scan.beyond_list, (7,))
 
+    def test_place_in_the_cited_work(self) -> None:
+        for shown, marker, numbers in (
+            ("[3, Theorem 1.2]", "3", (3,)),
+            ("[2, 3, Thm. A.1]", "2, 3", (2, 3)),
+            ("[2–4, pp. 5–7]", "2–4", (2, 3, 4)),
+            ("[3,\nSec. II B]", "3", (3,)),
+            ("[3, §5]", "3", (3,)),
+            ("[3, and references therein]", "3", (3,)),
+            ("[1, log 5]", None, ()),
+            ("[1, 5-a]", None, ()),
+        ):
+            with self.subTest(shown=shown):
+                text = f"Kites fly for long {shown} in spring."
+                scan = find_citations((chunk("a", text),), 5, None, RULES)
+                self.assertEqual(
+                    [(text[cited.start:cited.end], cited.marker, cited.numbers)
+                     for cited in scan.citations],
+                    [(shown, marker, numbers)] if marker else [])
+
     def test_few_brackets_without_superscripts(self) -> None:
         # Fewer than bracket_markers_min, but nothing else to look for.
         rules = CitationRules(

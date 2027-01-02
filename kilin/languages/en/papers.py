@@ -145,8 +145,15 @@ ACCESSED: Final[str] = (
 EDITORS: Final[str] = r"eds?|editors?"
 # Behind the name of a son: "King, M. L., Jr.".
 JUNIOR: Final[str] = r"Jr|Sr"
-# Where in a cited work: "p. 12", "Fig. 3".
-PLACES_IN_A_WORK: Final[str] = r"pp?\.|chap\.|ch\.|sec\.|§|fig\.|figs\.|table"
+# Where in a cited work: "p. 12", "Fig. 3", "Theorem 1.2"; or in what it cites:
+# "and references therein".
+PLACES_IN_A_WORK: Final[str] = (
+    r"pp?\.|ch(?:ap)?\.|chapters?\b|sect?\.|sections?\b|§|appendix\b"
+    r"|figs?\.|figures?\b|tables?\b|eqs?\.|equations?\b"
+    r"|th(?:eore)?ms?\b\.?|lem(?:mas?\b|\.)|prop(?:ositions?\b|\.)"
+    r"|cor(?:ollary\b|\.)|def(?:initions?\b|\.)|remarks?\b|examples?\b"
+    r"|and\s+references"
+)
 # In and in front of the name of an organization: "The National Institutes of
 # Health".
 THE: Final[str] = "The"
