@@ -654,7 +654,7 @@ linked earlier turns where available, and revalidate the resulting paths
 against current selection and eligibility. After a search of the whole project,
 the document that the last answer cites
 [comes first](retrieval_pipeline.md#follow-up-questions), or is searched alone if
-the answering model finds
+a model finds
 [the answer in it](retrieval_pipeline.md#the-document-of-the-last-answer).
 Historical identities do not grant permission to read. Output-only revisions can
 use the earlier answer without treating an output name as an input document.

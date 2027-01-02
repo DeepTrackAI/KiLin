@@ -519,6 +519,11 @@ class ToolContext:
         decoding, such as whether the passages found answer the question;
         the conversation is untouched. None for contexts without it, where
         tools fall back to ``ask_router``. Defaults to ``None``.
+    ask_judge: Callable[[str, str, int], str] | None, optional
+        Asks the larger one of the answering model and the router model in
+        the same way. For a question that decides which files are searched,
+        because a small model says yes too easily. None for contexts without
+        it, where tools fall back to ``ask_check``. Defaults to ``None``.
     suggestions: Callable[[], Sequence[Suggestion]] | None, optional
         Returns the project's suggested questions, each with ``intent`` and
         ``question`` (``kilin.question_suggestions.Suggestion``), possibly
@@ -583,6 +588,7 @@ class ToolContext:
     source_root: Path | None = None
     card: Callable[[Path], Mapping[str, str] | None] | None = None
     ask_check: Callable[[str, str, int], str] | None = None
+    ask_judge: Callable[[str, str, int], str] | None = None
     suggestions: Callable[[], Sequence[Suggestion]] | None = None
     fixed_suggestions: tuple[str, ...] = ()
     source_view: (

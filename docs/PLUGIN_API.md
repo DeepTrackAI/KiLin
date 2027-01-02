@@ -212,6 +212,7 @@ answered in another way.
 | `ask_model(system, prompt, max_new_tokens)` | Internal answering-model call under the tool's model policy. `None` for the budget inherits the session limit. |
 | `instruct(system, *, source_count=None, incomplete_coverage=False)` | For calls that write text for the user, not for reading notes, checks or selection: compose effective project and intent instructions, optionally activating named conditions using the distinct physical sources actually citable in this call (zero means none; None opts out). Pass incomplete/unknown original coverage explicitly. Call before prompt-size checks; no inference. With no request instructions, returns the local prompt unchanged. |
 | `ask_check(system, prompt, max_new_tokens)` | Optional short answering-model check, without thinking; otherwise use `ask_router`. |
+| `ask_judge(system, prompt, max_new_tokens)` | The same for the larger one of the answering model and the router model, for a question that decides which files are searched; otherwise use `ask_check`. |
 | `write(system, prompt, max_new_tokens)` | Stream the final answer using session policy; return that reply and set `ToolResult.streamed=True`. |
 | `model_id`, `model_attempt_count()` | Model identifier and optional cumulative internal-generation attempt count. |
 | `progress(message, **details)`, `done(message, **details)` | Report progress and result status. |
@@ -223,11 +224,11 @@ answered in another way.
 
 Compact chat context is a direct-answer feature, not a tool callback
 capability. Enabling `history.compact_context` does not add excerpts to
-`ToolRequest`, `instruct()`, `ask_model()`, `write()`, `ask_router()` or
-`ask_check()`, nor to `ToolRequest.text` and `earlier`. Do not copy the
-direct-answer section into tool prompts, including final synthesis. This keeps
-parser inputs, evidence authorization and tool-owned prompt budgets independent
-of optional prior-chat context.
+`ToolRequest`, `instruct()`, `ask_model()`, `write()`, `ask_router()`,
+`ask_check()` or `ask_judge()`, nor to `ToolRequest.text` and `earlier`. Do not
+copy the direct-answer section into tool prompts, including final synthesis. This
+keeps parser inputs, evidence authorization and tool-owned prompt budgets
+independent of optional prior-chat context.
 
 Optional callbacks may be `None` in notebooks or headless tests. A tool must
 handle their absence according to the documented operation rather than assume

@@ -215,7 +215,7 @@ class TestSearchSources(unittest.TestCase):
             (False, "yes", everything, "preferred"),
         ):
             with self.subTest(answers=answers, reply=reply):
-                self.context.ask_check = ask = Mock(return_value=reply)
+                self.context.ask_judge = ask = Mock(return_value=reply)
                 self.context.record_source_resolution.reset_mock()
                 services, decision = resolved_search_sources(
                     request, self.context, related=RELATED, answers=answers)
@@ -241,7 +241,7 @@ class TestSearchSources(unittest.TestCase):
     def test_user_wants_another_answer(self) -> None:
         """The document alone has not given the right one."""
 
-        self.context.ask_check = Mock(return_value="yes")
+        self.context.ask_judge = Mock(return_value="yes")
         question = "Who paid for it?"
         services, _ = resolved_search_sources(
             ToolRequest(question, question, earlier=(EarlierTurn(
@@ -249,15 +249,35 @@ class TestSearchSources(unittest.TestCase):
                 source_resolution=DocumentResolution("project").record()),),
                 another_way=True), self.context, answers=True)
         self.assertEqual(len(services.chunks), 4)
-        self.context.ask_check.assert_not_called()
+        self.context.ask_judge.assert_not_called()
+
+    def test_larger_model_is_asked_if_the_host_has_it(self) -> None:
+        question = "Who paid for it?"
+        request = ToolRequest(question, question, earlier=(EarlierTurn(
+            1, "How many mice are there?", paths=(Path("a.md"),),
+            source_resolution=DocumentResolution("project").record()),))
+        self.context.rank = lambda text: [
+            HybridResult(1.0, item, ("semantic",))
+            for item in self.context.chunks]
+        models = ("ask_judge", "ask_check", "ask_router")
+        for number, name in enumerate(models):
+            with self.subTest(asked=name):
+                for other in models[:number]:
+                    setattr(self.context, other, None)
+                for other in models[number:]:
+                    setattr(self.context, other, Mock(return_value="no"))
+                resolved_search_sources(request, self.context, answers=True)
+                getattr(self.context, name).assert_called_once()
+                for other in models[number + 1:]:
+                    getattr(self.context, other).assert_not_called()
 
     def test_nothing_is_asked_about_a_named_document(self) -> None:
-        self.context.ask_check = Mock()
+        self.context.ask_judge = Mock()
         for question in ("What does b.md say?", "How many mice are there?",
                          "Which papers have more mice than b.md?"):
             with self.subTest(question=question):
                 self._read(question, answers=True)
-        self.context.ask_check.assert_not_called()
+        self.context.ask_judge.assert_not_called()
 
     def test_policy_of_the_tool(self) -> None:
         policy = SourcePolicy(purpose="lookup")

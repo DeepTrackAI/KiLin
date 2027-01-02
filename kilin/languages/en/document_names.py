@@ -4,6 +4,7 @@ Key Features
 ------------
 - Descriptions: "the 2017 paper", "the earlier framework".
 - Names of authors with a noun: "Smith's paper".
+- A study by who made it or by its year: "the study by Smith".
 - Names of linked files, such as a supplement.
 - Words for the kind of a document: "the letter", "the two studies".
 
@@ -33,8 +34,8 @@ __all__ = [
     "DOCUMENT_PHRASE", "DOCUMENT_WORDS", "IGNORED",
     "INDEFINITE", "JOINING", "LINKED_CONTENT_WORDS",
     "LINKED_FILE_WORDS", "MENTIONS_OF", "NAME", "NEWEST", "NOTEBOOK_MARKERS",
-    "NO_NAMES", "OLDEST", "OR", "POSSESSIVE", "SMALL_WORDS", "TEST_WORDS",
-    "YEAR_AFTER",
+    "NO_NAMES", "OLDEST", "OR", "OTHER_STUDY", "POSSESSIVE", "SMALL_WORDS",
+    "STUDY_OF", "TEST_WORDS", "YEAR_AFTER",
 ]
 
 # Nouns that end a description of one document.
@@ -162,6 +163,39 @@ NAME: Final[re.Pattern[str]] = re.compile(
     r"(?P<name>[^\W\d_]+)(?![\w/-]|\.+[\w/-])",
     re.MULTILINE,
 )
+# One to four words of a name: "Nora Brink", "N. Brink", "O'Hara", "the Forest
+# Board". Each begins with a letter that is not one of a to z.
+_NAME_WORD: Final[str] = (
+    r"(?-i:[^\W\d_a-z])(?:\.|[\w-]*(?:['\u2019](?!s\b)[\w-]+)*)"
+)
+_WHO: Final[str] = rf"{_NAME_WORD}(?:\s+{_NAME_WORD}){{0,3}}"
+# What stands in front of a name without a capital: "van der Meer".
+_BEFORE_NAME: Final[str] = (
+    r"(?:(?:al|an?|bin|d[aeiou]|de[lnrs]|dos|el|ibn|l[ae]|te[nr]|the|v[ao]n)"
+    r"\s+){0,3}"
+)
+_A_YEAR: Final[str] = r"(?:19|20)\d\d\b"
+_STUDY: Final[str] = (
+    r"(?:article|book|letter|manuscript|paper|preprint|publication|report"
+    r"|review|studie|study|survey|thesis|work)s?(?![a-z])"
+)
+# A study that a question names itself, also if no file fits: "the study by
+# Brink", "the work of Brink", "the survey of 2022", "the Brink survey",
+# "Brink's article", "Brink et al.", "Brink and Vroom (2020)". The only group
+# that matches has the name or the year. Not "the study of DNA", "the work done
+# by Brink" and "the results of 2022", which can be about the document of the
+# last answer, and not "Let's study it".
+STUDY_OF: Final[re.Pattern[str]] = re.compile(
+    rf"\b(?:{_STUDY}\s+by|(?:article|paper|work)s?\s+of)\s+{_BEFORE_NAME}"
+    rf"(?P<by>{_WHO})"
+    rf"|\b{_STUDY}\s+(?:from|of|published\s+in)\s+(?P<year>{_A_YEAR})"
+    rf"|\bthe\s+(?P<called>{_WHO}|{_A_YEAR})\s+{_STUDY}"
+    rf"|(?<=\s)(?P<whose>{_WHO}){POSSESSIVE}\s+{_STUDY}"
+    rf"|\b(?P<cited>{_WHO})(?:{AND_OTHERS}|\s+\({_A_YEAR}\))",
+    re.IGNORECASE,
+)
+# What KíLín reads in its place.
+OTHER_STUDY: Final[str] = "another study"
 # Behind the name of a file: "the hinton paper" is ``hinton.pdf``.
 DOCUMENT_MARKERS: Final[str] = (
     rf"(?:{DOCUMENT_NOUNS}|documents?(?![a-z]))"

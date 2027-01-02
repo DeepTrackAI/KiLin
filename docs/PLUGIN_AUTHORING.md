@@ -236,8 +236,8 @@ must give the same model calls, answer and files. Users repeat an answer this
 way, and [system tests](system_testing.md) compare versions of KíLín with it.
 
 - **Model calls:** use those of the context (`ask_model`, `write`,
-  `ask_check`, `ask_router`). KíLín sets their seeds. A model that a tool loads
-  itself would be sampled without one.
+  `ask_check`, `ask_judge`, `ask_router`). KíLín sets their seeds. A model that a
+  tool loads itself would be sampled without one.
 - **Random choices:** draw them only from `context.rng`, such as
   `context.rng.choice(items)`. The functions of the module `random`, a
   generator of your own, and random identifiers differ each time.

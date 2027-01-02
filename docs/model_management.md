@@ -566,9 +566,11 @@ example a conversation title).
 
 Short judgements about what a message wants, such as
 [a second opinion](answering_pipeline.md#a-second-opinion-on-reports) on the
-router's choice, go to the larger of the two models. `model_size()` in
-`kilin/model_settings.py` reads the size from the name: 8 billion parameters for
-"Qwen3-8B". If one of the names does not tell it, the answering model judges.
+router's choice, go to the larger of the two models. So does the question whether
+[the document of the last answer](retrieval_pipeline.md#the-document-of-the-last-answer)
+is enough. `model_size()` in `kilin/model_settings.py` reads the size from the
+name: 8 billion parameters for "Qwen3-8B". If one of the names does not tell it,
+the answering model judges.
 
 Switching an active conversation keeps the project indexes and compatible
 loaded sessions. Switching a chat model has backend-specific constraints;

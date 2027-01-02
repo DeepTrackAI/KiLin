@@ -67,7 +67,7 @@ from kilin.retrievals.document_reading import (
     _AUTHOR, _MIN_STEM_LENGTH, _explicit_mentions, _names_author, _names_stem,
 )
 from kilin.retrievals.source_descriptions import (
-    NO_PAPER, _description_mentions,
+    NO_PAPER, _description_mentions, _resolve_candidates, _tokens,
 )
 from kilin.retrievals.source_coverage import asks_for_all_sources
 from kilin.source_views import SourceScope, SourceViewConflict
@@ -1142,6 +1142,84 @@ def _without_names(
     return DocumentResolution("project", reason="project-wide request")
 
 
+def _discussed(
+    request: ToolRequest, known: Sequence[Path],
+    cards: Mapping[Path, Mapping[str, str]], authors: bool,
+    documents: Sequence[Path], *, allow_set: bool = False,
+) -> DocumentResolution:
+    """Return the document of the last answer, whether it was named or not.
+
+    Parameters
+    ----------
+    request: ToolRequest
+        Request including its eligible earlier turns.
+    known: Sequence[pathlib.Path]
+        Current and known inactive source identities.
+    cards: Mapping[pathlib.Path, Mapping[str, str]]
+        Accepted document-identifying metadata.
+    authors: bool
+        Whether author-prefix inference is enabled.
+    documents: Sequence[pathlib.Path]
+        The documents that belong to no other file, if they are known.
+    allow_set: bool, optional
+        Accept several documents that the earlier turn saved as its operands.
+        Defaults to ``False``.
+
+    Returns
+    -------
+    DocumentResolution
+        From ``_antecedent``, or else from ``_without_names``.
+
+    """
+    named = _antecedent(request, known, cards, authors, allow_set=allow_set)
+    return named if named.resolved else _without_names(request, documents)
+
+
+def _with_other_studies(
+    text: str, request: ToolRequest, known: Sequence[Path],
+    cards: Mapping[Path, Mapping[str, str]], documents: Sequence[Path],
+) -> str:
+    """Replace a study that a request names itself by "another study".
+
+    Parameters
+    ----------
+    text: str
+        Normalized request.
+    request: ToolRequest
+        Request with its capital letters and its earlier turns.
+    known: Sequence[pathlib.Path]
+        Current and known inactive source identities.
+    cards: Mapping[pathlib.Path, Mapping[str, str]]
+        Accepted document-identifying metadata.
+    documents: Sequence[pathlib.Path]
+        The documents that belong to no other file, if they are known.
+
+    Returns
+    -------
+    str
+        The text without "study by Brink", so that this study is not taken
+        for the document of an earlier turn. The text stays as it is if the
+        author or the year stands on the card of the document that the last
+        answer was about: then it is this one.
+
+    """
+    found = [*_NAMES.STUDY_OF.finditer(
+        unicodedata.normalize("NFC", request.question))]
+    if not found:
+        return text
+    last = _discussed(
+        replace(request, earlier=request.earlier or request.related),
+        known, cards, True, documents).paths
+    described = {path: card for path, card in cards.items()
+                 if path in last and NO_PAPER not in card}
+    for match in found:
+        # The last word is the surname, or the year.
+        name = _tokens(match[match.lastgroup])[-1:]
+        if not _resolve_candidates(name, described):
+            text = text.replace(_normalize(match[0]), _NAMES.OTHER_STUDY)
+    return text
+
+
 def _can_be(words: re.Match[str] | None, paths: Sequence[Path]) -> bool:
     """Whether documents can be the ones that a request refers back to.
 
@@ -1391,8 +1469,12 @@ def resolve_documents(
                 _TEXTS.AND_NAMED.format(reason=earlier.reason),
                 earlier.antecedents, spellings,
             ))
+    # "The study by Brink" is not the one of an earlier turn. In a question
+    # about code, a name is no author.
+    plain = text if named or not authors else _with_other_studies(
+        text, request, known, cards, documents)
     # Behind a cited document, "it" is this document.
-    before = text[:named[0].start] if cited else text
+    before = plain[:named[0].start] if cited else plain
     pronoun = bool(
         not paths and _WORDS.BACK.search(before) and not project_wide
         and (request.earlier or authors and has_document_antecedent(before))
@@ -1454,7 +1536,7 @@ def resolve_documents(
             reason = earlier.reason
     if paths:
         others = widen and _needs_others(
-            text, named, set_back, len(paths) == 1)
+            plain, named, set_back, len(paths) == 1)
         wider = remainder or others
         if comparison and not remainder:
             # What else they are compared with stands in front of the first
@@ -1496,17 +1578,16 @@ def resolve_documents(
         # "Do they agree?": what was compared or cited last comes first. The
         # words can also mean other things of the answer, so the rest of the
         # project is searched too.
-        discussed = _antecedent(
-            request, known, cards, authors, allow_set=True)
-        if not discussed.resolved:
-            discussed = _without_names(request, documents)
+        discussed = _discussed(
+            request, known, cards, authors, documents, allow_set=True)
         if len(discussed.paths) > 1 and available(discussed).resolved:
             return replace(discussed, status="preferred")
     if project_wide:
         return project("project-wide request")
     if remainder:
         return project("project-wide comparison")
-    if route and request.earlier:
+    # Nobody has to be asked whether another study is another one.
+    if route and request.earlier and plain == text:
         earlier = _antecedent(request, known, cards, authors)
         # About the only document of a project, there is nothing to decide.
         if earlier.resolved and earlier.paths != tuple(documents):
@@ -1535,13 +1616,11 @@ def resolve_documents(
     found = project("project-wide request")
     if (widen and request.related and not named
             and not _USE.SEVERAL.search(text)
-            and not _needs_others(text, (), False, True)
-            and "used" not in _uses(text, _references(text, ()))):
+            and not _needs_others(plain, (), False, True)
+            and "used" not in _uses(plain, _references(plain, ()))):
         # Only the router sees that the question goes on.
-        request = replace(request, earlier=request.related)
-        last = _antecedent(request, known, cards, authors)
-        if not last.resolved:
-            last = _without_names(request, documents)
+        last = _discussed(replace(request, earlier=request.related),
+                          known, cards, authors, documents)
         if (len(last.paths) == 1 and last.paths != tuple(documents)
                 and available(last).resolved):
             found = replace(found, alone=replace(last, status="restricted"))

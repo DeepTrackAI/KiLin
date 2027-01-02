@@ -237,7 +237,7 @@ def resolved_search_sources(
     answers: bool, optional
         Whether the tool answers a question. Then the document of an earlier
         answer that the question points back to is searched alone, if the
-        answering model finds the answer in it. Not if the user wants another
+        larger model finds the answer in it. Not if the user wants another
         answer than the last one. Defaults to ``False``, for a tool that
         lists or counts something.
 
@@ -302,7 +302,8 @@ def resolved_search_sources(
         decision = replace(decision, enough=passages_answer(
             request.question,
             [_located_text(item.chunk) for item in ranking],
-            context.ask_check or context.ask_router, ranked=True,
+            context.ask_judge or context.ask_check or context.ask_router,
+            ranked=True,
         ))
     record_resolution(context, decision)
     decision = decision.used()

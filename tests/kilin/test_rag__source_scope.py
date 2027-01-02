@@ -1337,11 +1337,11 @@ class TestLiveSourceScope(unittest.TestCase):
 
         """
         self.session.turns = [self.search_that_found(self.b)]
-        with patch.object(self.session, "_ask_check",
-                          return_value=reply) as check:
+        with patch.object(self.session, "_ask_judge",
+                          return_value=reply) as judge:
             turn = self.ask(question, **{
                 "use_router": True, "intent": self.bounded(), **options})
-        return turn, [call.args[1] for call in check.call_args_list]
+        return turn, [call.args[1] for call in judge.call_args_list]
 
     @staticmethod
     def bounded(**options):
@@ -1440,6 +1440,10 @@ class TestLiveSourceScope(unittest.TestCase):
             ("Do our results agree with it?", {}),
             ("What are its limits, according to all files?", {}),
             ("Which experiments failed?", {}),
+            # It names another study itself.
+            ("What does the study by Moreau report?", {"related": (1,)}),
+            ("What does the study by Moreau report?", {"dropped": (1,)}),
+            ("How many mice died in Moreau's study?", {"dropped": (1,)}),
         ):
             with self.subTest(question=question, options=options):
                 turn, prompts = self.follow_up("no", question, **options)
@@ -1457,6 +1461,45 @@ class TestLiveSourceScope(unittest.TestCase):
                     trace_turn_id=None, report_phase=Mock())
                 request = runner.call_args.args[1]
                 self.assertIs(request.another_way, wanted)
+
+    def test_larger_model_tells_whether_it_is_enough(self):
+        """A small one finds too easily that a document has the answer."""
+        for answering, routing, larger in (
+            ("example/a-1.7B", "example/r-4B", True),
+            ("example/a-8B", "example/r-4B", False),
+        ):
+            with self.subTest(answering=answering), \
+                    patch.object(rag, "side_reply",
+                                 return_value="no") as side, \
+                    patch.object(rag, "run_tool", return_value=ToolResult(
+                        "ok", (), {})) as runner:
+                self.session.turns = [self.search_that_found(self.b)]
+                answers = self.session.chat_session
+                router = Mock(input_token_total=0, output_token_total=0)
+                answers.model_id = answering
+                self.session.router_model = routing
+                self.session._router_session = router
+                asked = router if larger else answers
+                turn = self.ask("What are its limits?", use_router=True,
+                                intent=self.bounded())
+                self.assertIs(
+                    turn.parameters["source_resolution"]["alone"]["enough"],
+                    False)
+                # Other side replies are the summary of the answer.
+                self.assertEqual(
+                    [call.args[0] for call in side.call_args_list
+                     if "You check search results" in call.args[1]], [asked])
+                # A tool gets it beside the check of its own passages.
+                self.session._run_tool(
+                    ToolUse("project_inventory", None), "Who paid?",
+                    RouteDecision("test_intent", True), trace_turn_id=None,
+                    report_phase=Mock())
+                context = runner.call_args.args[2]
+                for ask, model in ((context.ask_judge, asked),
+                                   (context.ask_check, answers)):
+                    self.assertEqual(ask("system", "prompt", 8), "no")
+                    side.assert_called_with(
+                        model, "system", "prompt", max_new_tokens=8)
 
     def test_question_that_only_the_router_ties_to_the_last_one(self):
         """Its words name no document, and nothing in them points back."""
