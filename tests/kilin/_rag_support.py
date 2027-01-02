@@ -229,10 +229,11 @@ class _Session(rag.RAGSession):
         return ("b" * 64 if self._prepared_source_root is None
                 else super()._index_generation())
 
-    def _current_evidence_turns(self, turns, view):
+    def _current_evidence_turns(self, turns, view=None):
         """Keep the evidence of all files that the answer may use."""
-        if self._prepared_source_root is not None:
-            return super()._current_evidence_turns(turns, view)
+        if self._prepared_source_root is not None or view is None:
+            return (list(turns) if self._prepared_source_root is None
+                    else super()._current_evidence_turns(turns, view))
         allowed = set(rank_members(view))
         return [replace(turn, evidence=tuple(
             item for item in turn.evidence if item.path in allowed

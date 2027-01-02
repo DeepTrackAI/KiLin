@@ -94,7 +94,7 @@ ask(question, options)
    +-- acquire ordinary evidence when required
    |     +-- search -> ranked chunks within the resolved source view
    |     +-- document -> eligible full document with budget
-   |     +-- reuse -> verified current evidence from related turns
+   |     +-- reuse -> evidence of related turns, or a search if it is outdated
    |     +-- none -> no new evidence
    |     `-- a file that the message asks for -> read it with the last two, too
    +-- retrieve conversation memory when permitted for a direct answer
@@ -584,7 +584,8 @@ for actual selection and token accounting.
 question remains the question to answer even when search text differs.
 `RAGSession` then chooses among `search`, `document`, `reuse` and `none`; the
 last two become one of the first two if the message
-[asks for a file](#a-file-that-the-message-asks-for).
+[asks for a file](#a-file-that-the-message-asks-for), and `reuse` becomes
+`search` if it has [nothing to use again](#passages-of-earlier-answers).
 The retrieved evidence supplies exact text and source coordinates, with
 citation numbers referenced by the answer. A named-document operation may
 use a restricted [source view](retrieval_pipeline.md#source-views-and-operation-snapshots)
@@ -645,6 +646,39 @@ history and tool notes have different limits. See
 [Retrieval pipeline](retrieval_pipeline.md) for how each channel and
 `DocumentSelection` works.
 
+### Passages of earlier answers
+
+An intent with the mode `reuse` goes on from the answers to which the message is
+related, or else from the last one. It gets their passages once more, without a
+search, if **all** of them are still in the index as they were saved with the
+answer: the same text, in a file with the same content. Otherwise it searches,
+like any other question that points back to an earlier one. So there is a search
+
+- after an answer of a tool. It saves no versions of its files, and it cites only
+  a few passages or single lines, which seldom tell more than the answer itself;
+- after a change of one of these files. Without it, the passages of this file
+  would be missing, and nothing would say so;
+- if none of the passages is from a document that the message is about.
+
+An intent that only reworks an answer ("Half as long, please.", "In German,
+please.") needs no passages for this: what it needs is in the answer. It has
+`search_instead: false` in its
+[retrieval object](PROJECT_TYPE_SCHEMA.md#retrieval-object). If it cannot use the
+earlier passages again, it works on the answer alone, without a search and without
+citations, like "Make it shorter." In trials, a search made short answers longer and
+brought in facts from other texts, also with large models. There is a search all the
+same if the message asks for what is in a file, or if the earlier answer was cut off.
+
+Below the new answer, the user is told if a file no longer says what the earlier
+answer cites from it: "`oven.md` has changed since the earlier answer." This needs
+two things: the version of the file that was saved with the answer is another one,
+and a line or sentence of a cited passage is not in the file any more. So there is
+no such line for a file that was only read, saved again, changed in another place,
+renamed or removed, nor after an answer of a tool.
+
+The saved turn has the mode that was used in the end as `retrieval_mode`, and that
+of the intent as `intent_retrieval_mode`.
+
 ### A file that the message asks for
 
 An intent with the mode `none` works with what the user and the chat say, and
@@ -656,7 +690,7 @@ Without it, the model could only guess what the file says.
 | --- | --- | --- |
 | one file | The whole file is read, within the budget `max_tokens` of the intent. | If the earlier passages are not from this file, the project is searched as for any other question. |
 | several files | Their best passages are read. | The same, if one of them is not among the earlier passages. |
-| no file | Nothing is read. | The earlier passages are used again. |
+| no file | Nothing is read. | The earlier passages are used again, [if they can be](#passages-of-earlier-answers). |
 
 With the mode `reuse`, a message can name a file also by its kind: "Does the
 letter agree with play.md?", "What do the two bills say?". If the earlier
@@ -686,8 +720,9 @@ request only reads files with the role `reviewer_comments`." The model is not
 told, because it then refuses to work on a text that the message brings itself.
 
 No file is read for small talk (an intent with neither history nor retrieval),
-for a mere change of the last answer ("Make it shorter."), for a question about
-the chat, and in a call with `reuse_evidence=True`.
+for a mere change of the last answer ("Make it shorter.") and for a question about
+the chat. A call with `reuse_evidence=True` keeps to the earlier passages, unless
+none of them is from a file that the message names.
 
 ## Answer production: model versus tool
 

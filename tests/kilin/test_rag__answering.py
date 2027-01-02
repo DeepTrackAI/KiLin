@@ -775,23 +775,6 @@ class TestRAGAnswerOrchestration(unittest.TestCase):
         self.assertEqual(turn.parameters["evidence_from_turns"], [1, 2])
         mocks.retrieve.assert_not_called()
 
-    def test_answer_tells_that_no_earlier_reference_is_current(self) -> None:
-        session = _session()
-        session.turns = [_turn("One", evidence=(_evidence(),))]
-        pieces = []
-        with _answer_patches(session, _intent(RETRIEVAL_MODE_REUSE)), \
-                patch.object(session, "_current_evidence_turns",
-                             return_value=[_turn("One", evidence=())]):
-            answer = session.ask("Explain it further.", use_router=False,
-                                 token_callback=pieces.append)
-        self.assertEqual(session.turns[-1].evidence, ())
-        notice = (
-            "\n\nThe passages cited before cannot be used for this answer, "
-            "for example because a file has changed. Please ask for a new "
-            "search of the files.")
-        self.assertEqual(answer, "model answer" + notice)
-        self.assertEqual("".join(pieces), notice)
-
     def test_reuse_evidence_override_uses_last_turn(self) -> None:
         """Honor explicit reuse of evidence from the previous answer."""
         session = _session()

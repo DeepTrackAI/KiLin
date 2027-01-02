@@ -246,6 +246,11 @@
       "summary": "Allows evidence from related earlier turns to support this intent.",
       "description": "Adds eligible previously retrieved context where supported by the conversation and intent policies."
     },
+    "project_behavior.intents.retrieval.search_instead": {
+      "title": "Search instead",
+      "summary": "Searches if the evidence of earlier answers can no longer be used.",
+      "description": "Only for the mode that reuses evidence. Disabled, the intent works on the earlier answer alone. This is for an intent that only reworks an answer, for example to shorten or translate it."
+    },
     "project_behavior.intents.retrieval.related_evidence": {
       "title": "Linked source evidence",
       "summary": "Declares relation types whose linked sources may support an ordinary intent.",

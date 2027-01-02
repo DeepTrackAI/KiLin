@@ -12,11 +12,11 @@ from tests.kilin.retrievals._support import FakeEmbeddings
 
 
 @contextmanager
-def _prepared(*, tracing=False):
+def _prepared(*, tracing=False, type_id="code"):
     """Open a model-free session with two manually added source files."""
     with TemporaryDirectory() as temp, ExitStack() as stack:
         root = Path(temp)
-        project = prepare_sources_workspace([], "code", root / "project")
+        project = prepare_sources_workspace([], type_id, root / "project")
         a = project.source / "alpha.md"
         b = project.source / "beta.md"
         a.write_text("# Alpha\nThe original diffusion result.\n")

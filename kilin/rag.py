@@ -464,7 +464,7 @@ from kilin.sources._text_cache import (
 from kilin._document_resolution import (
     DocumentResolution, DocumentResolutionError, resolve_documents,
     NamedFiles, files_to_read, has_document_antecedent, is_output_revision,
-    named_files, role_notice, with_documents_by_kind,
+    change_notice, named_files, role_notice, with_documents_by_kind,
 )
 from kilin._tool_sources import ToolSourceHost
 from kilin.tools import (
@@ -634,6 +634,8 @@ if _CITATION_MIN_MATCH > 1:
 
 # Behind the text of an answer in which the model has repeated itself.
 _REPETITION_NOTICE: Final[str] = f"*{_TEXTS.REPEATED_FROM_HERE}*"
+# Ends the parts of a passage that are looked for in a changed file.
+_LINE_OR_SENTENCE: Final[re.Pattern[str]] = re.compile(r"\n|(?<=[.!?])\s")
 
 
 def _kept_text(error: IncompleteModelResponse) -> str:
@@ -2024,7 +2026,8 @@ class RAGSession:
             Saved with the turn. Defaults to ``None``.
         reuse_evidence: bool, optional
             Answer from the previous turn's evidence without searching, for a
-            follow-up about the same sources. Saved with the turn. Defaults to
+            follow-up about the same sources. If this evidence is outdated,
+            they are searched all the same. Saved with the turn. Defaults to
             ``False``.
         use_router: bool, optional
             Classify the question's intent with the router model. When False,
@@ -2651,31 +2654,33 @@ class RAGSession:
                 and intent.tool is None and historical_topic is None
                 and is_output_revision(question)
             )
-            if revision_only:
-                previous = () if last_eligible is None else (last_eligible,)
-                history_ids = sorted({*history_ids, *previous})
-                mode = RETRIEVAL_MODE_NONE
-                effective["source_resolution"] = DocumentResolution(
-                    "output_only", reason="answer revision",
-                    antecedents=previous,
-                ).record()
-
+            # The answers that are changed, if the question only asks for this.
+            revised = () if last_eligible is None else (last_eligible,)
             evidence: tuple[Evidence, ...] = ()
             source_turns: list[int] = []
-            if mode == RETRIEVAL_MODE_REUSE:
+            changes = ""
+            if mode == RETRIEVAL_MODE_REUSE and not revision_only:
                 # Reuse the related turns' evidence, or the last turn's
                 # when the router related none.
-                source_turns = [
-                    number
-                    for number in decision.related_turn_ids or (
-                        last_eligible or 0,)
+                related = [
+                    number for number in decision.related_turn_ids or revised
                     if 0 < number <= len(self.turns)
                     and number not in excluded_turn_ids
-                    and self.turns[number - 1].evidence
                 ]
+                source_turns = [number for number in related
+                                if self.turns[number - 1].evidence]
+                earlier = [self.turns[number - 1] for number in source_turns]
+                if earlier and (
+                        self._current_evidence_turns(earlier) != earlier):
+                    # Some of it is not in the files any more.
+                    source_turns = []
+                    changes = change_notice(self._changed_sources(earlier))
                 if not source_turns:
-                    # Nothing to reuse, so search instead.
-                    mode = RETRIEVAL_MODE_SEARCH
+                    # Search instead, unless the intent needs only the answers.
+                    revised = tuple(number for number, _, _ in _history_pairs(
+                        self.turns, related))
+                    if intent.search_instead or not revised:
+                        mode = RETRIEVAL_MODE_SEARCH
 
             named = _NamedFiles(mode)
             if (told is None and intent.tool is None and not revision_only
@@ -2691,8 +2696,17 @@ class RAGSession:
                         instructions, intent="\n\n".join(filter(None, (
                             instructions.intent, _NAMED_FILES_INSTRUCTION))))
 
+            if revision_only or (
+                    mode == RETRIEVAL_MODE_REUSE and not source_turns):
+                history_ids = sorted({*history_ids, *revised})
+                mode = RETRIEVAL_MODE_NONE
+                effective["source_resolution"] = DocumentResolution(
+                    "output_only", reason="answer revision",
+                    antecedents=revised,
+                ).record()
+
             search_text = None
-            if mode in (RETRIEVAL_MODE_SEARCH, RETRIEVAL_MODE_DOCUMENT):
+            if mode != RETRIEVAL_MODE_NONE:
                 if retrieval_query is not None:
                     search_text = retrieval_query.strip()
                 else:
@@ -2736,7 +2750,9 @@ class RAGSession:
                     "mode": mode,
                     "strategy": intent.retrieval_strategy,
                     "intent": intent.intent_id,
-                    "query_extended": search_text not in (None, question),
+                    "query_extended": (
+                        mode != RETRIEVAL_MODE_REUSE
+                        and search_text not in (None, question)),
                     "prefer_source_code": intent.prefer_source_code,
                     "source_search_depth": (
                         SOURCE_SEARCH_DEPTH
@@ -2815,7 +2831,11 @@ class RAGSession:
                     [turn.evidence for turn in previous_turns]
                 )
                 if not evidence:
-                    coverage_notice = _TEXTS.NO_REFERENCES
+                    # None is from a file that the question is about.
+                    mode = effective["retrieval_mode"] = (
+                        RETRIEVAL_MODE_SEARCH if intent.search_instead
+                        else RETRIEVAL_MODE_NONE)
+            if mode == RETRIEVAL_MODE_REUSE:
                 effective["evidence_reused"] = True
                 effective["evidence_from_turns"] = source_turns
                 report_phase(
@@ -2886,8 +2906,7 @@ class RAGSession:
             if (
                 intent.tool is None and not evidence and not states
                 and stop_answer is None
-                and mode in (RETRIEVAL_MODE_SEARCH, RETRIEVAL_MODE_DOCUMENT,
-                             RETRIEVAL_MODE_REUSE)
+                and mode in (RETRIEVAL_MODE_SEARCH, RETRIEVAL_MODE_DOCUMENT)
                 and (resolution_scope.mode != "project"
                      or paper_request(question) or all_sources)
             ):
@@ -3296,10 +3315,12 @@ class RAGSession:
 
             # These notices are deterministic, not assertions made by the
             # model. Stream them after the model's answer when needed.
-            for notice in (repetition_notice, coverage_notice, named.notice, (
-                    confirmation.text if confirmation is not None
-                    and confirmation is not told and confirmation.refused
-                    else "")):
+            for notice in (
+                repetition_notice, coverage_notice, named.notice,
+                changes if stop_answer is None else "",
+                confirmation.text if confirmation is not None
+                and confirmation is not told and confirmation.refused else "",
+            ):
                 if notice:
                     answer += "\n\n" + notice
                     if token_callback is not None:
@@ -6514,7 +6535,8 @@ class RAGSession:
         return resolve_source_view(inspection, inventory, policy, scope)
 
     def _current_evidence_turns(
-        self: RAGSession, turns: Sequence[ConversationTurn], view: SourceView,
+        self: RAGSession, turns: Sequence[ConversationTurn],
+        view: SourceView | None = None,
     ) -> list[ConversationTurn]:
         """Prepare current-evidence copies of earlier turns, not history edits.
 
@@ -6522,8 +6544,9 @@ class RAGSession:
         ----------
         turns: Sequence[ConversationTurn]
             Original saved turns, with their historical citations.
-        view: SourceView
+        view: SourceView | None, optional
             Current accepted operation, including physical content identities.
+            Defaults to ``None``, for all files of the index.
 
         Returns
         -------
@@ -6536,15 +6559,20 @@ class RAGSession:
             Unknown HTML reading modes are not reused.
 
         """
-        self._check_index_generation(view)
-        allowed = set(rank_members(view))
-        state = {item.path: item.sha256
-                 for item in view.operation.inventory.files if item.indexed}
+        allowed = {item.path for turn in turns for item in turn.evidence}
+        if view is None:
+            inventory = self._source_operation_state()[1]
+        else:
+            self._check_index_generation(view)
+            inventory = view.operation.inventory
+            allowed &= set(rank_members(view))
+        state = {item.path: item.sha256 for item in inventory.files
+                 if item.indexed and item.path in allowed}
         # Count exact identities rather than inferring missing metadata.
         # Duplicate indexed identities remain ambiguous.
         identities = Counter(
             _exact_evidence_identity(chunk)
-            for chunk in self.chunks if chunk.path in allowed
+            for chunk in self.chunks if chunk.path in state
         )
         verified: dict[Path, bool] = {}
         source = self.project.source.resolve()
@@ -6555,8 +6583,7 @@ class RAGSession:
             for item in turn.evidence:
                 path = item.path
                 digest = state.get(path)
-                if (path not in allowed or not digest
-                        or not isinstance(digests, Mapping)
+                if (not digest or not isinstance(digests, Mapping)
                         or digests.get(path.as_posix()) != digest):
                     continue
                 if (path.suffix.lower() == ".html"
@@ -6580,6 +6607,48 @@ class RAGSession:
                     retained.append(item)
             copies.append(replace(turn, evidence=tuple(retained)))
         return copies
+
+    def _changed_sources(
+        self: RAGSession, turns: Sequence[ConversationTurn],
+    ) -> tuple[Path, ...]:
+        """Find the files that no longer say what some answers cite.
+
+        Parameters
+        ----------
+        turns: Sequence[ConversationTurn]
+            Earlier answers.
+
+        Returns
+        -------
+        tuple[pathlib.Path, ...]
+            Files of the index with another content than the one saved with
+            an answer, if a line or sentence of a passage that it cites is not
+            in them any more. So a file does not count if it was only read, or
+            has changed in another place or in its line breaks. Nothing is
+            known after an answer of a tool, which saves no versions.
+
+        """
+        state = {item.path: item.sha256
+                 for item in self._source_operation_state()[1].files
+                 if item.indexed}
+        changed: dict[Path, None] = {}
+        for turn in turns:
+            cited = cited_numbers(strip_thinking(turn.answer))
+            digests = turn.parameters.get("evidence_source_sha256", {})
+            for item in turn.evidence:
+                saved = (digests.get(item.path.as_posix())
+                         if isinstance(digests, Mapping) else None)
+                if (item.citation not in cited or saved is None
+                        or state.get(item.path) in (None, saved)):
+                    continue
+                # Passages can begin at other places now, and overlap.
+                text = "".join(
+                    "".join(chunk.text.split()) for chunk in self.chunks
+                    if chunk.path == item.path)
+                if any("".join(part.split()) not in text
+                       for part in _LINE_OR_SENTENCE.split(item.text)):
+                    changed[item.path] = None
+        return tuple(changed)
 
     def _search_evidence(
         self: RAGSession,

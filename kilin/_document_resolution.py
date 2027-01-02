@@ -30,6 +30,8 @@ Module Structure
   if this is not clear.
 - ``role_notice``: tell the user which of them were not read because of their
   roles.
+- ``change_notice``: tell the user which files have changed since an answer
+  cited them.
 - ``resolve_documents``: shared deterministic selection and router fallback.
 - ``with_documents_by_kind``: the same for a search, with the documents that
   the request names by their kind.
@@ -746,6 +748,27 @@ def role_notice(paths: Sequence[Path], roles: Sequence[str]) -> str:
         len(paths), _TEXTS.NOT_READ,
         names=_listed(f"`{path.as_posix()}`" for path in paths),
         roles=_listed((f"`{role}`" for role in roles), _COMMON.OR),
+    ) if paths else ""
+
+
+def change_notice(paths: Sequence[Path]) -> str:
+    """Tell the user which files have changed since an answer cited them.
+
+    Parameters
+    ----------
+    paths: Sequence[pathlib.Path]
+        The files.
+
+    Returns
+    -------
+    str
+        One sentence, in Markdown. Empty if there are no such files.
+
+    """
+
+    return counted(
+        len(paths), _TEXTS.CHANGED_SINCE,
+        names=_listed(f"`{path.as_posix()}`" for path in paths),
     ) if paths else ""
 
 

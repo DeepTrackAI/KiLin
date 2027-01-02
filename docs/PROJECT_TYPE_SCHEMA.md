@@ -385,6 +385,7 @@ guidance; this field does not reach their prompts.
 | `mode` | `search` (default without tool), `document`, `reuse`, or `none` (required/default with tool). |
 | `strategy` | `hybrid` (default) or `source_first`. |
 | `include_related_evidence` | Boolean, false by default; related earlier conversation evidence. |
+| `search_instead` | Boolean, true by default; only for the mode `reuse`. Search if the earlier passages can no longer be used. With `false`, for an intent that only reworks an answer, work on the earlier answer alone. |
 | `related_evidence` | Ordinary intent only: array of unique declared relation IDs for linked original evidence; default empty. |
 | `related_lookup` | Ordinary intent only: array of unique declared relation IDs for linked lookup material; default empty. |
 | `target_roles` | Ordinary intent only: array of unique declared role IDs. The intent reads only files with one of them; default empty, for files of every role. |
@@ -406,7 +407,10 @@ the field. Grouped source quotas count logical anchors and passage quotas
 apply to groups, with shared physical passages counted once against global
 passage and estimated-token limits. The mode `document` reads one
 selected file/function subject to the budget, `reuse` uses related earlier
-evidence, and `none` requests no ordinary evidence. With the last two, a file
+evidence, or searches if
+[some of it is outdated](answering_pipeline.md#passages-of-earlier-answers)
+(unless `search_instead` is false), and
+`none` requests no ordinary evidence. With the last two, a file
 that the message asks for
 [is read all the same](answering_pipeline.md#a-file-that-the-message-asks-for).
 See the [retrieval pipeline](retrieval_pipeline.md) for precise behavior.
@@ -422,11 +426,12 @@ identifier syntax and its optional policy callback is validated against
 the type vocabulary; project overrides additionally use the accepted
 manifest vocabulary. Ordinary intents may retain declarations when retrieval is
 `none`, but no retrieval is enabled by these fields. Literature, writing and
-reviewing ordinary search intents declare `supplement_to` and the generic
-`attached_to` for evidence, and `bibliography_for` for lookup. The search
-intents of the other bundled types declare `attached_to`, their only
+reviewing ordinary intents that search or reuse evidence declare `supplement_to`
+and the generic `attached_to` for evidence, and `bibliography_for` for lookup.
+Those of the other bundled types declare `attached_to`, their only
 dependency. A dependent file is not an independent candidate, so without its
-relation it is searched only when the question names it. Other intents default
+relation it is searched only when the question names it, and a follow-up loses
+what the answer before it took from this file. Other intents default
 to empty arrays. Ordinary search expands the allowed
 one-hop evidence and lookup members before ranking. For example, a restricted
 manuscript search with `related_evidence: ["supplement_to"]` can rank its

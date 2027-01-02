@@ -633,9 +633,18 @@ class TestFilesBesideEarlierPassages(NamedFilesCase):
                 choose.assert_called_once()
 
     def test_caller_can_ask_for_the_same_passages(self) -> None:
-        _, turn = self._after("And what does props.md say?",
-                              reuse_evidence=True)
-        self.assertEqual(turn.parameters["retrieval_mode"], "reuse")
+        """Search only if none of them is from the file that is named."""
+
+        for message, mode, files in (
+            ("And the ghost?", "reuse", ["play.md"]),
+            ("How does it differ from props.md?", "reuse", ["play.md"]),
+            ("And what does props.md say?", "search", ["props.md"]),
+        ):
+            with self.subTest(message=message):
+                _, turn = self._after(message, reuse_evidence=True)
+                self.assertEqual(turn.answer, "A reply.")
+                self.assertEqual(turn.parameters["retrieval_mode"], mode)
+                self.assertEqual(self._files(turn), files)
 
 
 if __name__ == "__main__":

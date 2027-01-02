@@ -1184,7 +1184,9 @@ matching captured source hashes, a unique exact indexed passage (including
 page, cell, kind and section), and unchanged on-disk source bytes. Missing
 provenance is not inferred from the current index. Only files actually reused
 are hashed, not the full corpus. Unverifiable evidence is not reused as current
-support; historical citations remain unchanged.
+support; historical citations remain unchanged. An intent with the mode `reuse`
+[searches](answering_pipeline.md#passages-of-earlier-answers) if some of its
+evidence cannot be verified.
 
 ### Logical-group retrieval
 

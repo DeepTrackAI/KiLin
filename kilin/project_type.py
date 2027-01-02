@@ -506,8 +506,9 @@ class Intent:
         ``none``, ``recent``, or ``relevant`` (recent plus related turns).
     retrieval_mode: "search" | "document" | "reuse" | "none"
         ``search``, ``document`` (one whole file or function), ``reuse``
-        (the related turn's evidence), or ``none``. With the last two, a
-        file that the message asks for is read all the same.
+        (the related turn's evidence, or a search if some of it is
+        outdated), or ``none``. With the last two, a file that the message
+        asks for is read all the same.
     retrieval_strategy: "hybrid" | "source_first"
         Search pipeline used when searching: ``hybrid`` fuses passage
         ranks and ``source_first`` fuses independent source ranks.
@@ -531,6 +532,10 @@ class Intent:
     include_related_evidence: bool
         When searching, also supply the evidence cited by the earlier turns
         the router marked as related, so follow-ups keep their sources.
+    search_instead: bool
+        For the mode ``reuse``: search if the earlier passages can no longer
+        be used. ``False`` for an intent that only reworks an earlier answer,
+        such as to shorten it; it then works on the answer alone.
     prefer_source_code: bool
         When searching, rank documentation and notebook passages after
         source code unless the question asks about documentation (see
@@ -593,6 +598,7 @@ class Intent:
     requires: tuple[re.Pattern[str], ...] = ()
     needs_text: tuple[re.Pattern[str], ...] = ()
     include_related_evidence: bool = False
+    search_instead: bool = True
     prefer_source_code: bool = False
     max_tokens: int = DOCUMENT_MAX_TOKENS
     tool: ToolUse | None = None
@@ -1199,6 +1205,7 @@ def _parse_intent(
             "mode",
             "strategy",
             "include_related_evidence",
+            "search_instead",
             "related_evidence",
             "related_lookup",
             "target_roles",
@@ -1310,6 +1317,9 @@ def _parse_intent(
     related = check_bool(
         retrieval_where, retrieval, "include_related_evidence", False,
     )
+    search_instead = check_bool(
+        retrieval_where, retrieval, "search_instead", True,
+    )
     prefer_source = check_bool(
         retrieval_where, retrieval, "prefer_source_code", False,
     )
@@ -1340,6 +1350,7 @@ def _parse_intent(
         requires=_patterns(where, data, "requires"),
         needs_text=_patterns(where, data, "needs_text"),
         include_related_evidence=related,
+        search_instead=search_instead,
         prefer_source_code=prefer_source,
         max_tokens=max_tokens,
         tool=tool,

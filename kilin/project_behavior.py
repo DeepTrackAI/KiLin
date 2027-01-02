@@ -111,10 +111,10 @@ _INTENT_FIELDS: Final[frozenset[str]] = frozenset((
     "retrieval", "shortcuts", "cues", "requires", "needs_text", "thinking",
 ))
 _RETRIEVAL_FIELDS: Final[frozenset[str]] = frozenset((
-    "mode", "strategy", "include_related_evidence", "prefer_source_code",
-    "max_tokens", "max_sources", "passages_per_source", "max_passages",
-    "evidence_tokens", "coverage", "related_evidence", "related_lookup",
-    "target_roles", "grouped",
+    "mode", "strategy", "include_related_evidence", "search_instead",
+    "prefer_source_code", "max_tokens", "max_sources", "passages_per_source",
+    "max_passages", "evidence_tokens", "coverage", "related_evidence",
+    "related_lookup", "target_roles", "grouped",
 ))
 
 
@@ -267,6 +267,7 @@ def _intent_values(intent: Intent) -> dict[str, object]:
         "mode": intent.retrieval_mode,
         "strategy": intent.retrieval_strategy,
         "include_related_evidence": intent.include_related_evidence,
+        "search_instead": intent.search_instead,
         "prefer_source_code": intent.prefer_source_code,
         "max_tokens": intent.max_tokens,
     }
