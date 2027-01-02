@@ -186,6 +186,14 @@ web addresses and DOIs as they are, and a command that the paper defines
 without arguments as its text. Keys that are cited but not in the bibliography
 are listed in a note. `\nocite` is no citation.
 
+The entries of 1 and 2 are read in the form in which the BibTeX styles of
+publishers write them, for example those of the American Physical Society, the
+Association for Computing Machinery, the American Chemical Society, the
+American Psychological Association and Elsevier. The names of fields, which
+such a style writes and does not print, are left out, and the address of a link
+stands at the end of its entry. A `.bbl` file of the package `biblatex` has
+another form and is not read; its `.bib` file is.
+
 ## Checking the claims
 
 A claim is one citing sentence with one cited work. For each, the model reads

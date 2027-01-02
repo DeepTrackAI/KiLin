@@ -28,6 +28,11 @@ Key Features
     ``\\bibliography`` or ``\\addbibresource``. No file is
     discovered or opened outside the authorized source selection.
 
+- **Styles of publishers**
+
+    What a BibTeX style writes around the words of an entry, such as the
+    names of its fields, is left out.
+
 - **Citation commands**
 
     ``\\cite``, ``\\citep``, ``\\citet``, ``\\parencite``, ``\\textcite``,
@@ -85,14 +90,38 @@ __all__ = [
 
 _SHARED: Final = MESSAGES.incomplete_answers
 
-_BIBITEM: Final[re.Pattern[str]] = re.compile(
-    r"\\bibitem\s*(?:\[[^\]]*\])?\s*\{([^{}]*)\}"
-)
+_BIBITEM: Final[re.Pattern[str]] = re.compile(r"\\bibitem\s*")
+_ITEM_KEY: Final[re.Pattern[str]] = re.compile(r"\s*\{\s*([^{}]*?)\s*\}")
+# "\begin{thebibliography}", and "mcitethebibliography" in chemistry.
 _BIBLIOGRAPHY_BEGIN: Final[re.Pattern[str]] = re.compile(
-    r"\\begin\s*\{thebibliography\}"
+    r"\\begin\s*\{\w*thebibliography\}"
 )
 _BIBLIOGRAPHY_END: Final[re.Pattern[str]] = re.compile(
-    r"\\end\s*\{thebibliography\}"
+    r"\\end\s*\{\w*thebibliography\}"
+)
+# What bibliography styles write and do not print: the name of a field
+# ("\bibinfo {author} {Lee}"), the address of a preprint, whose number
+# follows, the key of an entry, and how it ends.
+_UNPRINTED: Final[re.Pattern[str]] = re.compile(
+    r"\\(?:bib(?:info|field)|Eprint|BibitemShut|APACinsertmetastar)"
+    r"\s*\{[^{}]*\}"
+    r"|\\mcite[A-Za-z]+(?:\s*\{[^{}]*\})*"
+)
+# A command of the style itself: "\mn@doi [Nature] {10.1000/182}".
+_INTERNAL: Final[re.Pattern[str]] = re.compile(
+    r"\\[A-Za-z]*@[A-Za-z@]*\s*(?:\[([^\[\]]*)\])?"
+)
+# "\href{address}{text}", up to the text.
+_LINK: Final[re.Pattern[str]] = re.compile(
+    r"\\href\s*\{([^{}]*)\}\s*(?=\{)"
+)
+# A command, a brace, space, or a word.
+_TOKEN: Final[re.Pattern[str]] = re.compile(
+    r"\\(?:[A-Za-z]+\*?|.)|[{}]|\s+|[^\\{}\s]+"
+)
+# What is left of a command between words: "Lee ,", "( )".
+_LOOSE: Final[re.Pattern[str]] = re.compile(
+    r"\s+(?=[,;:)]|\.(?:\s|$))|(?<=\()\s+"
 )
 _VERBATIM_BEGIN: Final[re.Pattern[str]] = re.compile(
     r"\\begin\s*\{(verbatim\*?|lstlisting|minted|comment|Verbatim)\}"
@@ -359,19 +388,88 @@ def _bibitems(
         return []
     end = _BIBLIOGRAPHY_END.search(text, begin.end())
     block = text[begin.end():end.start() if end else len(text)]
-    starts = list(_BIBITEM.finditer(block))
-    items = []
-    for index, match in enumerate(starts):
-        stop = (
-            starts[index + 1].start() if index + 1 < len(starts)
-            else len(block)
-        )
-        words = " ".join(
-            _readable_line(line, {}, commands)
-            for line in block[match.end():stop].splitlines()
-        )
-        items.append((match.group(1).strip(), " ".join(words.split())))
-    return items
+    found = []
+    for match in _BIBITEM.finditer(block):
+        position = match.end()
+        if block.startswith("[", position):  # Its label, for citations.
+            position = _closing(block, position + 1, "[", "]") + 1
+        if key := _ITEM_KEY.match(block, position):
+            found.append((match.start(), key))
+    stops = [*(start for start, _ in found[1:]), len(block)]
+    return [
+        (key[1], _item_text(block[key.end():stop], commands))
+        for (_, key), stop in zip(found, stops)
+    ]
+
+
+def _item_text(entry: str, commands: Mapping[str, str] | None) -> str:
+    """Return a ``\\bibitem`` entry as it is printed.
+
+    Parameters
+    ----------
+    entry: str
+        What a bibliography style has written for one reference, in one or
+        more lines without comments.
+    commands: Mapping[str, str] | None
+        The commands that the paper defines.
+
+    Returns
+    -------
+    str
+        Its words on one line. The address of a link comes last, unless the
+        words have it, because it can stand in front of the journal.
+
+    """
+
+    entry = _INTERNAL.sub(r" \1 ", _UNPRINTED.sub("", entry))
+    links = [_readable_line(link, {}).strip() for link in _LINK.findall(entry)]
+    words = _readable_line(
+        _arguments_apart(_LINK.sub("", entry)), {}, commands, named=False)
+    words = _LOOSE.sub("", " ".join(words.split()))
+    return " ".join([words, *(
+        link for link in links if link.split("doi.org/")[-1] not in words
+    )])
+
+
+def _arguments_apart(text: str) -> str:
+    """Return LaTeX text with a space between the arguments of a command.
+
+    Parameters
+    ----------
+    text: str
+        The text. "\\journal{Nature}{521}{436}" prints a comma or the like
+        in between, and "\\title {Deep Learning} {Deep learning}" only one
+        of two.
+
+    Returns
+    -------
+    str
+        The text with the arguments apart, and the same one only once.
+
+    """
+
+    parts: list[str] = []
+    # For each open brace, whether it is an argument, where it begins, and
+    # the argument before it.
+    opened: list[tuple[bool, int, str]] = []
+    argument, before = False, ""
+    for token in _TOKEN.findall(text):
+        if token == "{":
+            opened.append((argument, len(parts), before))
+            token = " {" if argument and before else token
+            argument, before = False, ""
+        elif token == "}" and opened:
+            argument, start, last = opened.pop()
+            before = re.sub(r"[{}]", "", "".join(parts[start:])).strip()
+            before = before.casefold()
+            if argument and before and before == last:
+                del parts[start:]
+                continue
+        elif not token.isspace():
+            # Shorter names are those of accents.
+            argument, before = len(token) > 3 and token[0] == "\\", ""
+        parts.append(token)
+    return "".join(parts)
 
 
 def _bib_database(
@@ -797,7 +895,7 @@ def _citation_numbers(match: re.Match[str], numbers: dict[str, int]) -> str:
 
 def _readable_line(
     line: str, numbers: dict[str, int],
-    commands: Mapping[str, str] | None = None,
+    commands: Mapping[str, str] | None = None, *, named: bool = True,
 ) -> str:
     """Return one line of LaTeX as readable text.
 
@@ -809,6 +907,9 @@ def _readable_line(
         Reference number by citation key.
     commands: Mapping[str, str] | None, optional
         The commands that the paper defines. Defaults to ``None``.
+    named: bool, optional
+        Whether an unknown command that is used like a word is printed as
+        its name, as in ``readable_latex``. Defaults to True.
 
     Returns
     -------
@@ -819,5 +920,6 @@ def _readable_line(
     """
 
     return readable_latex(
-        line, lambda match: _citation_numbers(match, numbers), commands
+        line, lambda match: _citation_numbers(match, numbers), commands,
+        named=named,
     )

@@ -137,6 +137,19 @@ class TestReadableLatex(unittest.TestCase):
             with self.subTest(line=line):
                 self.assertEqual(without_comment(line), kept)
 
+    def test_space_with_a_length(self) -> None:
+        for line, readable in (
+            ("\\emph{Wind\\/} 13\\penalty0 (2):\\penalty0 45",
+             "Wind 13(2):45"),
+            ("2nd ed.\\hskip 1em plus 0.5em minus 0.4em\\relax Skagen",
+             "2nd ed.  Skagen"),
+            ("“Kites”\\kern -.05em{}.", "“Kites”."),
+            # The name of a command does not go on in the next word.
+            ("\\emph{\\relax}Kites, \\relax\\emph{strings}", "Kites, strings"),
+        ):
+            with self.subTest(line=line):
+                self.assertEqual(readable_latex(line, _keys), readable)
+
     def test_commands_of_the_author(self) -> None:
         commands = own_commands(
             "\\newcommand{\\kilin}{K\\'{i}L\\'{i}n\\xspace}\n"
@@ -179,6 +192,10 @@ class TestReadableLatex(unittest.TestCase):
         ):
             with self.subTest(line=line):
                 self.assertEqual(readable_latex(line, _keys), readable)
+        # In a bibliography, they are commands of its style.
+        self.assertEqual(
+            readable_latex("Abel \\AND{} Brook\\END\\ .", _keys, named=False),
+            "Abel  Brook .")
 
     def test_citation_commands(self) -> None:
         names = [

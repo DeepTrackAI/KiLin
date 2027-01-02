@@ -120,6 +120,9 @@ _WRAPPED: Final[re.Pattern[str]] = re.compile(
     r"\\[A-Za-z]+\*?\s*(?:\[[^\]]*\])?\{([^{}]*)\}"
 )
 _COMMAND: Final[re.Pattern[str]] = re.compile(r"\\[A-Za-z]+\*?")
+# A command before a brace or another command, whose text must not become a
+# part of its name: "{\relax}Text", "\relax\emph{text}".
+_GLUED: Final[re.Pattern[str]] = re.compile(r"(\\[A-Za-z]+)(?=[}\\])")
 # A line that defines a command or an environment: it prints nothing.
 _DEFINITION_LINE: Final[re.Pattern[str]] = re.compile(
     r"^\s*\\(?:(?:re)?newcommand|providecommand|DeclareRobustCommand|def"
@@ -182,8 +185,17 @@ _SYMBOL: Final[re.Pattern[str]] = re.compile(
 )
 # A line break, which can say how much space follows: "\\", "\\*", "\\[2pt]".
 _LINE_BREAK: Final[re.Pattern[str]] = re.compile(r"\\\\\*?(?:\[[^\]]*\])?")
+# Space with a length, "\hskip 1em plus 0.5em", and what it costs to break a
+# line, "\penalty0 ".
+_LENGTH: Final[str] = r"\s*-?[\d.]+\s*[a-z]{2}"
+_SPACE: Final[re.Pattern[str]] = re.compile(
+    rf"\\[hv]skip{_LENGTH}(?:\s*(?:plus|minus){_LENGTH})*"
+)
+_NO_SPACE: Final[re.Pattern[str]] = re.compile(
+    rf"\\kern{_LENGTH}|\\penalty\s*-?\d+[ ]?"
+)
 # Spacing commands ("vs.\ 81", "15\,µm") and TeX dashes and quotes.
-_SPACING: Final[re.Pattern[str]] = re.compile(r"\\[ ,;:!]")
+_SPACING: Final[re.Pattern[str]] = re.compile(r"\\[ ,;:!/]")
 _TYPOGRAPHY: Final[tuple[tuple[str, str], ...]] = (
     ("---", "—"), ("--", "–"), ("``", "“"), ("''", "”"),
 )
@@ -289,7 +301,7 @@ def _closing_brace(text: str, start: int) -> int | None:
 
 def readable_latex(
     line: str, cite: Callable[[re.Match[str]], str],
-    commands: Mapping[str, str] | None = None,
+    commands: Mapping[str, str] | None = None, *, named: bool = True,
 ) -> str:
     """Return one line of LaTeX as readable text.
 
@@ -303,6 +315,10 @@ def readable_latex(
     commands: Mapping[str, str] | None, optional
         The commands that the file defines (``own_commands``). Defaults to
         ``None``.
+    named: bool, optional
+        Whether an unknown command that is used like a word is printed as
+        its name. In a bibliography, such commands are those of its style.
+        Defaults to True.
 
     Returns
     -------
@@ -323,7 +339,7 @@ def readable_latex(
     text = without_comment(line)
     if _DEFINITION_LINE.match(text):
         return ""
-    text = _LINE_BREAK.sub(" ", text)
+    text = _NO_SPACE.sub("", _SPACE.sub(" ", _LINE_BREAK.sub(" ", text)))
     text = _with_definitions(text, commands or {})
     text = _TIE.sub(lambda match: match[1] or " ", text)
     text = LATEX_CITE.sub(cite, text)
@@ -331,7 +347,8 @@ def readable_latex(
     text = _SYMBOL.sub(lambda match: _SYMBOLS[match[1]], text)
     text = _LETTER.sub(lambda match: _COMMAND_LETTERS[match[1]], text)
     text = _WORD.sub(
-        lambda match: "" if _SILENT.fullmatch(match[1]) else match[1],
+        lambda match: match[1]
+        if named and not _SILENT.fullmatch(match[1]) else "",
         text,
     )
     text = _SPACING.sub(
@@ -350,7 +367,7 @@ def readable_latex(
     text = _SINGLE_QUOTES.sub(r"‘\1’", text).replace("`", "‘")
     previous = None
     while previous != text:
-        previous, text = text, _WRAPPED.sub(r"\1", text)
+        previous, text = text, _WRAPPED.sub(r"\1", _GLUED.sub(r"\1{}", text))
     text = _BRACES.sub("", _COMMAND.sub("", text))
     text = _SIGN.sub(r"\1", text)
     if heading and text.strip() and text.rstrip()[-1] not in ".?!:":
