@@ -168,6 +168,33 @@ class TestReferenceLists(ReferenceCheckFixture):
         self.assertFalse((self.root / "outputs").exists())
         context.ask_model.assert_not_called()
 
+    def test_paragraphs_that_are_no_references_are_named(self) -> None:
+        body, refs = PAPER.split("References\n")
+        before, last = refs.strip().replace("\n", "\n\n").split("5. ")
+        notes = [
+            "Our thanks [1] go to the whole team and to all guests.",
+            "No funding.", "We baked a cake.", "It was eaten at once.",
+        ]
+        for count, words in (
+            (1, "1 paragraph in the list does not look like a reference and "
+                "was left out: “Our thanks ⁽¹⁾ go to the whole …”."),
+            (4, "4 paragraphs in the list do not look like references and "
+                "were left out: “Our thanks ⁽¹⁾ go to the whole …”; “No "
+                "funding.”; “We baked a cake.”; … and 1 more."),
+        ):
+            with self.subTest(count=count):
+                text = "\n\n".join((
+                    body.strip(), "# References", before.strip(),
+                    *notes[:count], f"5. {last}", ""))
+                self.chunks[0] = chunk("p1", text, path="paper.md")
+                result, _ = self._run((Path("paper.md"), "named"),
+                                      verify=False)
+                self.assertEqual(result.summary["references"], 5)
+                self.assertEqual(result.summary["uncited"], [5])
+                self.assertIn(f"*{words}*", result.answer)
+                report = self.root / result.summary["report"]
+                self.assertIn(words, report.read_text(encoding="utf-8"))
+
     def test_paper_without_reference_list(self) -> None:
         self.chunks[0] = chunk("p1", "Just text [1] here.\n", path="paper.md")
         result, _ = self._run((Path("paper.md"), "named"))

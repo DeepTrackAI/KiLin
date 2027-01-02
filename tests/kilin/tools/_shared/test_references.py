@@ -24,7 +24,11 @@ from kilin.tools._shared.references import (
     reference_lines,
     reference_lists,
 )
-from tests.kilin.tools._shared._references_support import LAYOUT, NUMBERED
+from tests.kilin.tools._shared._references_support import (
+    LAYOUT,
+    NUMBERED,
+    pdf_page,
+)
 from tests.kilin.tools._shared._support import chunk
 
 
@@ -611,7 +615,7 @@ class TestReferenceEntries(unittest.TestCase):
             "2. Garcia L. A full reference about tissue dynamics. "
             "Science 2021;13:33.\n"
         )
-        passages = (chunk("a", text),)
+        passages = (pdf_page(text),)
         standard = numbered_reference_entries(passages, LAYOUT)
         self.assertEqual([entry.number for entry in standard], [2])
         seen = []
@@ -642,13 +646,13 @@ class TestReferenceEntries(unittest.TestCase):
             "4. Ibid.\n"
             "5. Smith, J. A study of tissue. Nature 4, 5-6 (2020).\n"
         )
-        passages = (chunk("a", text),)
+        passages = (pdf_page(text),)
         (found,) = reference_lists(
             passages, LAYOUT, accept_short=lambda entry: False)
         self.assertEqual([e.number for e in found.entries], [1, 2, 3, 5])
         # With fewer numbers, and for other tools, the limit holds.
         (found,) = reference_lists(
-            (chunk("a", text[:text.index("4. Ibid.")]),), LAYOUT,
+            (pdf_page(text[:text.index("4. Ibid.")]),), LAYOUT,
             accept_short=lambda entry: False)
         self.assertEqual([e.number for e in found.entries], [1])
         self.assertEqual(

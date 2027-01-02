@@ -44,7 +44,9 @@ Key Features
     Numbered lists split at their numbers. Lists without numbers split at
     their authors, also when those go on in the next lines; the style and the
     order of the whole list tell them from names in a title. Other lists
-    split after a line that ends an entry.
+    split after a line that ends an entry. In files without pages, such as
+    Word files, most paragraphs are an entry; those that do not look like
+    one are returned apart from them.
 
 - **Page furniture removed**
 
@@ -200,6 +202,8 @@ _HEAD_LINES: Final[int] = 12
 _LINE_END: Final[re.Pattern[str]] = re.compile(
     r"(?:[.)\]\d]|https?://\S+|\b10\.\d{4,9}/\S+)\s*$"
 )
+# A heading in a Word or Markdown file: "## Books".
+_MARKDOWN_HEADING: Final[re.Pattern[str]] = re.compile(r"#+\s")
 # A line that ends in the middle of a sentence: "in", "In:".
 _OPEN_END: Final[re.Pattern[str]] = re.compile(r"(?:[,:;&–-]|\b[a-zß-ÿ]+)\s*$")
 # Least share of the names that follow the one before in the alphabet, so that
@@ -870,6 +874,9 @@ class ReferenceList:
     body: tuple[Chunk, ...]
         The citing passages cut using this same list's indexed bounds.
         Empty when no indexed citing text is available.
+    left_out: tuple[str, ...]
+        Paragraphs of a Word, Markdown or text file that stand in the list
+        and do not look like references.
 
     """
 
@@ -877,6 +884,7 @@ class ReferenceList:
     heading: str
     entries: tuple[ReferenceEntry, ...]
     body: tuple[Chunk, ...] = ()
+    left_out: tuple[str, ...] = ()
 
     @property
     def label(self) -> str:
@@ -948,8 +956,9 @@ def reference_lists(
         Says whether an entry with a printed number, but fewer than
         ``layout.entry_min_words`` words, has enough about the work to
         keep it ("Nature 2020;12:22."). In a list that is split at its
-        numbers, two words or an identifier are always enough. Defaults to
-        ``None``: no short entry is kept.
+        numbers, and in a file without pages, two words, an identifier or
+        an address are always enough. Defaults to ``None``: no short entry
+        is kept.
     cached_pdf: SourceFile | None, optional
         Accepted indexed PDF representation, when available. Defaults to
         None; OCR pages are then reconstructed from indexed passages.
@@ -971,11 +980,12 @@ def reference_lists(
     for index, span in enumerate(
         _list_spans(text, titled_only=not passages)
     ):
-        entries = _parse_entries(text, span, layout, accept_short)
+        entries, left_out = _parse_entries(
+            text, span, layout, accept_short, _paged(passages))
         if entries:
             body = _body_for_span(passages, parts, indexed_spans, index)
             found.append(ReferenceList(
-                index, span.heading, tuple(entries), body,
+                index, span.heading, tuple(entries), body, left_out,
             ))
     return found
 
@@ -1069,7 +1079,10 @@ def numbered_reference_entries(
           authors with a year, when some numbers stand alone, as two-column
           PDFs print them, or when they are few;
         - where authors begin (``_begins``), when the list has no numbers,
-          or only some stray ones.
+          or only some stray ones;
+        - in a file without pages, at each paragraph, except those that go
+          on with the one before or are no reference
+          (``_paragraph_begins``).
 
         A URL or DOI broken over lines is joined without a space.
         Numbers broken off a PMID, DOI or page range
@@ -1097,7 +1110,29 @@ def numbered_reference_entries(
     spans = _list_spans(text, titled_only=not passages)
     if not spans:
         return []
-    return _parse_entries(text, spans[-1], layout, None)
+    return _parse_entries(
+        text, spans[-1], layout, None, _paged(passages))[0]
+
+
+def _paged(passages: Sequence[Chunk]) -> bool:
+    """Return whether a text was read from printed pages.
+
+    Parameters
+    ----------
+    passages: Sequence[Chunk]
+        The passages of the document; none when it is a PDF that was read
+        from its file.
+
+    Returns
+    -------
+    bool
+        True for a PDF, whose empty lines can come from the spacing of its
+        lines; False for Word, Markdown and text files.
+
+    """
+
+    return not passages or any(
+        chunk.kind == "pdf_page" for chunk in passages)
 
 
 def _inferred_lines(
@@ -1154,8 +1189,8 @@ def _inferred_lines(
 
 def _parse_entries(
     text: str, span: _ListSpan, layout: ReferenceLayout,
-    accept_short: Callable[[str], bool] | None,
-) -> list[ReferenceEntry]:
+    accept_short: Callable[[str], bool] | None, paged: bool,
+) -> tuple[list[ReferenceEntry], tuple[str, ...]]:
     """Split the selected bounded bibliography without selecting again.
 
     Parameters
@@ -1168,11 +1203,15 @@ def _parse_entries(
         The caller's thresholds.
     accept_short: Callable[[str], bool] | None
         Optional rule for keeping short explicitly numbered entries.
+    paged: bool
+        Whether the text was read from printed pages, so that an empty line
+        is no sign of a new paragraph.
 
     Returns
     -------
-    list[ReferenceEntry]
-        Copied entries, in their printed or inferred order.
+    tuple[list[ReferenceEntry], tuple[str, ...]]
+        Copied entries, in their printed or inferred order, and the
+        paragraphs between them that do not look like references.
 
     """
 
@@ -1188,7 +1227,7 @@ def _parse_entries(
         lines = _inferred_lines(raw, repeats, layout)
     else:
         lines = [
-            line for line in raw.splitlines() if line.strip()
+            line for line in raw.splitlines() if (line.strip() or not paged)
             and repeats[" ".join(line.split())] < layout.running_line_repeats
         ]
         lines = _joined_numbers([_accents_joined(line) for line in lines])
@@ -1205,6 +1244,9 @@ def _parse_entries(
         line.strip() for line in lines
         if not _PAPERS.PAGE_NUMBER.match(line) and not _FURNITURE.search(line)
     ]
+    # In a document without pages, an empty line ends a paragraph.
+    apart = [not before for before, line in zip(["", *lines], lines) if line]
+    lines = [line for line in lines if line]
     # A few numbers do not make a list of authors and years a numbered one.
     by_name = not by_number and (
         not marked or 2 * marked < sum(map(_dated_authors, lines)))
@@ -1216,7 +1258,13 @@ def _parse_entries(
     complete = True
     last_printed: int | None = None
     name = ""  # The first author of the entry before.
-    for line, head in zip(lines, heads):
+    left_out: list[str] = []
+    for index, (line, head) in enumerate(zip(lines, heads)):
+        if not paged and _MARKDOWN_HEADING.match(line):
+            if _goes_on(lines[index:], heads[index:]):
+                continue
+            break
+
         if not by_name and (lone_number := _LONE_NUMBER.match(line)):
             number = int(lone_number.group(1) or lone_number.group(2))
             sequence.append(number)
@@ -1235,13 +1283,22 @@ def _parse_entries(
                 match = None  # A number inside the entry.
         text = (match.group(3) if match else line).strip()
         entries = [item for item in sequence if isinstance(item, tuple)]
-        if not entries or match or (
-            by_name and _begins(text, head, entries[-1][1], name, style)
-        ) or not by_number and not by_name and (
-            complete and not _CONTINUATION.match(text)
-            or _dated_authors(text)
-            and _ENTRY_HAS_YEAR.search(" ".join(entries[-1][1]))
-        ):
+        if not entries or match:
+            begins = True
+        elif apart[index]:
+            begins = _paragraph_begins(text, head, entries[-1][1])
+            if begins is None:
+                left_out.append(text)
+                continue
+        elif by_name:
+            begins = _begins(text, head, entries[-1][1], name, style)
+        else:
+            begins = not by_number and bool(
+                complete and not _CONTINUATION.match(text)
+                or _dated_authors(text)
+                and _ENTRY_HAS_YEAR.search(" ".join(entries[-1][1]))
+            )
+        if begins:
             number = int(match.group(1) or match.group(2)) if match else None
             if number is not None:
                 last_printed = number
@@ -1252,7 +1309,7 @@ def _parse_entries(
         complete = _ends_entry(text)
 
     # Short fragments are dropped before lone numbers are paired, so they
-    # cannot take a number.
+    # cannot take a number. On a page, they are parts of its print.
     kept: list[tuple[int | None, str] | int] = []
     for item in sequence:
         if isinstance(item, int):
@@ -1262,17 +1319,21 @@ def _parse_entries(
         words = joined.split()
         joined = " ".join(words)
         # Where every number begins an entry, a short one is an entry too:
-        # "J. Rossi, private communication."
-        whole = by_number and (
-            len(words) > 1 or _REFERENCE_IDENTIFIER.search(joined))
+        # "J. Rossi, private communication." So is a short paragraph.
+        whole = (by_number or not paged) and (
+            len(words) > 1 or "://" in joined
+            or _REFERENCE_IDENTIFIER.search(joined))
         if (
             len(words) >= layout.entry_min_words
             or (
-                item[0] is not None and accept_short is not None
+                (item[0] is not None or not paged)
+                and accept_short is not None
                 and (whole or accept_short(joined))
             )
         ):
             kept.append((item[0], joined))
+        elif not paged:
+            left_out.append(joined)
 
     numbers: dict[int, int] = {}
     unnumbered: list[int] = []  # Entries waiting for a lone number.
@@ -1302,7 +1363,7 @@ def _parse_entries(
             ReferenceEntry(position, entry.text, False)
             for position, entry in enumerate(cleaned, start=1)
         ]
-    return cleaned
+    return cleaned, tuple(left_out)
 
 
 @dataclass(frozen=True, slots=True)
@@ -1436,8 +1497,77 @@ def _begins(
         not style.ordered or _in_order(name, head.names[0]))
 
 
+def _paragraph_begins(
+    text: str, head: EntryHead | None, entry: Sequence[str],
+) -> bool | None:
+    """Return whether a paragraph begins the next reference of a list.
+
+    Most paragraphs of a Word file are one reference each, but text that was
+    pasted from a PDF has one for each line, and notes can stand in between.
+
+    Parameters
+    ----------
+    text: str
+        The paragraph.
+    head: EntryHead | None
+        The authors with which it begins.
+    entry: Sequence[str]
+        The paragraphs and lines of the reference before, as far as it goes.
+
+    Returns
+    -------
+    bool | None
+        False when it goes on with the reference before, such as with its
+        DOI or the second half of a sentence. None when that one is
+        complete, and the paragraph has neither authors at its beginning
+        nor a year, an identifier or an address.
+
+    """
+
+    before = " ".join(entry)
+    dated, finished = _has_date(before), bool(_LINE_END.search(before))
+    if _CONTINUATION.match(text):
+        # A second address is that of another work.
+        return "://" in before and text.startswith("http")
+    if only_head(before):
+        return dated and head is not None and bool(head.year)
+    if head is not None:
+        return dated or finished
+    small = text[:1].islower() or text[:1].isdigit()
+    if not dated or _BROKEN_URL.search(before) or (
+        small and not (finished and _has_date(text))
+    ):
+        return False
+    return True if _has_date(text) else None
+
+
+def _goes_on(lines: Sequence[str], heads: Sequence[EntryHead | None]) -> bool:
+    """Return whether references follow on a heading inside a list.
+
+    Parameters
+    ----------
+    lines: Sequence[str]
+        The lines from the heading on.
+    heads: Sequence[EntryHead | None]
+        The authors with which each begins.
+
+    Returns
+    -------
+    bool
+        True for "# Books" before "Smith, J. (2001). ..."; False for "# Notes
+        on the method", where the list ends.
+
+    """
+
+    return next((
+        head is not None or bool(_ENTRY_START.match(line))
+        for line, head in zip(lines, heads)
+        if not _MARKDOWN_HEADING.match(line)
+    ), False)
+
+
 def _has_date(text: str) -> bool:
-    """Return whether a text has the year of a work, or an identifier.
+    """Return whether a text has the year of a work, or says where it is.
 
     Parameters
     ----------
@@ -1447,12 +1577,12 @@ def _has_date(text: str) -> bool:
     Returns
     -------
     bool
-        Whether it has a year, "(in press)" or the like, a DOI, a PMID or
-        the number of a preprint.
+        Whether it has a year, "(in press)" or the like, a DOI, a PMID, the
+        number of a preprint, or a web address.
 
     """
 
-    return bool(
+    return "://" in text or bool(
         _ENTRY_HAS_YEAR.search(text) or _REFERENCE_IDENTIFIER.search(text))
 
 
@@ -1722,7 +1852,7 @@ def _joined_numbers(lines: list[str]) -> list[str]:
     Parameters
     ----------
     lines: list[str]
-        The reference list's lines that are not empty.
+        The reference list's lines.
 
     Returns
     -------
@@ -1740,6 +1870,8 @@ def _joined_numbers(lines: list[str]) -> list[str]:
 
     joined: list[str] = []
     for line in lines:
+        while joined and not joined[-1].strip() and _DIGITS_LINE.match(line):
+            joined.pop()  # An empty line before a number says nothing.
         if joined and _PAGE_LINE.match(line) and _OPEN_PAGE.search(joined[-1]):
             joined[-1] = f"{joined[-1].rstrip()} {line.strip()}"
         elif joined and (

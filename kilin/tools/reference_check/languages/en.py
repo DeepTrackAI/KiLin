@@ -36,7 +36,7 @@ __all__ = [
     "COVER_BOX", "DECLINED", "EVERY_REFERENCE", "FILE", "FILES_MISSING",
     "FIRST_PAGE", "FOUND_LATER", "FROM_DATABASE", "FROM_FILE",
     "IGNORED_IN_ENTRIES", "INFERRED", "IN_PART", "IN_PROJECT", "ITEM", "JOINS",
-    "KEYS_MISSING", "LINK", "LINKS", "LINK_REQUEST", "LIST_CHOSEN",
+    "KEYS_MISSING", "LEFT_OUT", "LINK", "LINKS", "LINK_REQUEST", "LIST_CHOSEN",
     "LIST_FIRST", "LIST_NAMED", "LIST_WORDS", "MAIN_LIST_WORDS", "MORE",
     "MORE_CLAIMS", "NEVER_CITED", "NOT_ASKED", "NOT_CITED", "NOT_CONFIRMED",
     "NOT_ELIGIBLE", "NOT_FOUND_LATER", "NOT_IN_LIST", "NOT_IN_TEXT",
@@ -45,12 +45,11 @@ __all__ = [
     "NUMBERED_IN_PART", "OFFLINE_LEFT", "ONE_LINE", "OTHER_AUTHOR",
     "OTHER_LINK", "OVERVIEW", "PAPER_SAYS", "PROBLEMS", "PROVISIONAL",
     "PROVISIONAL_MATCH", "PUBLICATION_ATTRIBUTION", "QUERIES", "QUICK",
-    "QUOTE_CLOSE", "REFERENCE", "REFERENCES_SHORT", "REFERENCE_NUMBER",
-    "REFERENCE_SHORT", "RELATED_SAYS", "RELATED_SOURCE", "REPORT_LISTS",
-    "REPORT_OF", "REQUESTS", "SAVED", "SOME_LINES", "SOURCE_KIND", "STATUSES",
-    "STYLES",
-    "TITLE", "TOO_MANY", "TOO_SHORT", "VERDICT", "WHY", "WITHOUT_AUTHOR",
-    "WITH_AUTHOR",
+    "QUOTED", "QUOTE_CLOSE", "REFERENCE", "REFERENCES_SHORT",
+    "REFERENCE_NUMBER", "REFERENCE_SHORT", "RELATED_SAYS", "RELATED_SOURCE",
+    "REPORT_LISTS", "REPORT_OF", "REQUESTS", "SAVED", "SOME_LINES",
+    "SOURCE_KIND", "STATUSES", "STYLES", "TITLE", "TOO_MANY", "TOO_SHORT",
+    "VERDICT", "WHY", "WITHOUT_AUTHOR", "WITH_AUTHOR",
 ]
 
 
@@ -191,6 +190,16 @@ FILES_MISSING: Final[str] = (
     "{names}."
 )
 KEYS_MISSING: Final[str] = "Cited but not in the bibliography: {keys}."
+
+# Text that stands in the list of a Word file and is no reference.
+LEFT_OUT: Final[tuple[str, str]] = (
+    "{number} paragraph in the list does not look like a reference and was "
+    "left out: {texts}.",
+    "{number} paragraphs in the list do not look like references and were "
+    "left out: {texts}.",
+)
+# The beginning of such a text.
+QUOTED: Final[str] = "“{text}”"
 
 # Which paper and which list of references was checked.
 NOT_ELIGIBLE: Final[str] = (

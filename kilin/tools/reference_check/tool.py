@@ -287,6 +287,10 @@ _SECOND_STOP: Final[re.Pattern[str]] = re.compile(
 )
 # Missing works that the quick version looks up online.
 _QUICK_LOOKUPS: Final[int] = 5
+# Of the paragraphs in a list that are no references, as many are named, each
+# with its first words.
+_LEFT_OUT_NAMED: Final[int] = 3
+_LEFT_OUT_WORDS: Final[int] = 7
 # A word broken across lines by extraction ("eConnec- tome").
 _BROKEN_WORD: Final[re.Pattern[str]] = re.compile(r"(?<=[a-z])- (?=[a-z])")
 
@@ -424,7 +428,9 @@ class ReferenceReport:
         attempts; ``None`` without adapter-level accounting.
     source_note: str
         For a LaTeX paper, where its references come from and the keys
-        cited but missing from its bibliography; empty otherwise.
+        cited but missing from its bibliography; for another one, the
+        paragraphs of its list that were left out, and whether its text
+        could not be read. Empty otherwise.
 
     """
 
@@ -718,6 +724,9 @@ def check_references(
     if latex is None and entries and not body:
         source_note = _WORDS.NOT_ISOLATED
         scan = replace(scan, uncited=())
+    if latex is None and selected_list is not None and selected_list.left_out:
+        source_note = " ".join(filter(None, (
+            source_note, _left_out_note(selected_list.left_out))))
 
     cited_by: dict[int, list[Sentence]] = defaultdict(list)
     for citation in scan.citations:
@@ -748,6 +757,33 @@ def check_references(
         links=links,
         source_note=source_note,
     )
+
+
+def _left_out_note(texts: Sequence[str]) -> str:
+    """Name the paragraphs of a list that do not look like references.
+
+    Parameters
+    ----------
+    texts: Sequence[str]
+        The paragraphs, at least one.
+
+    Returns
+    -------
+    str
+        How many there are, with the first words of the first ones, so that
+        the user can see whether one of them is a reference after all.
+
+    """
+
+    named = []
+    for text in texts[:_LEFT_OUT_NAMED]:
+        words = text.split()
+        begin = " ".join(words[:_LEFT_OUT_WORDS])
+        named.append(_WORDS.QUOTED.format(text=_escape(
+            begin if len(words) <= _LEFT_OUT_WORDS else f"{begin} …")))
+    if len(texts) > len(named):
+        named.append(_WORDS.MORE.format(number=len(texts) - len(named)))
+    return counted(len(texts), _WORDS.LEFT_OUT, texts="; ".join(named))
 
 
 def _citation_context(

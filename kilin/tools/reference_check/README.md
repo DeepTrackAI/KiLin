@@ -54,6 +54,12 @@ their own limits. They copy the entries of the paper and invent nothing.
   the form of the other names and to go on in the alphabet. If most references
   begin with something else, such as their titles, the list is divided at
   their ends.
+- **Paragraphs.** A Word, Markdown or text file has no pages, and an empty line
+  ends a paragraph there. Most paragraphs are one reference each. One that goes
+  on with the reference before belongs to it, such as its DOI, or the next line
+  of a text that was pasted from a PDF. One that has neither authors at its
+  beginning nor a date or an address is left out, and the answer names it. A
+  heading ends the list, unless references follow on it ("Books").
 - **Several lists.** A paper can have a main and a supplementary list, each
   numbered from 1. The one that the question names is checked; otherwise the
   user chooses. Where nobody can be asked, it is the first one, and the answer
@@ -349,7 +355,7 @@ Only the tool uses these values; a project cannot change them.
 | `REFERENCES.NUMBERED_ENTRIES_MIN` | 5 | 1–1000 | Fewest numbered lines for dividing a list with a heading at its numbers. |
 | `REFERENCES.RUNNING_LINE_REPEATS` | 3 | 1–1000 | Repetitions that make a short line a running head or foot. |
 | `REFERENCES.RUNNING_LINE_WORDS` | 12 | 1–1000 | Most words of such a line. |
-| `REFERENCES.ENTRY_MIN_WORDS` | 5 | 1–1000 | Fewest words of an entry. A shorter one is kept if each entry of the list has a number, or if it has a number and a DOI or a place in a journal. |
+| `REFERENCES.ENTRY_MIN_WORDS` | 5 | 1–1000 | Fewest words of an entry. A shorter one is kept if each entry of the list has a number, if the file has no pages, or if it has a number and a DOI or a place in a journal. |
 | `MATCHING.FIRST_CHARACTERS` | 1500 | 100–100000 | Characters of a file that count as its first page. |
 | `MATCHING.TITLE_WORDS_MIN` | 3 | 1–100 | Fewest telling words of a title in the metadata. |
 | `MATCHING.TITLE_ON_PAGE` | 0.6 | 0–1 | Least share of them on the first page, so that the title counts. |

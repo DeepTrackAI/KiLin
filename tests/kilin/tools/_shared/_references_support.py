@@ -1,4 +1,4 @@
-"""Provide a reference list and the thresholds that read it.
+"""Provide a reference list, a page, and the thresholds that read them.
 
 The tests of printed lists, of lists without a heading and of PDF files
 share them.
@@ -7,9 +7,12 @@ share them.
 
 from __future__ import annotations
 
+from dataclasses import replace
 from pathlib import Path
 
+from kilin.chunking import Chunk
 from kilin.tools._shared.references import ReferenceLayout
+from tests.kilin.tools._shared._support import chunk
 
 
 LAYOUT = ReferenceLayout(
@@ -36,3 +39,21 @@ References
 Acknowledgements We thank the facility.
 6. Not a reference, this follows the list.
 """
+
+
+def pdf_page(text: str) -> Chunk:
+    """Return the page of a PDF with this text.
+
+    Parameters
+    ----------
+    text: str
+        Its lines.
+
+    Returns
+    -------
+    Chunk
+        The passage. ``chunk`` gives the one of a Markdown file.
+
+    """
+
+    return replace(chunk("a", text), kind="pdf_page")
