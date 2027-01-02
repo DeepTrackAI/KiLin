@@ -90,13 +90,14 @@ their own limits. They copy the entries of the paper and invent nothing.
 - **No heading.** A list without one needs at least five entries in order,
   numbered with brackets, a full stop or a closing parenthesis, with authors
   and dates, a place in a journal or a strong identifier, and a recognizable
-  end. Dates in a chronology or instructions that mention an identifier are not
-  enough. Other text can divide the list, for instance the last lines of the
-  paper, above the second column. A short text in between, such as the head of a
-  page or a comment on a reference, does not matter if few references have one.
-  A heading in the same list counts more than such a run of numbers.
-  The other forms of numbers count in a text that has neither: raised ones, for
-  instance, which Word puts in front of endnotes when it saves a PDF.
+  end. An address alone is an entry as well. Dates in a chronology or
+  instructions that mention an identifier are not enough. Other text can divide
+  the list, for instance the last lines of the paper, above the second column.
+  A short text in between, such as the head of a page or a comment on a
+  reference, does not matter if few references have one. A heading in the same
+  list counts more than such a run of numbers. The other forms of numbers count
+  in a text that has neither: raised ones, for instance, which Word puts in
+  front of endnotes when it saves a PDF.
 - **What belongs to an entry.** Its DOI or PMID on the next line does, and the
   second half of an address or the page behind a volume; text and captions
   after it do not. Short notes and links to supplements between two printed

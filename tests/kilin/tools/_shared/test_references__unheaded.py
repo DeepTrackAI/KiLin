@@ -12,6 +12,7 @@ that look like a list and are none: protocols, sections, milestones.
 from __future__ import annotations
 
 from dataclasses import replace
+from itertools import product
 from pathlib import Path
 import re
 from unittest import mock
@@ -27,6 +28,8 @@ from kilin.tools._shared.references import (
 from tests.kilin.tools._shared._references_support import (
     LAYOUT,
     PAPER_FIXTURES,
+    WORKS,
+    pdf_page,
 )
 from tests.kilin.tools._shared._support import chunk
 
@@ -250,6 +253,33 @@ class TestUntitledReferenceList(unittest.TestCase):
         )[0].entries
         self.assertEqual([e.number for e in found], list(range(1, 7)))
         self.assertTrue(all(e.printed for e in found))
+
+    def test_addresses_and_organizations(self) -> None:
+        """Software and data have no authors, or not those of a person."""
+
+        addresses = [f"https://kites.example/{page}" for page in (
+            "rules", "sand", "data/2019.zip", "silk")]
+        groups = ["Kite Collaboration, Silk, J. Wind 8 (2014) 17.",
+                  "Kite Collaboration, arXiv:1901.01234.",
+                  "Office of Wind, Sand, J. Wind 9 (2015) 18.",
+                  "Office of Wind, https://doi.org/10.1000/sand"]
+        for others, paged in product((addresses, groups), (
+                pdf_page, lambda text: chunk("a", text))):
+            works = [*WORKS[:2], *others, *WORKS[2:4]]
+            text = "Kites fly.\n" + "\n".join(
+                f"[{number}] {work}" for number, work in enumerate(
+                    works, start=1))
+            with self.subTest(others=others, paged=paged):
+                (found,) = reference_lists(
+                    (paged(text),), LAYOUT, accept_short=lambda text: True)
+                self.assertEqual(
+                    [entry.text for entry in found.entries], works)
+        # A text about them is no list.
+        text = "Kites fly.\n" + "\n".join(
+            f"[{number}] The kite office counts all kites at {address}, and"
+            "\nputs them there" for number, address in enumerate(
+                addresses[:1] * 6, start=1))
+        self.assertEqual(reference_lists((pdf_page(text),), LAYOUT), [])
 
     def test_note_and_supplement_are_bounded_by_printed_numbers(self):
         """Preserve compact weak items, but reject intervening prose."""

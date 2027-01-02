@@ -387,6 +387,9 @@ _UNCLEAR_SHARE: Final[float] = 0.2
 _REFERENCE_MARK: Final[re.Pattern[str]] = re.compile(
     r"\((?:19|20)\d\d[a-z]?\)|\barXiv:|\bdoi\b|doi\.org/", re.I
 )
+_ADDRESS: Final[re.Pattern[str]] = re.compile(r"https?://\S+")
+_ADDRESS_ITEM: Final[re.Pattern[str]] = re.compile(
+    rf"\s*{_NUMBER_MARKER}\s+https?://\S+[ \t]*(?:\n|$)")
 _INLINE_TEXT: Final[re.Pattern[str]] = re.compile(r"[ \t]+\S")
 _FIRST_INITIAL: Final[re.Pattern[str]] = re.compile(r"[^\W\d_a-zß-ÿ]\.")
 _REFERENCE_IDENTIFIER: Final[re.Pattern[str]] = re.compile(
@@ -877,6 +880,8 @@ def _item_stop(text: str, start: int, end: int, inside: bool) -> int | None:
 
     """
 
+    if address := _ADDRESS_ITEM.match(text, start, end):
+        return address.end()
     stop = _entry_stop(text, start, end)
     # Do not extend an already completed strong entry into prose.
     if inside and (stop is None or not _reads_like_entry(text[start:stop])):
@@ -938,8 +943,11 @@ def _reads_like_entry(text: str) -> bool:
         return False
     item = _NUMBERED_MARKER.sub("", text, count=1).strip()
     locator = _LOCATOR_PREFIX.sub("", item, count=1).rstrip(".")
+    head = read_head(item)
     return bool(_REFERENCE_IDENTIFIER.fullmatch(locator) or (
-        _has_initials(item) and (
+        _ADDRESS.fullmatch(item)
+    ) or (
+        (_has_initials(item) or head and head.form == "group") and (
             _REFERENCE_IDENTIFIER.search(item)
             or _REFERENCE_MARK.search(item)
             or any(_ENTRY_END.search(line.strip())
