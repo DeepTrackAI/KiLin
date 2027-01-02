@@ -6,8 +6,8 @@ against other files. This private implementation keeps the layout rules
 in one place, so tools do not import one another to reuse them.
 
 The rules are deterministic and model-free. They identify bounded reference
-lists and split them at entry numbers, or (for
-two-column PDFs, which print the numbers apart from the entries) at the
+lists and split them at entry numbers, in the forms that journals print, or
+(for two-column PDFs, which print the numbers apart from the entries) at the
 ends of entries; numbers printed alone are given back to their entries.
 Indexed passages overlap, so their shared lines are read once. Extracted
 PDF text can interleave the two columns of a reference list, so when the
@@ -138,13 +138,28 @@ _NUMBER_MARKER: Final[str] = r"(?:\[(\d{1,3})\]|(\d{1,3})[.)])"
 _ENTRY_START: Final[re.Pattern[str]] = re.compile(
     rf"^\s*{_NUMBER_MARKER}\s+(\S.*)$"
 )
-# The end of an entry: "(2019).", "2019.", "2023;24(9):557–74.", a year
-# followed by pages ("1995; 289–300.", "2016, 160422."), a PMID, or a DOI.
+# Numbers as other journals print them: "(1) Smith, J." (American Chemical
+# Society), "1 J. Smith" (Royal Society of Chemistry) and, raised, "1J. Smith"
+# (American Institute of Physics). Without a space in between, a name or an
+# initial follows, which "3D printing" does not have.
+_OTHER_NUMBERS: Final[tuple[re.Pattern[str], ...]] = (
+    re.compile(r"\s*[\[(](\d{1,3})[\])]\s*(?=\S)"),
+    re.compile(
+        r"\s*(\d{1,3})[.)]?(?:\s+(?=[^\W\d_])|\s*$"
+        r"|(?=[^\W\d_a-z](?:[^\W\d_]|[.'’])))"
+    ),
+)
+# The mark of an item in a list that Word or Markdown numbers itself.
+_ITEM_MARK: Final[re.Pattern[str]] = re.compile(r"\s*[-*•]\s")
+# The end of an entry: "(2019).", "2019.", "(Springer, Berlin, 1989).",
+# "2023;24(9):557–74.", a year followed by pages ("1995; 289–300.", "2016,
+# 160422.", "24 (1970) 156."), a PMID, or a DOI.
 # Two-column PDFs print the numbers apart from the entries, so ends
 # separate entries more reliably than numbers.
 _ENTRY_END: Final[re.Pattern[str]] = re.compile(
     r"(?:\((?:19|20)\d\d[a-z]?\)\.?"
-    r"|\b(?:19|20)\d\d[a-z]?\."
+    r"|\b(?:19|20)\d\d[a-z]?\)?\."
+    r"|\((?:19|20)\d\d[a-z]?\)\s*[A-Za-z]?\d[\w–-]*\."
     r"|\d+(?:\(\d+\))?:\s*[\w–-]+\."
     r"|\b(?:19|20)\d\d[a-z]?[;,]\s*[\w–-]+\."
     r"|PMID:\s*\d+"
@@ -212,6 +227,12 @@ _ENTRY_HAS_YEAR: Final[re.Pattern[str]] = re.compile(
 # "8438"), a DOI or URL ("joss." / "02668"), or a page range ("p. 87–" /
 # "90.").
 _OPEN_RANGE: Final[re.Pattern[str]] = re.compile(r"\d\s*[–-]\s*$")
+# A journal, its volume and the year ("Nat. Phys. 7 (2011)"), without the page.
+# It can stand on the next line ("527.").
+_OPEN_PAGE: Final[re.Pattern[str]] = re.compile(
+    r"[^\W\d_]\.?\s+\d+\s*\((?:19|20)\d\d[a-z]?\)\s*$"
+)
+_PAGE_LINE: Final[re.Pattern[str]] = re.compile(r"^\s*\d+\.\s*$")
 _SHORT_PMID: Final[re.Pattern[str]] = re.compile(r"PMID:\s*\d{1,6}\s*$")
 _DIGITS_LINE: Final[re.Pattern[str]] = re.compile(r"^\s*\d+\.?\s*$")
 _BARE_DIGITS: Final[re.Pattern[str]] = re.compile(r"^\s*\d+\s*$")
@@ -361,8 +382,7 @@ def _list_spans(
                  if index + 1 < len(headings) else len(text))
         stop = _headed_stop(text, match.end(), limit, runs)
         found.append(_ListSpan(
-            match.start(), match.end(), stop,
-            " ".join(match.group(0).split()).strip("#: "),
+            match.start(), match.end(), stop, _heading(match.group(0)),
         ))
     if titled_only:
         return found
@@ -375,6 +395,28 @@ def _list_spans(
         for number, (first, stop) in enumerate(independent, start=1)
     )
     return sorted(found, key=lambda span: span.start)
+
+
+def _heading(line: str) -> str:
+    """Return the heading of a list as it is read.
+
+    Parameters
+    ----------
+    line: str
+        The line with the heading, as ``REFERENCES_HEADING`` found it.
+
+    Returns
+    -------
+    str
+        Its words without marks of Markdown, and without the space that some
+        journals print between the letters: "REFERENCES" for "RE FE RENCES".
+
+    """
+
+    return _PAPERS.SPACED_WORDS.sub(
+        lambda word: "".join(word[0].split()),
+        " ".join(line.split()).strip("#*: "),
+    )
 
 
 def _headed_stop(
@@ -597,6 +639,7 @@ def _entry_stop(text: str, offset: int, limit: int) -> int | None:
             continue
         broken = bool(previous and (
             (_DIGITS_LINE.match(stripped) and _OPEN_RANGE.search(previous))
+            or (_PAGE_LINE.match(stripped) and _OPEN_PAGE.search(previous))
             or (_BARE_DIGITS.match(stripped) and (
                 _SHORT_PMID.search(previous) or _BROKEN_URL.search(previous)
             ))
@@ -1029,9 +1072,12 @@ def numbered_reference_entries(
         One entry per reference, without the paper's own number, with
         lines joined (and words hyphenated across lines rejoined).
         Inferred lists are split at the discovered printed markers,
-        including detached numbers. For headed lists, when at least
+        including detached numbers. In a headed list of items ("- ...")
+        each item is an entry, numbered by its place. For other headed
+        lists, when at least
         ``layout.numbered_entries_min`` lines start with a number
-        ("12. ...", "[12] ...") and no number stands alone, a new entry
+        ("12. ...", "[12] ...", or as ``_usual_numbers`` reads it) and no
+        number stands alone, a new entry
         starts at each number; otherwise (as two-column PDFs print them)
         also after a line that ends an entry (a year, volume and pages, a
         PMID, or a DOI), unless the next line is a DOI or PMID (a URL or
@@ -1104,7 +1150,7 @@ def _inferred_lines(
         # the source: its printed number is part of the evidence.
         lines = _joined_numbers([
             _accents_joined(line) for index, line in enumerate(lines)
-            if index == 0 or (
+            if index == 0 or line.strip() and (
                 repeats[" ".join(line.split())] < layout.running_line_repeats
             )
         ])
@@ -1156,14 +1202,16 @@ def _parse_entries(
         lines = _inferred_lines(raw, repeats, layout)
     else:
         lines = [
-            line for line in raw.splitlines()
-            if repeats[" ".join(line.split())] < layout.running_line_repeats
+            line for line in raw.splitlines() if line.strip()
+            and repeats[" ".join(line.split())] < layout.running_line_repeats
         ]
         lines = _joined_numbers([_accents_joined(line) for line in lines])
 
+    items = _items(lines)
+    lines = items or _usual_numbers(lines)
     numbered = sum(bool(_ENTRY_START.match(line)) for line in lines)
     lone_numbers = any(_LONE_NUMBER.match(line) for line in lines)
-    by_number = span.untitled or (
+    by_number = span.untitled or bool(items) or (
         numbered >= layout.numbered_entries_min and not lone_numbers
     )
     # Author-year lists need head-based splitting even when short. A
@@ -1268,13 +1316,114 @@ def _parse_entries(
         cleaned.append(ReferenceEntry(previous, item[1], number is not None))
 
     printed = sum(entry.printed for entry in cleaned)
-    if printed < _PRINTED_SHARE_MIN * len(cleaned):
-        # A few stray numbers in an unnumbered list: number it in order.
+    if items or printed < _PRINTED_SHARE_MIN * len(cleaned):
+        # The places of items, or a few stray numbers in an unnumbered list:
+        # number it in order.
         cleaned = [
             ReferenceEntry(position, entry.text, False)
             for position, entry in enumerate(cleaned, start=1)
         ]
     return cleaned
+
+
+def _first_line(lines: Sequence[str]) -> str:
+    """Return the first line of a list that is no page number or the like.
+
+    Parameters
+    ----------
+    lines: Sequence[str]
+        The list's lines below its heading.
+
+    Returns
+    -------
+    str
+        The line, or an empty text when the list has none.
+
+    """
+
+    return next((
+        line for line in lines if line.strip()
+        and not _PAPERS.PAGE_NUMBER.match(line) and not _FURNITURE.search(line)
+    ), "")
+
+
+def _items(lines: Sequence[str]) -> list[str]:
+    """Return the lines of a list of items, with numbers for the marks.
+
+    Word and Markdown can number a list themselves. Then the text has a mark
+    for each entry, and no number.
+
+    Parameters
+    ----------
+    lines: Sequence[str]
+        The list's lines below its heading.
+
+    Returns
+    -------
+    list[str]
+        "1. Smith, J." for "- Smith, J." and so on. Lines without the mark
+        of the first one, such as the items of a list inside the list,
+        belong to the entry before. Empty when the first line has no mark.
+
+    """
+
+    mark = _ITEM_MARK.match(_first_line(lines))
+    if mark is None:
+        return []
+    number = 0
+    changed = []
+    for line in lines:
+        if line.startswith(mark[0]):
+            number += 1
+            line = f"{number}. {line[len(mark[0]):]}"
+        changed.append(line)
+    return changed
+
+
+def _usual_numbers(lines: list[str]) -> list[str]:
+    """Return the lines of a list with the numbers of its entries as "1. ".
+
+    Parameters
+    ----------
+    lines: list[str]
+        The list's lines below its heading.
+
+    Returns
+    -------
+    list[str]
+        "1. Smith" for "(1) Smith", "1 Smith", "1Smith" and "1.Smith", and
+        "1." for a "1" that stands alone, when the list begins with such a
+        number and goes on with the next ones. A number may be missing
+        (``_NUMBER_STEP_MAX``) if it stands nowhere below. All other lines
+        are as they were: "12 June 2019" can be a part of an entry, and a
+        number alone can be one of a page.
+
+    """
+
+    first = _first_line(lines)
+    if _ENTRY_START.match(first):
+        return lines
+    for pattern in _OTHER_NUMBERS:
+        numbers = [
+            int(match[1]) if (match := pattern.match(line)) else 0
+            for line in lines
+        ]
+        changed, last = list(lines), 0
+        for index, number in enumerate(numbers):
+            # The number of a page also stands in front of its entry.
+            alone = lines[index].strip().isdigit()
+            if last < number <= last + _NUMBER_STEP_MAX and not (
+                set(range(last + 1, number + alone))
+                & set(numbers[index + 1:])
+            ):
+                rest = pattern.sub("", lines[index], count=1)
+                changed[index] = f"{number}. {rest}"
+                last = number
+            if not last and lines[index] == first:
+                break  # The list does not begin with such a number.
+        if last > 1:
+            return changed
+    return lines
 
 
 def _lines_joined(lines: Sequence[str]) -> str:
@@ -1353,7 +1502,7 @@ def _joined_numbers(lines: list[str]) -> list[str]:
     Parameters
     ----------
     lines: list[str]
-        The reference list's lines.
+        The reference list's lines that are not empty.
 
     Returns
     -------
@@ -1362,14 +1511,18 @@ def _joined_numbers(lines: list[str]) -> list[str]:
         ends in an open page range ("p. 87–" / "90."), or, without a full
         stop, in a PMID too short to be whole ("PMID: 1772" / "8438") or
         inside a URL or DOI ("joss." / "02668"), so it is not taken for an
-        entry number; numbers printed alone with a full stop ("6.") in a
-        two-column list are kept.
+        entry number. One with a full stop is the page of an article when
+        a journal, its volume and the year stand before it ("Nat. Phys. 7
+        (2011)" / "527."); other numbers printed alone with a full stop
+        ("6.") in a two-column list are kept.
 
     """
 
     joined: list[str] = []
     for line in lines:
-        if joined and (
+        if joined and _PAGE_LINE.match(line) and _OPEN_PAGE.search(joined[-1]):
+            joined[-1] = f"{joined[-1].rstrip()} {line.strip()}"
+        elif joined and (
             (_DIGITS_LINE.match(line) and _OPEN_RANGE.search(joined[-1]))
             or (_BARE_DIGITS.match(line) and (
                 _SHORT_PMID.search(joined[-1])

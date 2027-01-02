@@ -32,7 +32,7 @@ __all__ = [
     "CRITICAL_WORDS", "FIGURE_CAPTION", "NAMED_HEADING",
     "NOT_NAMES", "OF", "ORGANIZATION_LINKS", "ORGANIZATION_SMALL_WORDS",
     "ORGANIZATION_WORDS", "PAGE_NUMBER", "PLACEHOLDER_TITLE",
-    "PLACES_IN_A_WORK", "REFERENCES_HEADING", "TABLE_CAPTION",
+    "PLACES_IN_A_WORK", "REFERENCES_HEADING", "SPACED_WORDS", "TABLE_CAPTION",
     "TABLE_CAPTION_WITHOUT_TITLE", "THE", "UNDATED",
 ]
 
@@ -89,13 +89,27 @@ FIGURE_CAPTION: Final[re.Pattern[str]] = re.compile(
     r"^\s*(?:Fig(?:ure|\.)|FIG(?:URE|\.)|Scheme|Box)\s*\d"
 )
 
+# Words of the next heading. Some journals print them with space between the
+# letters: "RE FE RENCES AND N OT ES".
+_REFERENCES: Final[str] = r"r ?e ?f ?e ?r ?e ?n ?c ?e ?s"
+_AND: Final[str] = r"a ?n ?d"
+_NOTES: Final[str] = r"n ?o ?t ?e ?s"
+SPACED_WORDS: Final[re.Pattern[str]] = re.compile(
+    rf"\b(?:{_REFERENCES}|{_AND}|{_NOTES})\b", re.I
+)
 # The heading that starts a reference list, also for a supplementary or
 # methods list ("Supplementary References", "Methods references",
 # "References and Notes"). A paper can have several; the caller picks one.
+# It can have a number ("8. References", "VI. REFERENCES") and, in Markdown,
+# be bold.
 REFERENCES_HEADING: Final[re.Pattern[str]] = re.compile(
-    r"^\s*#*\s*(?:(?:supplementary|supplemental|additional|online|si|"
-    r"methods?)\s+)?(references(?:\s+and\s+notes)?|notes\s+and\s+references"
-    r"|bibliography|literature cited|works cited)\s*:?\s*$",
+    r"^\s*#*\s*\**"
+    r"(?:(?:(?:[1-9]\d?\.)+|[1-9]\d?|[IVX]+\.)[ \t]*(?-i:(?=[A-Z])))?"
+    r"(?:(?:supplementary|supplemental|additional|online|si|methods?)\s+)?"
+    rf"({_REFERENCES}(?:\s+{_AND}\s+{_NOTES})?|notes\s+and\s+references"
+    r"|references\s+and\s+(?:recommended|further|suggested)\s+reading"
+    r"|references\s+cited|reference\s+list|list\s+of\s+references"
+    r"|bibliography|literature\s+cited|works\s+cited)[\s:*]*$",
     flags=re.I | re.M,
 )
 # Headings after the reference list, where it ends: alone on the line, or

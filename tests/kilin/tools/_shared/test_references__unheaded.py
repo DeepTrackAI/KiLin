@@ -111,6 +111,32 @@ class TestUntitledReferenceList(unittest.TestCase):
                     [chunk("page", page)], LAYOUT,
                 ), expected)
 
+    def test_ends_of_entries_in_other_journals(self) -> None:
+        """A book, and a page behind the year, end an entry as well.
+
+        """
+
+        text = (
+            "We thank our colleagues.\n\n"
+            "1) A. Smith: Phys. Rev. Lett. 24 (1970) 156.\n"
+            "2) B. Lee and C. Wu: Rev. Sci. Instrum. 75\n\n"
+            "(2004) 594.\n\n"
+            "3) D. Ode, E. Gray, and F. Brown: Nat. Phys. 7 (2011)\n\n"
+            "527.\n\n"
+            "4) G. Black: Optics of Cells (Springer, Berlin,\n\n"
+            "1989).\n\n"
+            "5) H. White and I. Green: Cell 7, 8 (2012). PMID: 1772\n\n"
+            "8438\n\n1\n"
+        )
+        (found,) = reference_lists((chunk("a", text),), LAYOUT)
+        self.assertEqual([e.text for e in found.entries], [
+            "A. Smith: Phys. Rev. Lett. 24 (1970) 156.",
+            "B. Lee and C. Wu: Rev. Sci. Instrum. 75 (2004) 594.",
+            "D. Ode, E. Gray, and F. Brown: Nat. Phys. 7 (2011) 527.",
+            "G. Black: Optics of Cells (Springer, Berlin, 1989).",
+            "H. White and I. Green: Cell 7, 8 (2012). PMID: 17728438",
+        ])
+
     def test_protocol_from_issue_is_not_a_bibliography(self) -> None:
         """Keep the numbered experimental protocol in the citing body."""
 
@@ -309,7 +335,7 @@ class TestUntitledReferenceList(unittest.TestCase):
                 ("Introduction", "Related work", "Methods", "Results",
                  "Discussion", "Conclusions"), start=1,
             )
-        ) + "Reference list\nLeCun, Y. (2015). Deep learning. Nature.\n"
+        ) + "What we read\nLeCun, Y. (2015). Deep learning. Nature.\n"
         events = "".join(
             f"{n}. {2010 + n}: a milestone of the field is reached.\n"
             for n in range(1, 7)
