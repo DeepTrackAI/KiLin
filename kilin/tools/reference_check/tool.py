@@ -1293,6 +1293,7 @@ def run(
             "beyond_list": list(report.scan.beyond_list),
             "ambiguous": len(report.scan.ambiguous),
             "unresolved": list(report.scan.unresolved),
+            "unsure": list(report.scan.unsure),
             "claims_checked": len(report.verdicts),
             "model_calls": report.model_calls,
             **(
@@ -2183,9 +2184,10 @@ def _problems(report: ReferenceReport) -> list[str]:
     if report.scan.beyond_list:
         problems.append(_WORDS.BEYOND_LIST.format(numbers=", ".join(
             str(number) for number in report.scan.beyond_list)))
-    if report.scan.unresolved:
-        problems.append(_WORDS.NOT_IN_LIST.format(works="; ".join(
-            _escape(work) for work in report.scan.unresolved)))
+    for works, words in ((report.scan.unresolved, _WORDS.NOT_IN_LIST),
+                         (report.scan.unsure, _WORDS.UNSURE)):
+        if works:
+            problems.append(words.format(works="; ".join(map(_escape, works))))
     for work, numbers in report.scan.ambiguous:
         problems.append(_WORDS.AMBIGUOUS.format(
             work=_escape(work),

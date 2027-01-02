@@ -157,9 +157,14 @@ a whole, also those with "of". A second author and the number of authors have
 to agree, as far as they are known. Entries with the same first author and year
 get "a", "b", ... in the order of the list, if these letters are not printed. A
 citation that fits several entries is listed as ambiguous, and these entries
-are not called uncited. One that fits none is listed as not in the list, but
-only if its form is certain ("et al.", two authors, or next to another
-citation), so "(Phase 2020)" is ignored.
+are not called uncited.
+
+A citation that fits none is listed as not in the list. What could also be
+something else, because its name is not one family name ("The Ice Office,
+2020"), is listed apart from it, as something that looks like a citation. A
+name alone is left out if an entry has it together with this year, for instance
+as its second author, if a volume follows ("Nature (2015) 12:5"), and if it is
+a common word ("Phase 2020").
 
 A sentence that is broken by the end of a page is put together first, also
 around a page number, a running head, or the caption of a figure at the top of

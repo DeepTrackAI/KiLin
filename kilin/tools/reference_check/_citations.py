@@ -30,8 +30,8 @@ list) and maps each to reference numbers. These styles are supported:
    (``kilin.tools._shared.author_year``), whose inferred number it cites.
    The style is used when more of these markers resolve than numbered
    markers are found. Works matching several entries are ambiguous and
-   cite none; works matching none are reported when the form leaves no
-   doubt ("et al.", two authors, or beside a resolved work).
+   cite none. Works matching none are reported, apart from the others if
+   the name leaves a doubt ("The Ice Office, 2020").
 
 Numbering is not assumed to follow first appearance: journals print
 figure legends that cite Methods references early.
@@ -111,7 +111,12 @@ from typing import Final
 from kilin.chunking import Chunk
 from kilin.languages import DOCUMENTS
 from kilin.sources._extraction import _readable_signs
-from kilin.tools._shared.author_year import entry_keys, find_markers, resolve
+from kilin.tools._shared.author_year import (
+    CitedWork,
+    entry_keys,
+    find_markers,
+    resolve,
+)
 from kilin.tools._shared.references import LABEL
 from kilin.tools._shared.sentences import Sentence, split_sentences
 from .languages import DOCUMENTS as _PAPER
@@ -243,6 +248,13 @@ _AFTER_DIGIT: Final[re.Pattern[str]] = re.compile(
 _EXPONENT: Final[re.Pattern[str]] = re.compile(r"\d")
 # "10" ending a number ("1×10", "of 10"): digits glued to it are a power.
 _POWER_OF_TEN: Final[re.Pattern[str]] = re.compile(r"(?<![\d.])10$")
+# One family name: "Smith", "Xu", "García-López"; not "WHO", "Ann Smith".
+_FAMILY_NAME: Final[re.Pattern[str]] = re.compile(
+    r"[^\W\d_][\w’'-]*[^\W\d_A-ZÀ-ÖØ-Þ]")
+# Initials alone are no name.
+_INITIALS: Final[re.Pattern[str]] = re.compile(r"(?:[A-ZÀ-ÖØ-Þ]-?){1,2}")
+# The volume behind the year of a journal: "Nature (2015) 12:5".
+_VOLUME: Final[re.Pattern[str]] = re.compile(r"\s*\d+\s*[:,(]\s*\d")
 # Fewest letters and digits of context that must agree between the PDF
 # and the text; a superscript at the start of a PDF line has none.
 _CONTEXT_MIN: Final[int] = 3
@@ -363,6 +375,9 @@ class CitationScan:
         each once.
     unresolved: tuple[str, ...]
         Author-year works matching no entry, each once.
+    unsure: tuple[str, ...]
+        What has the form of such a work, but is less sure to be one,
+        because the name is not one family name ("The Ice Office, 2020").
 
     """
 
@@ -372,6 +387,7 @@ class CitationScan:
     beyond_list: tuple[int, ...]
     ambiguous: tuple[tuple[str, tuple[int, ...]], ...] = ()
     unresolved: tuple[str, ...] = ()
+    unsure: tuple[str, ...] = ()
 
 
 def cited_numbers(marker: str, max_range: int) -> tuple[int, ...] | None:
@@ -713,10 +729,10 @@ def _author_year(
     CitationScan
         Style ``author_year``: one citation per marker with at least one
         work resolved to a single entry, citing those entries. Ambiguous
-        works, and works resolved to no entry that are surely citations
-        ("et al.", two authors, or in a marker with a resolved work), are
-        listed; entries only an ambiguous work may cite are not counted
-        as uncited.
+        works, and works resolved to no entry, are listed; entries only an
+        ambiguous work may cite are not counted as uncited. A work with one
+        author, in a marker without a resolved work, is no citation if an
+        entry has this name and year together, or if a volume follows.
 
     """
 
@@ -724,10 +740,11 @@ def _author_year(
     citations: list[Citation] = []
     ambiguous: dict[str, tuple[int, ...]] = {}
     unresolved: dict[str, None] = {}
+    unsure: dict[str, None] = {}
     for sentence in sentences:
         for marker in find_markers(sentence.text):
             numbers: list[int] = []
-            missing: list[str] = []
+            alone: list[CitedWork] = []
             for work in marker.works:
                 found = resolve(work, keys)
                 if len(found) == 1:
@@ -737,13 +754,22 @@ def _author_year(
                 elif work.authors > 1:
                     unresolved[work.cited_as] = None
                 else:
-                    missing.append(work.cited_as)
+                    alone.append(work)
             if numbers:
-                unresolved.update(dict.fromkeys(missing))
+                unresolved.update(dict.fromkeys(
+                    work.cited_as for work in alone))
                 citations.append(Citation(
                     tuple(dict.fromkeys(numbers)), marker.text, sentence,
                     marker.start, marker.end,
                 ))
+            elif not _VOLUME.match(sentence.text, marker.end):
+                for work in alone:
+                    name = work.cited_as.rpartition(",")[0]
+                    if _INITIALS.fullmatch(name) or _together(
+                            name, work.year, entries):
+                        continue
+                    sure = _FAMILY_NAME.fullmatch(name)
+                    (unresolved if sure else unsure)[work.cited_as] = None
     cited = {number for citation in citations for number in citation.numbers}
     maybe = {number for found in ambiguous.values() for number in found}
     return CitationScan(
@@ -756,7 +782,34 @@ def _author_year(
         beyond_list=(),
         ambiguous=tuple(ambiguous.items()),
         unresolved=tuple(unresolved),
+        unsure=tuple(unsure),
     )
+
+
+def _together(
+    name: str, year: str, entries: Sequence[tuple[int, str]],
+) -> bool:
+    """Return whether a reference has a name and a year, wherever it is.
+
+    Parameters
+    ----------
+    name: str
+        A name. Its last word counts.
+    year: str
+        A year.
+    entries: Sequence[tuple[int, str]]
+        The reference list's numbers and texts.
+
+    Returns
+    -------
+    bool
+        Whether both stand in the same entry. So "(Wu, 2020)" can mean one
+        that has Wu as its second author.
+
+    """
+
+    last = re.compile(rf"\b{re.escape(name.split()[-1])}\b")
+    return any(year in text and last.search(text) for _, text in entries)
 
 
 def _superscripts(

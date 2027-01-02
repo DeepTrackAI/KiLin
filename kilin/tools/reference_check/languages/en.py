@@ -49,7 +49,7 @@ __all__ = [
     "REFERENCE_NUMBER", "REFERENCE_SHORT", "RELATED_SAYS", "RELATED_SOURCE",
     "REPORT_LISTS", "REPORT_OF", "REQUESTS", "SAVED", "SOME_LINES",
     "SOURCE_KIND", "STATUSES", "STYLES", "TITLE", "TOO_MANY", "TOO_SHORT",
-    "VERDICT", "WHY", "WITHOUT_AUTHOR", "WITH_AUTHOR",
+    "UNSURE", "VERDICT", "WHY", "WITHOUT_AUTHOR", "WITH_AUTHOR",
 ]
 
 
@@ -287,6 +287,11 @@ BEYOND_LIST: Final[str] = (
     "split wrongly)"
 )
 NOT_IN_LIST: Final[str] = "Cited but not in the reference list: {works}"
+# The same for what could also be something else: "The Ice Office, 2020".
+UNSURE: Final[str] = (
+    "These look like citations too, but are not in the reference list: "
+    "{works}"
+)
 AMBIGUOUS: Final[str] = (
     "Ambiguous citation “{work}”: it matches references {numbers} (a year "
     "suffix such as 2020a would tell them apart)"

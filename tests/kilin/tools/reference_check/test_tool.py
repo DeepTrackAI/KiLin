@@ -34,7 +34,7 @@ such as BRAPH implements these measures (Mijalkov et al., 2017; Chang et
 al., 2025). Deep learning helps too (LeCun et al., 2015).
 Methods
 We followed the protocol of Mijalkov et al. (2017). Others disagree (Gray
-and Doe 2019).
+and Doe 2019). There are rules (The Graph Office, 2018).
 References
 Chang, Y.-W., Tiunn, I., & Zufiria, B. (2025). BRAPH 2: a flexible
 framework for network analyses in neurosciences. bioRxiv, 1, 2.
@@ -156,12 +156,15 @@ class TestReferenceCheckRun(ReferenceCheckFixture):
         self.assertEqual(summary["citation_style"], "author_year")
         self.assertEqual(summary["uncited"], [4])
         self.assertEqual(summary["unresolved"], ["Gray and Doe, 2019"])
+        self.assertEqual(summary["unsure"], ["The Graph Office, 2018"])
         self.assertIn("author-year citations in the text", result.answer)
         self.assertIn("unnumbered, numbered in list order", result.answer)
         self.assertIn("cite 4 of them", result.answer)
         self.assertIn("Never cited in the text: 4", result.answer)
         self.assertIn(
-            "Cited but not in the reference list: Gray and Doe, 2019",
+            "- Cited but not in the reference list: Gray and Doe, 2019\n"
+            "- These look like citations too, but are not in the reference "
+            "list: The Graph Office, 2018",
             result.answer,
         )
         # The model sees the citation as printed, with its numbers.

@@ -223,17 +223,21 @@ class TestJudgements(unittest.TestCase):
     def test_problems_of_the_citations(self) -> None:
         scan = SimpleNamespace(
             style="brackets", uncited=[2, 9], beyond_list=[12],
-            unresolved=["Berg 2020"], ambiguous=[("Smith 2019", (3, 4))],
+            unresolved=["Berg 2020", "Ek 2021"],
+            unsure=["The Ice Office 2018"], ambiguous=[("Smith 2019", (3, 4))],
         )
         report = SimpleNamespace(
             entries=[SimpleNamespace(number=n) for n in range(1, 5)],
             scan=scan,
         )
-        uncited, beyond, missing, unclear = _problems(report)
+        uncited, beyond, missing, unsure, unclear = _problems(report)
         self.assertIn("2", uncited)
         self.assertNotIn("9", uncited)
         self.assertIn("12", beyond)
-        self.assertIn("Berg 2020", missing)
+        self.assertEqual(missing, "- Cited but not in the reference list: "
+                         "Berg 2020; Ek 2021")
+        self.assertEqual(unsure, "- These look like citations too, but are "
+                         "not in the reference list: The Ice Office 2018")
         self.assertIn("Smith 2019", unclear)
         self.assertIn("3, 4", unclear)
         scan.style = STYLE_NONE

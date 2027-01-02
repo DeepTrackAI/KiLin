@@ -234,7 +234,7 @@ class TestAuthorYear(unittest.TestCase):
             "Brains are networks (Brown 2018; Lee 2019b).\n"
             "Smith et al. (2020) measured them, as did others (Ode 2021).\n"
             "Graphs help (e.g., Smith et al., 2020, p. 4; Gray et al. "
-            "2017).\nPhases differ (Phase 2020).\n",
+            "2017; WHO-Ek 2016).\nPhases differ (Phase 2020).\n",
         ),)
         scan = find_citations(passages, 7, None, RULES, self.ENTRIES)
         self.assertEqual(scan.style, STYLE_AUTHOR_YEAR)
@@ -242,7 +242,8 @@ class TestAuthorYear(unittest.TestCase):
             [(c.marker, c.numbers) for c in scan.citations],
             [("(Brown 2018; Lee 2019b)", (1, 3)),
              ("Smith et al. (2020)", (4,)),
-             ("(e.g., Smith et al., 2020, p. 4; Gray et al. 2017)", (4,))],
+             ("(e.g., Smith et al., 2020, p. 4; Gray et al. 2017; WHO-Ek "
+              "2016)", (4,))],
         )
         citation = scan.citations[1]
         self.assertTrue(citation.author_year)
@@ -251,9 +252,44 @@ class TestAuthorYear(unittest.TestCase):
             "Smith et al. (2020)",
         )
         self.assertEqual(scan.ambiguous, (("Ode, 2021", (6, 7)),))
-        self.assertEqual(scan.unresolved, ("Gray et al., 2017",))
+        # Next to a citation that is in the list, any name is sure enough.
+        self.assertEqual(
+            scan.unresolved, ("Gray et al., 2017", "WHO-Ek, 2016"))
         # Entry 2 is never cited; 6 and 7 may be, by the ambiguous one.
         self.assertEqual(scan.uncited, (2, 5))
+
+    def test_one_author_alone_who_is_not_in_the_list(self) -> None:
+        for text, unresolved, unsure in (
+            ("Nets are old (Gray 2017).", ("Gray, 2017",), ()),
+            ("Nets are old (Gray, 2017; Xu, 2015; Gray, 2017).",
+             ("Gray, 2017", "Xu, 2015"), ()),
+            ("Gray (2017) and McGray-Ek (2016) say so.",
+             ("Gray, 2017", "McGray-Ek, 2016"), ()),
+            # With a year of another work, the list does not have it either.
+            ("Nets are old (Brown 2017).", ("Brown, 2017",), ()),
+            # Not one family name: less sure.
+            ("The Net Office (2017) says so (NET 2016, Ann Gray 2015).", (),
+             ("The Net Office, 2017", "NET, 2016", "Ann Gray, 2015")),
+            # Initials; a name that is in the entry of this year; a journal.
+            ("Nets are old (G 2017; GR 2016; G-R 2015; Wu 2020; Ann Wu 2020).",
+             (), ()),
+            # "Net" is not in the entry of 2018, which has "Networks".
+            ("Nets are old (Ann Ek-Wu 2020; Net 2018; Two 2020).",
+             ("Net, 2018", "Two, 2020"), ("Ann Ek-Wu, 2020",)),
+            ("See Nets (2017) 12:5, Nets (2016) 12, 5 or Nets (2015) 12(3).",
+             (), ()),
+        ):
+            with self.subTest(text=text):
+                passages = (chunk(
+                    "a", "Brains are networks (Brown 2018), as Smith et al. "
+                    f"(2020) say. {text}\n"),)
+                scan = find_citations(passages, 7, None, RULES, tuple(
+                    (number, entry.replace("Wu, C. (2020)", "Cho, D. (2020)"))
+                    for number, entry in self.ENTRIES))
+                self.assertEqual(scan.style, STYLE_AUTHOR_YEAR)
+                self.assertEqual(
+                    (scan.unresolved, scan.unsure), (unresolved, unsure))
+                self.assertEqual(len(scan.citations), 2)
 
     def test_numbered_citations_win(self) -> None:
         passages = (chunk(
