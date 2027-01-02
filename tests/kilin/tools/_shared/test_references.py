@@ -13,6 +13,7 @@ registered tool's configuration.
 from __future__ import annotations
 
 from dataclasses import FrozenInstanceError, replace
+from itertools import product
 import time
 import unittest
 
@@ -27,6 +28,7 @@ from kilin.tools._shared.references import (
 )
 from tests.kilin.tools._shared._references_support import (
     LAYOUT,
+    NAMES,
     NUMBERED,
     pdf_page,
 )
@@ -720,6 +722,41 @@ class TestReferenceEntries(unittest.TestCase):
                 self.assertEqual(
                     reference_entries((pdf_page(text),), LAYOUT),
                     [work.replace("\n", "") for work in works])
+
+    def test_numbers_of_the_lines_of_a_draft(self) -> None:
+        """Each line of a manuscript can have a number, which is no page."""
+
+        works = (
+            "Abel, R. (2019). Kites and sand. Journal of Wind, 5, ¶122–131.",
+            "Brook, M. (2018). Silk. J Wind. 2018;4(2):111–¶120.",
+            "Cole, S. (2017). Silk and sand. https://doi.org/10.1000/¶silk.7",
+            "Dunn, S. (2016). Wool. Journal of Wind, 8, 2–9. PMID: 177284",
+            "Ek, R. (2015). Kites that ¶fly. Journal of Wind, 11, 155–164.",
+            "Falk, R. (2014). Kites and wool. Journal of Wind, 12, ¶166–175.")
+        lines = [line.rstrip() for work in works for line in work.split("¶")]
+        for first, step, behind in product(
+                (7, 594), (1, 2, 5), (False, True)):
+            text = ["References"]
+            for row, line in enumerate(lines):
+                number = [str(first * step + row)] * (row % step == 0)
+                text += [line, *number] if behind else [*number, line]
+            with self.subTest(first=first, step=step, behind=behind):
+                self.assertEqual(
+                    reference_entries(
+                        (pdf_page("\n".join(text)),), LAYOUT),
+                    [work.replace("¶", "") for work in works])
+
+    def test_pages_that_stand_alone_in_a_row(self) -> None:
+        """They count no lines, even if 595 follows 594 by chance."""
+
+        pages = ("594", "595", "612", "40", "633", "71")
+        works = [f"R. {name}, Kite Lett., 2018, 75, ¶{page}"
+                 for name, page in zip(NAMES, pages)]
+        text = "\n".join(("References", *(
+            f"{number}. {work}".replace(" ¶", "\n")
+            for number, work in enumerate(works, start=1))))
+        self.assertEqual(reference_entries((pdf_page(text),), LAYOUT),
+                         [work.replace("¶", "") for work in works])
 
     def test_dois_broken_over_lines(self) -> None:
         # A DOI broken over lines is joined without a space, and a line

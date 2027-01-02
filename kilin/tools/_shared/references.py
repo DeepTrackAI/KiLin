@@ -314,6 +314,10 @@ _PAGE_LINE: Final[re.Pattern[str]] = re.compile(r"^\s*\d+\.\s*$")
 _OPEN_VOLUME: Final[re.Pattern[str]] = re.compile(
     r"(?:(?:[^\W\d_]\.?|\b(?:19|20)\d\d),\s+\d+,|\d\)?:)\s*$")
 _SHORT_PMID: Final[re.Pattern[str]] = re.compile(r"PMID:\s*\d{1,6}\s*$")
+# The number of a line in a draft, and how many of them in a row are needed to
+# tell them from a page or from the number of a reference.
+_LINE_NUMBER: Final[re.Pattern[str]] = re.compile(r"\s*\d{1,5}\s*$")
+_LINE_NUMBERS_MIN: Final[int] = 3
 _DIGITS_LINE: Final[re.Pattern[str]] = re.compile(r"^\s*\d+\.?\s*$")
 _BARE_DIGITS: Final[re.Pattern[str]] = re.compile(r"^\s*\d+\s*$")
 # The year, the volume and the pages of an article on a line of their own:
@@ -2614,6 +2618,43 @@ def _accents_joined(line: str) -> str:
     return _SPACING_ACCENT.sub(lambda match: joined(match[1], match[2]), line)
 
 
+def _line_numbers(lines: Sequence[str]) -> set[int]:
+    """Return the places of the numbers that count the lines of a draft.
+
+    Parameters
+    ----------
+    lines: Sequence[str]
+        The reference list's lines.
+
+    Returns
+    -------
+    set[int]
+        The indices of numbers that stand alone, at least three in a row.
+        Each is larger than the one before by as many as lines of text stand
+        between the two: "44" / "Wind, 4, 111–120." / "45" / "Cole, R." /
+        "46", or every fifth line.
+
+    """
+
+    found: set[int] = set()
+    row: list[int] = []
+    last = texts = 0
+    for index, line in enumerate(lines):
+        if not line.strip():
+            continue
+        if not _LINE_NUMBER.match(line):
+            texts += 1
+            continue
+        number = int(line)
+        if number - last != texts:
+            row = []
+        row.append(index)
+        if len(row) >= _LINE_NUMBERS_MIN:
+            found.update(row[-_LINE_NUMBERS_MIN:])
+        last, texts = number, 0
+    return found
+
+
 def _joined_numbers(lines: list[str]) -> list[str]:
     """Return lines with numbers broken off the line before joined to it.
 
@@ -2632,14 +2673,21 @@ def _joined_numbers(lines: list[str]) -> list[str]:
         entry number. One with a full stop is the page of an article when
         a journal, its volume and the year stand before it ("Nat. Phys. 7
         (2011)" / "527."); other numbers printed alone with a full stop
-        ("6.") in a two-column list are kept.
+        ("6.") in a two-column list are kept. The number of a line in a draft
+        is left out where it would be joined.
 
     """
 
     joined: list[str] = []
-    for line in lines:
+    counted = _line_numbers(lines)
+    for index, line in enumerate(lines):
         while joined and not joined[-1].strip() and _DIGITS_LINE.match(line):
             joined.pop()  # An empty line before a number says nothing.
+        if index in counted and joined and any(
+            unfinished.search(joined[-1]) for unfinished in (
+                _OPEN_VOLUME, _OPEN_RANGE, _SHORT_PMID, _BROKEN_URL)
+        ):
+            continue
         if joined and (
             _PAGE_LINE.match(line) and _OPEN_PAGE.search(joined[-1])
             or _DIGITS_LINE.match(line) and _OPEN_VOLUME.search(joined[-1])
