@@ -368,6 +368,22 @@ between an "it" that is a document and the end of the question, as in "What does
 it conclude?", are a short list, `_BEHIND_IT` in the
 [language file](languages.md).
 
+**A study that the question names itself** ("the study by Brink", "Brink's
+article", "the survey of 2022", "Brink and Vroom (2020)") is not the document of
+an earlier turn, even if a question has named that one. Such a document can
+mention Brink in a sentence, and then it only seems to have the answer. So KíLín
+reads "another study" there and searches the whole project. There are two
+exceptions:
+
+- The author or the year stands on the [card](#scientific-paper-cards) of the
+  document that the last answer was about. Then the question is about this one.
+- A file fits the name, such as `brink2020.pdf`. Then the question
+  [names this file](#names-of-files-and-authors).
+
+A name alone does not count, because it can be one of the authors of the last
+document: "What does Brink recommend?". The wordings are in `STUDY_OF` in the
+[language file](languages.md). In a question about code, a name is no author.
+
 **Words for several** ("Do they agree?", "Which of them is newer?", "these
 articles", "both") can mean documents that the earlier turns compared, those
 that the last answer cites, or other things in it, such as its results. So the
@@ -418,7 +434,8 @@ document answer the question?
   list or count something read all files, this document first.
 - **When:** the question points back to the document, or to it and to others that
   the question names ("Compare it with A"). Not if it needs more than these
-  ("Which papers support it?", "Who cites it?"), not after **Try another way**,
+  ("Which papers support it?", "Who cites it?"), not if it
+  [names another study](#follow-up-questions), not after **Try another way**,
   and not with `use_router=False`.
 - **Without "it":** nothing in "Who paid for the study?" or "Vem betalade
   arbetet?" points back, and only the router relates them to the last answer.

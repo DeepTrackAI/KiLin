@@ -1440,6 +1440,10 @@ class TestLiveSourceScope(unittest.TestCase):
             ("Do our results agree with it?", {}),
             ("What are its limits, according to all files?", {}),
             ("Which experiments failed?", {}),
+            # It names another study itself.
+            ("What does the study by Moreau report?", {"related": (1,)}),
+            ("What does the study by Moreau report?", {"dropped": (1,)}),
+            ("How many mice died in Moreau's study?", {"dropped": (1,)}),
         ):
             with self.subTest(question=question, options=options):
                 turn, prompts = self.follow_up("no", question, **options)

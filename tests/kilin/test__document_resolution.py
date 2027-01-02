@@ -17,6 +17,7 @@ from kilin._document_resolution import (
     named_files, recorded_operands, resolve_documents, role_notice,
     scope_notice,
 )
+from kilin.languages.en.document_names import STUDY_OF
 from kilin.tools import EarlierTurn, ToolRequest
 
 
@@ -1009,6 +1010,206 @@ class TestAnswersWithoutNames(unittest.TestCase):
                 decision = self.decide(
                     question, _searched(1, "oak.md", "pine.md"))
                 self.assertEqual(decision.status, "unresolved")
+
+
+class TestStudyThatAQuestionNames(unittest.TestCase):
+    """"The study by Brink", if there is no file with this name."""
+
+    SEARCHED = _searched(1, "oak.md")
+    NAMED = EarlierTurn(1, "Read oak.md.", (_OAK,),
+                        source_resolution=_saved("restricted", "oak.md"))
+    CARDS = {_OAK: {"title": "How hard is oak?", "year": "2022",
+                    "authors": "Ada Brink, Seán O\u2019Dea and Kees Vroom"},
+             _PINE: {"title": "How soft is pine?", "year": "2019",
+                     "authors": "Mira Moreau and Jan Tamm"}}
+
+    def decide(self, question, turn, linked=True, **options):
+        """Resolve a question that the router relates to this turn.
+
+        Parameters
+        ----------
+        question: str
+            The question.
+        turn: EarlierTurn
+            The turn before.
+        linked: bool, optional
+            Whether its words point back to this turn, or have one of its
+            terms. Defaults to ``True``.
+        **options
+            Options of ``resolve_documents``.
+
+        Returns
+        -------
+        DocumentResolution
+            The decision, without a question to the router.
+
+        """
+        router = Mock()
+        decision = resolve_documents(
+            ToolRequest(question, question, earlier=(turn,) if linked else (),
+                        related=(turn,)),
+            router, _WOODS, **{"widen": True, **options})
+        router.assert_not_called()
+        return decision
+
+    def test_it_is_not_the_document_of_the_last_answer(self):
+        """Nor if the question before has named this document."""
+        notes = {_OAK: {"no_paper": "Notes on the hardness of oak."}}
+        for question in (
+            "What does the study by Moreau say about resin?",
+            "Did the wood break in the study by O'Hara and Ægisson?",
+            "How was the wood dried in the paper by van der Meer?",
+            "What does the last long article by Mira Moreau recommend?",
+            "Who paid for the study by the Forest Board?",
+            "Who paid for the work of Mira Moreau?",
+            "And the report by M. Moreau?",
+            "What does that study by Moreau say?",
+            "Summarize the article by Élodie Moreau.",
+            # The same name, copied from a file name on a Mac.
+            "Summarize the article by E\u0301lodie Moreau.",
+            "What does Moreau's study say about resin?",
+            "What is new in Moreau's work?",
+            "Is Moreau\u2019s paper newer?",
+            "How many trees did Moreau et al. count?",
+            "What do Moreau and Tamm (2019) say about resin?",
+            "What does the Moreau survey recommend?",
+            "What does the Moreau et al. survey recommend?",
+            "What did the survey of 2019 find?",
+            "What did the 2019 report find?",
+            "Do the study by Moreau and the study by Tamm agree?",
+        ):
+            for turn in (self.SEARCHED, self.NAMED):
+                for linked in (True, False):
+                    for options in ({}, {"cards": self.CARDS},
+                                    {"cards": notes}, {"widen": False}):
+                        with self.subTest(question=question, linked=linked,
+                                          turn=turn, options=options):
+                            decision = self.decide(
+                                question, turn, linked, **options)
+                            self.assertEqual(
+                                (decision.status, decision.paths,
+                                 decision.alone), ("project", (), None))
+
+    def test_it_can_be_the_document_of_the_last_answer(self):
+        """Its card names the same author or year."""
+        for question in (
+            "Who paid for the study by Brink?",
+            "What are the limits of the article by Kees Vroom?",
+            "What are the limits of the study by O'Dea?",
+            "What are the limits of the study by O\u2019Dea?",
+            "How long did the study by K. Vroom take?",
+            "How long did the study by Vroom's group take?",
+        ):
+            with self.subTest(question=question):
+                decision = self.decide(
+                    question, self.SEARCHED, cards=self.CARDS)
+                self.assertEqual((decision.status, decision.alone.paths),
+                                 ("preferred", (_OAK,)))
+                decision = self.decide(
+                    question, self.NAMED, cards=self.CARDS)
+                self.assertEqual((decision.status, decision.paths),
+                                 ("restricted", (_OAK,)))
+        for question in ("Who paid for Brink's study?",
+                         "How long did the last study by K. Vroom take?",
+                         "How many trees did Brink et al. count?",
+                         "What did the survey of 2022 find?",
+                         "What did the 2022 report find?",
+                         "What does the Vroom survey recommend?"):
+            with self.subTest(question=question):
+                self.assertEqual(self.decide(
+                    question, self.SEARCHED, False, cards=self.CARDS,
+                ).alone.paths, (_OAK,))
+
+    def test_other_words_name_no_study(self):
+        """They can be about the document of the last answer."""
+        for question in (
+            "Who paid for the study?", "And the weak points of the article?",
+            "What did the authors of the study count?",
+            "Who paid for the Moreau workshop?",
+            # By whom, but not whose.
+            "Was the study paid by the Forest Board?",
+            "Was the work done by Moreau alone?",
+            "Was the work by day or by night?",
+            # What it is about, when and where.
+            "What are the limits of the study of resin?",
+            "What does the Discussion chapter say?",
+            "Did the study of Arabidopsis say this?",
+            "What was seen in the study from May to October?",
+            "What was seen in the study of 20000 trees?",
+            "How long did the study in Sweden last?",
+            "What happened in May 2020?", "How hard was it in 2019?",
+            # A name alone can be one of its authors.
+            "What does Moreau recommend?", "Is the DNA known?",
+            "What were Moreau's results?", "Let's review its methods.",
+        ):
+            with self.subTest(question=question):
+                self.assertIsNone(STUDY_OF.search(question))
+                self.assertEqual(
+                    self.decide(question, self.SEARCHED, False).alone.paths,
+                    (_OAK,))
+
+    def test_it_can_stand_beside_the_last_document(self):
+        """Then "it" is still the document that was discussed."""
+        question = "What does it say about the study by Moreau?"
+        decision = self.decide(question, self.SEARCHED)
+        self.assertEqual((decision.status, decision.alone.paths),
+                         ("project", (_OAK,)))
+        decision = self.decide(question, self.NAMED)
+        self.assertEqual((decision.status, decision.paths),
+                         ("restricted", (_OAK,)))
+        # What the other one says can stand in every file.
+        for question, turn in (
+            ("Does the study by Moreau agree with the paper?", self.SEARCHED),
+            ("Does the study by Moreau agree with the paper?", self.NAMED),
+            ("Compare it with the study by Moreau.", self.SEARCHED),
+            ("Compare it with the study by Moreau.", self.NAMED),
+            # Here, "it" can also be the wood.
+            ("How was it dried in the study by Moreau?", self.NAMED),
+        ):
+            with self.subTest(question=question, turn=turn):
+                decision = self.decide(question, turn)
+                self.assertEqual(
+                    (decision.status, decision.paths, decision.alone),
+                    ("preferred", (_OAK,), None))
+
+    def test_question_can_say_which_file_it_is(self):
+        for question in ("What does the study by Moreau, pine.md, say?",
+                         "What does pine.md, the study by Moreau, say?"):
+            for turn in (self.SEARCHED, self.NAMED):
+                with self.subTest(question=question, turn=turn):
+                    decision = self.decide(question, turn)
+                    self.assertEqual((decision.status, decision.paths),
+                                     ("restricted", (_PINE,)))
+
+    def test_name_in_a_question_about_code_is_no_author(self):
+        question = "What does the work of Parser cost?"
+        for authors, paths in ((True, None), (False, (_OAK,))):
+            with self.subTest(authors=authors):
+                alone = self.decide(question, self.SEARCHED, False,
+                                    authors=authors).alone
+                self.assertEqual(alone and alone.paths, paths)
+
+    def test_first_question_of_a_chat(self):
+        router = Mock()
+        for question in ("What does that study by Moreau say?",
+                         "What does the study by Moreau say?"):
+            with self.subTest(question=question):
+                self.assertEqual(resolve_documents(
+                    ToolRequest(question, question), router, _WOODS,
+                    widen=True).status, "project")
+        router.assert_not_called()
+
+    def test_next_question_is_about_this_study(self):
+        """Its answer has cited a file that nobody has named."""
+        turn = EarlierTurn(
+            2, "What does the study by Moreau say?", (_OAK, _PINE),
+            answer="Pine is soft [2].", citations=(1, 2),
+            source_resolution=self.decide(
+                "What does the study by Moreau say?", self.SEARCHED).record())
+        for question in ("What are its limits?", "Who paid for the study?"):
+            with self.subTest(question=question):
+                self.assertEqual(
+                    self.decide(question, turn).alone.paths, (_PINE,))
 
 
 class TestDocumentThatIsEnough(unittest.TestCase):
