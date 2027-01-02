@@ -105,6 +105,34 @@ class TestSplitSentences(unittest.TestCase):
         )
         self.assertIs(sentences[1].chunk, passages[0])
 
+    def test_citation_at_the_top_of_the_next_passage(self) -> None:
+        """It belongs to the sentence above, which has no end yet."""
+
+        above = "Cells respond to stress, as others have shown"
+        for below in (
+            "(Lee, 2019).", "(see Lee et al., 2019; Wu, 2020).", "[45, 46].",
+            "(7), and we agree.", "(7–9) in plants.", "& Lee (2019).",
+            "(2019) in plants.", "[Lee, 2019] in plants.", "45,46 in plants.",
+        ):
+            for passages in (
+                [chunk("a", above), chunk("b", below, line=2)],
+                [chunk("a", f"{above}\n\n{below}")],
+            ):
+                with self.subTest(below=below, passages=len(passages)):
+                    self.assertEqual(
+                        [s.text for s in split_sentences(
+                            passages, min_words=1)], [f"{above} {below}"])
+        for below in (
+            "(A) Cells in culture.", "(7) Cells in culture.", "(7)",
+            "[Cells in culture.", "&c.", "(Cells of 20 plants)",
+            f"(Cells {'in culture ' * 40}of 2019)",
+        ):
+            with self.subTest(below=below[:30]):
+                self.assertEqual(
+                    [s.text for s in split_sentences(
+                        [chunk("a", above), chunk("b", below, line=2)],
+                        min_words=1)], [above, below])
+
     def test_page_number_between_the_halves_of_a_sentence(self) -> None:
         within = [
             chunk("a", "Cells respond to stress through the\n\n13\n\n"
