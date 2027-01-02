@@ -53,7 +53,8 @@ their own limits. They copy the entries of the paper and invent nothing.
   stands at the end, one name alone could also be a publisher: it has to have
   the form of the other names and to go on in the alphabet. If most references
   begin with something else, such as their titles, the list is divided at
-  their ends.
+  their ends. A dash for the authors of the reference before, "———, 2016.",
+  begins a reference too, and their names are put in its place.
 - **Paragraphs.** A Word, Markdown or text file has no pages, and an empty line
   ends a paragraph there. Most paragraphs are one reference each. One that goes
   on with the reference before belongs to it, such as its DOI, or the next line

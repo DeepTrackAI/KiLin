@@ -160,10 +160,11 @@ class TestMarkedReferences(unittest.TestCase):
         text = "\n".join((
             "Kites fly.", "References", WORKS[0],
             "Brook, M. (2016). The book of kites and", "† of their strings.",
-            WORKS[2]))
+            WORKS[2], "Ek, L. (2014). Strings. Wind Letters, 3, 1", "-", "9."))
         self.assertEqual(_texts(_read(pdf_page(text))), [
             WORKS[0], "Brook, M. (2016). The book of kites and † of their "
-            "strings.", WORKS[2]])
+            "strings.", WORKS[2], "Ek, L. (2014). Strings. Wind Letters, 3, "
+            "1 - 9."])
 
 
 class TestComments(unittest.TestCase):

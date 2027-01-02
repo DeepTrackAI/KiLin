@@ -36,8 +36,9 @@ Key Features
 
 - **Nothing invented**
 
-    Entries are copied from the paper, with lines joined and words
-    hyphenated across lines rejoined.
+    Entries are copied from the paper, with lines joined, words hyphenated
+    across lines rejoined, and the names for a dash that stands for the
+    authors of the entry before.
 
 - **Layout-aware splitting**
 
@@ -125,7 +126,9 @@ from kilin.tools._shared.author_year import (
     EntryHead,
     only_head,
     read_head,
+    SAME_AUTHORS,
     usual_form,
+    with_authors,
 )
 
 __all__ = [
@@ -1095,7 +1098,9 @@ def numbered_reference_entries(
           on with the one before or are no reference
           (``_paragraph_begins``).
 
-        A URL or DOI broken over lines is joined without a space.
+        A reference can also begin with a dash for the authors of the one
+        before ("———, 2016."), and is given with their names. A URL or DOI
+        broken over lines is joined without a space.
         Numbers broken off a PMID, DOI or page range
         are joined back, and accents printed apart from their letters
         ("Fu¨ rth") are joined. A number
@@ -1308,6 +1313,8 @@ def _parse_entries(
         comment = False
         if not entries or match:
             begins = True
+        elif SAME_AUTHORS.match(text) and not by_number:
+            begins = True
         elif apart[index]:
             begins = _paragraph_begins(text, head, entries[-1][1])
             if begins is None:
@@ -1330,7 +1337,8 @@ def _parse_entries(
                 last_printed = number
             text = _MARK.sub("", text)
             sequence.append((number, [text]))
-            name = head.names[0] if head else text
+            if not SAME_AUTHORS.match(text):
+                name = head.names[0] if head else text
         else:
             entries[-1][1].append(text)
         complete = comment or _ends_entry(text)
@@ -1390,7 +1398,10 @@ def _parse_entries(
             ReferenceEntry(position, entry.text, False)
             for position, entry in enumerate(cleaned, start=1)
         ]
-    return cleaned, tuple(left_out)
+    texts = with_authors([entry.text for entry in cleaned])
+    return [
+        replace(entry, text=text) for entry, text in zip(cleaned, texts)
+    ], tuple(left_out)
 
 
 @dataclass(frozen=True, slots=True)
@@ -1448,7 +1459,8 @@ def _heads(
     heads = [read_head(text, form) for text in texts]
     behind = [
         heads[index] for index in first
-        if index == 0 or _ends_entry(lines[index - 1])
+        if (index == 0 or _ends_entry(lines[index - 1]))
+        and not SAME_AUTHORS.match(lines[index])
     ]
     usual = [
         head for index in first if (head := heads[index]) and head.form == form

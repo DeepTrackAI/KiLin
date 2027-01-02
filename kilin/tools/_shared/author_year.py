@@ -55,6 +55,11 @@ Module Structure
     The authors at the beginning of an entry, the date behind them, and the
     form that most entries of a list have.
 
+- ``SAME_AUTHORS`` and ``with_authors``
+
+    A dash for the authors of the entry before, and entries with their names
+    in its place.
+
 - ``EntryKey``, ``entry_key`` and ``entry_keys``
 
     What an entry is cited by.
@@ -97,6 +102,7 @@ __all__ = [
     "CitedWork",
     "EntryHead",
     "EntryKey",
+    "SAME_AUTHORS",
     "entry_key",
     "entry_keys",
     "find_markers",
@@ -105,6 +111,7 @@ __all__ = [
     "read_head",
     "resolve",
     "usual_form",
+    "with_authors",
 ]
 
 _WORDS: Final = DOCUMENTS.papers
@@ -276,6 +283,10 @@ _UNREAD: Final[re.Pattern[str]] = re.compile(
     rf"(?P<date>\({_YEAR}[^()]{{0,20}}\)|(?<=,\s){_YEAR}(?=[.,:])))?"
 )
 _JUNIOR_END: Final[re.Pattern[str]] = re.compile(rf"{_JUNIOR}$")
+# A dash for the authors of the entry before: "———, 2016.", "---. Ice.".
+SAME_AUTHORS: Final[re.Pattern[str]] = re.compile(
+    r"[—⸺⸻–_-]+(?:\s[—–_-]+)*(?=\s*(?:[.,:(]|(?:19|20)\d\d))"
+)
 # A name that stands right before the date: "The pandas development team.
 # 2020.", "Ministry of Food, Farms and Forests (2020)", "van den Heuvel. 2020."
 _GROUP_WORD: Final[str] = rf"(?:(?:{_UPPER}\.)+|[^\W\d][\w'’-]*|&)"
@@ -418,8 +429,10 @@ class EntryHead:
         title or something else follows.
     suffix: str
         The letter after the year, or ``""``.
+    names_end: int
+        Where the authors end in the text.
     end: int
-        Where the authors and the date end in the text.
+        Where the authors and the date end.
 
     """
 
@@ -428,6 +441,7 @@ class EntryHead:
     authors: int | None
     year: str
     suffix: str
+    names_end: int
     end: int
 
 
@@ -759,8 +773,40 @@ def read_head(text: str, form: str = "") -> EntryHead | None:
         authors = None
     year, suffix = _year(date["date"]) if date else ("", "")
     return EntryHead(
-        tuple(names), form, authors, year, suffix, date.end() if date else end
+        tuple(names), form, authors, year, suffix, end,
+        date.end() if date else end,
     )
+
+
+def with_authors(entries: Sequence[str]) -> list[str]:
+    """Return entries with names in place of a dash for the same authors.
+
+    Parameters
+    ----------
+    entries: Sequence[str]
+        The entries of a list in their order, as printed.
+
+    Returns
+    -------
+    list[str]
+        "Smith, J., 2016. Ice." for "———, 2016. Ice." below an entry of Smith.
+        An entry stays as it is if the authors above cannot be read.
+
+    """
+
+    form = usual_form(map(read_head, entries))
+    full: list[str] = []
+    for entry in entries:
+        dash = SAME_AUTHORS.match(entry)
+        head = read_head(full[-1], form) if dash and full else None
+        if head is not None:
+            names = full[-1][:head.names_end]
+            rest = entry[dash.end():].lstrip()
+            if names[-1] == rest[0] == ".":
+                rest = rest[1:]
+            entry = f"{names}{'' if rest[0] in '.,: ' else ' '}{rest}"
+        full.append(entry)
+    return full
 
 
 def only_head(text: str) -> bool:
@@ -961,7 +1007,7 @@ def entry_key(number: int, entry: str, form: str = "") -> EntryKey | None:
         name = entry.split(",", 1)[0].split("(", 1)[0].strip()
         if len(name.split()) > 6 and not _organization_name(name):
             return None
-        head = EntryHead((name,), "group", None, "", "", 0)
+        head = EntryHead((name,), "group", None, "", "", 0, 0)
     year, suffix = head.year, head.suffix
     if not year:
         dates = _ENTRY_YEAR.findall(_OTHER_DATES.sub(" ", entry))

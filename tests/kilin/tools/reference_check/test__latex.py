@@ -482,6 +482,24 @@ class TestBibliographyStyles(unittest.TestCase):
                 self.assertIn("An end.", body)
                 self.assertNotIn("Dunn", body)
 
+    def test_a_dash_for_the_same_authors(self) -> None:
+        for dash in (
+            "------", "---{}---{}---", "\\bysame", "\\textsc{\\bysame{}}",
+            "\\leavevmode\\vrule height 2pt depth -1.6pt width 23pt",
+        ):
+            paper = (
+                "\\begin{document}\nKites \\cite{abel19}.\n"
+                "\\begin{thebibliography}{2}\n"
+                "\\bibitem{abel18}\nR.~Abel, ``Kites,'' Sand Press, 2018.\n"
+                f"\\bibitem{{abel19}}\n{dash}, ``Tails,'' Sand Press, 2019.\n"
+                "\\end{thebibliography}\n\\end{document}\n")
+            with self.subTest(dash=dash):
+                found = latex_references(_chunks(paper), paper.encode())
+                self.assertEqual(
+                    [entry.text for entry in found.entries],
+                    ["R. Abel, “Kites,” Sand Press, 2018.",
+                     "R. Abel, “Tails,” Sand Press, 2019."])
+
     def test_arguments_and_braces_of_an_entry(self) -> None:
         for entry, printed in (
             # Arguments of a command stand apart, other braces do not.

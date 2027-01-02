@@ -71,6 +71,7 @@ from typing import Final
 from kilin._latex_sources import bibliography_names, resolve_companion
 from kilin.chunking import Chunk
 from kilin.languages import MESSAGES
+from kilin.tools._shared.author_year import with_authors
 from kilin.tools._shared.latex_text import (
     LATEX_CITE,
     NOT_CITING,
@@ -106,6 +107,11 @@ _UNPRINTED: Final[re.Pattern[str]] = re.compile(
     r"\\(?:bib(?:info|field)|Eprint|BibitemShut|APACinsertmetastar)"
     r"\s*\{[^{}]*\}"
     r"|\\mcite[A-Za-z]+(?:\s*\{[^{}]*\})*"
+)
+# The dash for the authors of the entry before, as a command or as a line.
+_BY_SAME: Final[re.Pattern[str]] = re.compile(
+    r"\\bysame"
+    r"|\\vrule(?:\s*(?:height|depth|width)\s*-?[\d.]+\s*[a-z]{2})+"
 )
 # A command of the style itself: "\mn@doi [Nature] {10.1000/182}".
 _INTERNAL: Final[re.Pattern[str]] = re.compile(
@@ -378,8 +384,9 @@ def _bibitems(
     Returns
     -------
     list[tuple[str, str]]
-        Each entry's key and readable text, in printed order; empty when
-        there is no ``thebibliography`` environment.
+        Each entry's key and readable text, in printed order, with the names
+        for a dash that stands for the authors of the entry before; empty
+        when there is no ``thebibliography`` environment.
 
     """
 
@@ -396,10 +403,11 @@ def _bibitems(
         if key := _ITEM_KEY.match(block, position):
             found.append((match.start(), key))
     stops = [*(start for start, _ in found[1:]), len(block)]
-    return [
-        (key[1], _item_text(block[key.end():stop], commands))
+    texts = with_authors([
+        _item_text(block[key.end():stop], commands)
         for (_, key), stop in zip(found, stops)
-    ]
+    ])
+    return [(key[1], text) for (_, key), text in zip(found, texts)]
 
 
 def _item_text(entry: str, commands: Mapping[str, str] | None) -> str:
@@ -421,7 +429,8 @@ def _item_text(entry: str, commands: Mapping[str, str] | None) -> str:
 
     """
 
-    entry = _INTERNAL.sub(r" \1 ", _UNPRINTED.sub("", entry))
+    entry = _BY_SAME.sub("———", _UNPRINTED.sub("", entry))
+    entry = _INTERNAL.sub(r" \1 ", entry)
     links = [_readable_line(link, {}).strip() for link in _LINK.findall(entry)]
     words = _readable_line(
         _arguments_apart(_LINK.sub("", entry)), {}, commands, named=False)
