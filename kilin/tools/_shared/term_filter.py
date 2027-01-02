@@ -132,10 +132,7 @@ def term_hits(
     if not terms:
         return (), []
 
-    patterns = [
-        term_pattern(term, case_sensitive=False, whole_words=True)
-        for term in terms
-    ]
+    patterns = [term_pattern(term, whole_words=True) for term in terms]
     hits = [
         index
         for index, chunk in enumerate(passages)
@@ -164,7 +161,7 @@ def matched_terms(
     """
 
     patterns = {
-        term: term_pattern(term, case_sensitive=False, whole_words=True)
+        term: term_pattern(term, whole_words=True)
         for term in terms
     }
     return tuple(

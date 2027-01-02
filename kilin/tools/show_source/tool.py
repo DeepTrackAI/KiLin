@@ -2,15 +2,18 @@
 
 "Show me that sentence" or "what is that passage talking about?" asks
 about the text an earlier answer cited, not about the documents again.
-This tool takes the evidence of the turn the question points back to and
-picks the passages and the sentence the question means, by the words they
-share with the question and the earlier answer. Words that every candidate
-contains count for little, so rare shared words decide. Each sentence is
-shown word for word, with the sentences before and after it taken from the
-neighbouring passages in the index. Only signs of the file that would change
-how the quotation looks, such as that of a heading at its beginning, are
-written in another way. The model then explains what the shown text is talking
-about, from that text only. Nothing is searched again.
+This tool takes the passages that the answer cites in the turn the question
+points back to, and picks the sentence the question means, by the words it
+shares with the question and the earlier answer. If there are more passages
+than ``max_passages``, or the answer cites none, these words also pick the
+passages. What the question says it is about counts first, as in "the line
+on the roof". Words that every candidate contains count for little, so rare
+shared words decide. Each sentence is shown word for word, with the sentences
+before and after it taken from the neighbouring passages in the index. Only
+signs of the file that would change how the quotation looks, such as that of
+a heading at its beginning, are written in another way. The model then
+explains the shown text, from that text only, unless the user only asks to
+see it. Nothing is searched again.
 
 A cited passage is found in the index by its file, its place and its text.
 When the index no longer holds it, the cited text is shown on its own, and
@@ -18,21 +21,29 @@ the answer says that it was saved earlier. When no sentence shares a word
 with the question or the earlier answer, the whole passage is shown without
 a marked sentence.
 
+Code has no sentences. A passage of code is shown as a block, line by line,
+as it stands in the file, without what is before and after it.
+
 Key Features
 ------------
 
 - **No new search**
 
-    The passages come from the earlier turn's evidence.
+    The passages are those that the earlier answer cites.
 
 - **The sentence in context**
 
     The cited sentence is marked and shown with ``context_sentences``
     sentences on each side, across passage boundaries.
 
+- **Code as in the file**
+
+    A passage of code is a block with all of its lines.
+
 - **Explanation from the shown text**
 
-    The model explains only the text it is shown and cites it.
+    The model explains only the text it is shown and cites it. It is not
+    asked if the user only wants to see the text.
 
 Module Structure
 ----------------
@@ -72,7 +83,7 @@ KíLín supplies the required tool context and conversation state.
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Sequence
+from collections.abc import Sequence, Set
 from dataclasses import dataclass, replace
 import math
 from pathlib import Path
@@ -80,15 +91,16 @@ import re
 from typing import Final
 import unicodedata
 
+from kilin._citation_text import cited_numbers
 from kilin._evidence_provenance import (
     _chunk_evidence, _has_structural_location,
     _html_as_code, _page_number, _source_location,
 )
 from kilin._model_completion import IncompleteModelResponse
 from kilin.chunking import Chunk
+from kilin.languages import MESSAGES
 from kilin.source_views import SourcePolicy, SourceScope
 from kilin.sources._extraction import PdfPageExtraction
-from kilin.sources.source_kinds import CODE_KIND_PREFIXES
 from kilin.tools import (
     EarlierTurn,
     ToolContext,
@@ -99,7 +111,10 @@ from kilin.tools import (
     reject_unknown,
     require_source_services,
 )
-from kilin.tools._shared.earlier_turns import newest_listed, saved_passage
+from kilin.tools._shared.code_text import code_block, is_code
+from kilin.tools._shared.earlier_turns import (
+    SavedPassage, newest_listed, saved_passage,
+)
 from kilin.tools._shared.latex_text import LATEX_SUFFIXES, printed_marks
 from kilin.tools._shared.planning import number_of
 from kilin.tools._shared.sentences import Sentence, split_sentences
@@ -155,10 +170,6 @@ _CITED: Final[re.Pattern[str]] = re.compile(
     r"|(?<![\\\w$])\$(?![\s$])[^$\n]*[^\s\\$]\$(?![\w$])"
     r"|(?<![\w\])}=])(?<!\w\()(?<!= )(?P<numbers>"
     r"(?:\[[1-9]\d{0,2}(?:\s*[,\u2013-]\s*[1-9]\d{0,2})*\])+)(?![({])"
-)
-# Beginnings of the kinds of passages that are code.
-_CODE_KINDS: Final[tuple[str, ...]] = (
-    *CODE_KIND_PREFIXES, "notebook_code", "json_", "html_"
 )
 # Text between the marks of the cited sentence in the prompt.
 _MARKED: Final[re.Pattern[str]] = re.compile(
@@ -232,6 +243,7 @@ def parse_settings(data: dict, where: str) -> SourceSettings:
 
 def explain_prompt(
     question: str, windows: Sequence[tuple[int, str, str]], wishes: str = "",
+    *, marked: bool = True,
 ) -> tuple[str, str]:
     """Return the prompts that explain the shown source text.
 
@@ -245,6 +257,9 @@ def explain_prompt(
     wishes: str, optional
         The user's wishes about the answers, placed after the question.
         Defaults to ``""``.
+    marked: bool, optional
+        Whether a sentence is marked in one of the texts. In code, none is.
+        Defaults to ``True``.
 
     Returns
     -------
@@ -262,13 +277,14 @@ def explain_prompt(
     shown = "\n\n".join(
         f"[{number}] {name}:\n{text}" for number, name, text in windows
     )
-    user = f"""Source text (the cited sentence is between >> and <<):
+    marks = " (the cited sentence is between >> and <<)" if marked else ""
+    user = f"""Source text{marks}:
 
 {shown}
 
-Explain what the cited sentence is talking about, using the sentences
-around it. Keep it short unless the question asks for a length or format;
-then follow it exactly.
+The user already sees this text, so do not repeat it. Explain the cited part in
+one to three sentences, in the language of the question. If the question asks
+for more than to see the text, answer that first.
 
 Question: {question}"""
     return system, "\n\n".join(filter(None, (user, wishes)))
@@ -297,7 +313,8 @@ def run(
     """
 
     summary: dict[str, object] = {"name": "show_source"}
-    turn = newest_listed(request.earlier)
+    about = _about(request.question)
+    turn = _meant_turn(request, about)
     if turn is None:
         context.done("No earlier sources", evidence_count=0)
         return ToolResult(
@@ -309,7 +326,7 @@ def run(
     # The words of the question and of the earlier answer point at the
     # passages and the sentence meant.
     clue = _words(f"{request.question} {turn.answer}")
-    items = _pick(turn, clue, settings.max_passages)
+    items = _pick(turn, about, clue, settings.max_passages)
     context.progress(
         f"Showing {number_of(len(items), 'cited passage')} from turn "
         f"{turn.number}"
@@ -334,20 +351,24 @@ def run(
     historical: list[int] = []
     for index in items:
         saved = saved_passage(turn, index)
-        sentences, focus, matched = _window(
-            services.chunks, saved.path, saved.start_line, saved.text, clue,
-            settings.context_sentences, page=saved.page, cell=saved.cell,
-            kind=saved.kind, section=saved.section,
-            pdf_extraction=saved.pdf_extraction,
-        )
-        # Not every answer has saved the kind of its passages.
-        code = (saved.kind or sentences[0].chunk.kind).startswith(_CODE_KINDS)
+        code = _is_code(services.chunks, saved)
+        if code:
+            saved, matched = _code_today(services.chunks, saved)
+            sentences, focus = [_alone(
+                saved.path, saved.start_line, saved.text)], None
+        else:
+            sentences, focus, matched = _window(
+                services.chunks, saved.path, saved.start_line, saved.text,
+                clue, settings.context_sentences, about=about,
+                page=saved.page, cell=saved.cell, kind=saved.kind,
+                section=saved.section, pdf_extraction=saved.pdf_extraction,
+            )
         numbers = []
         chunks = {
             chunk.identifier: chunk for sentence in sentences
             for chunk in (sentence.chunk, *sentence.continuation_chunks)
         }
-        if matched and any(
+        if matched and not code and any(
             _has_structural_location(chunk) or chunk.symbol
             for chunk in chunks.values()
         ):
@@ -372,7 +393,7 @@ def run(
             number = len(evidence) + 1
             numbers.append(number)
             # A saved excerpt that is no longer indexed keeps its place.
-            if matched:
+            if matched and not code:
                 # A plain-text window has file lines; keep a unit kind only
                 # if all contributing chunks have the same kind.
                 kinds = {chunk.kind for chunk in chunks.values()}
@@ -394,7 +415,8 @@ def run(
             )
         cites = ", ".join(map(str, numbers))
         lines.append(f"**{label}** [{cites}]")
-        lines.append(_quotation(sentences, focus, code))
+        lines.append(
+            code_block(saved.text) if code else _quotation(sentences, focus))
         quoted.append((sentences, focus))
         lines.append("")
 
@@ -403,22 +425,25 @@ def run(
         f"Read {number_of(len(items), 'cited passage')}",
         evidence_count=len(evidence),
     )
-    system, prompt = explain_prompt(
-        request.question, windows, request.wishes)
-    if focus_windows:
-        prompt += (
-            "\n\nSelected sentence windows (focus between >> and <<):\n"
-            + "\n".join(focus_windows)
-            + "\nUse their original numbered source passages as citations."
-        )
+    explanation = ""
     failures: list[dict[str, object]] = []
-    try:
-        explanation = context.ask_model(
-            context.instruct(system), prompt, None
-        )
-    except IncompleteModelResponse as error:
-        explanation = ""
-        failures.append({"item": _WORDS.EXPLANATION, **error.to_dict()})
+    # "Show me that line." asks for nothing but the text.
+    if about or _WORDS.ASKS_MORE.search(request.question):
+        system, prompt = explain_prompt(
+            request.question, windows, request.wishes,
+            marked=any(focus is not None for _, focus in quoted))
+        if focus_windows:
+            prompt += (
+                "\n\nSelected sentence windows (focus between >> and <<):\n"
+                + "\n".join(focus_windows)
+                + "\nUse their original numbered source passages as citations."
+            )
+        try:
+            explanation = context.ask_model(
+                context.instruct(system), prompt, None
+            )
+        except IncompleteModelResponse as error:
+            failures.append({"item": _WORDS.EXPLANATION, **error.to_dict()})
 
     services.validate()
     summary.update({"turn": turn.number, "passages": len(items),
@@ -458,7 +483,81 @@ def _words(text: str) -> set[str]:
     }
 
 
-def _score(texts: Sequence[str], clue: set[str]) -> list[float]:
+def _about(question: str) -> set[str]:
+    """Return the words of a question that tell what it is about.
+
+    Parameters
+    ----------
+    question: str
+        The follow-up, such as "Show me the line on the roof.".
+
+    Returns
+    -------
+    set[str]
+        Its words without those that only ask to see something: "roof". Empty
+        for "Show me that line.".
+
+    """
+
+    return _words(question) - _words(" ".join((
+        *MESSAGES.common_words.IGNORED_IN_MESSAGES, *_WORDS.ASKING_WORDS)))
+
+
+def _meant_turn(
+    request: ToolRequest, about: set[str],
+) -> EarlierTurn | None:
+    """Return the turn whose sources a follow-up asks for.
+
+    A follow-up mostly means the last answer: "Show me that line." The router
+    can name an older one. It is right if the question says so, or if it is
+    about something that only stands there.
+
+    Parameters
+    ----------
+    request: ToolRequest
+        The follow-up, with the earlier turns, the last one first.
+    about: set[str]
+        Words that tell what it is about.
+
+    Returns
+    -------
+    EarlierTurn | None
+        The turn. None if no earlier turn has sources.
+
+    """
+
+    named = newest_listed(request.earlier)
+    last = next((turn for turn in request.earlier if turn.texts), None)
+    if (named is None or last is None or named is last
+            or _WORDS.NAMES_ANSWER.search(request.question)):
+        return named
+    here, there = (
+        _words(" ".join((turn.question, turn.answer, *_named_texts(turn))))
+        for turn in (last, named))
+    return named if about & there - here else last
+
+
+def _named_texts(turn: EarlierTurn) -> list[str]:
+    """Return the passages of a turn with the names of their files.
+
+    Parameters
+    ----------
+    turn: EarlierTurn
+        The earlier turn.
+
+    Returns
+    -------
+    list[str]
+        One text for each passage, so that "that line in farm.txt" finds it.
+        The suffix is left out, because many files have the same.
+
+    """
+
+    return [f"{path.stem}\n{text}"
+            for path, text in zip(turn.paths, turn.texts)]
+
+
+def _score(texts: Sequence[str], clue: Set[str]) -> list[float]:
     """Score texts by the clue words they contain, rare words weighing most.
 
     A word in every text says little about which one is meant, so each
@@ -469,7 +568,7 @@ def _score(texts: Sequence[str], clue: set[str]) -> list[float]:
     ----------
     texts: Sequence[str]
         The candidates.
-    clue: set[str]
+    clue: collections.abc.Set[str]
         Words of the question and of the earlier answer.
 
     Returns
@@ -487,16 +586,22 @@ def _score(texts: Sequence[str], clue: set[str]) -> list[float]:
     ]
 
 
-def _pick(turn: EarlierTurn, clue: set[str], limit: int) -> list[int]:
+def _pick(
+    turn: EarlierTurn, about: set[str], clue: set[str], limit: int,
+) -> list[int]:
     """Return the evidence items the follow-up means, in their order.
 
-    All items are kept when there are at most ``limit``; otherwise the
-    ``limit`` best-scored ones, ties going to the earlier item.
+    These are the items that the answer cites. If some of them have a word
+    that tells what the follow-up is about, only these. If there are more than
+    ``limit``, the best-scored ones are kept, ties going to the earlier item.
+    If the answer cites none, only the best one of all is kept.
 
     Parameters
     ----------
     turn: EarlierTurn
         The earlier turn.
+    about: set[str]
+        Words that tell what the question is about.
     clue: set[str]
         Words of the question and of the earlier answer.
     limit: int
@@ -509,14 +614,113 @@ def _pick(turn: EarlierTurn, clue: set[str], limit: int) -> list[int]:
 
     """
 
-    if len(turn.texts) <= limit:
-        return list(range(len(turn.texts)))
-
-    scores = _score(turn.texts, clue)
+    numbers = cited_numbers(turn.answer)
+    items = [index for index, number in enumerate(turn.citations)
+             if number in numbers]
+    if not items:
+        items, limit = list(range(len(turn.texts))), 1
+    texts = [_named_texts(turn)[index] for index in items]
+    own = dict(zip(items, _score(texts, about)))
+    scores = dict(zip(items, _score(texts, clue)))
+    items = [index for index in items if own[index] > 0] or items
     best = sorted(
-        range(len(scores)), key=lambda index: (-scores[index], index)
-    )
+        items, key=lambda index: (-own[index], -scores[index], index))
     return sorted(best[:limit])
+
+
+def _is_code(chunks: Sequence[Chunk], saved: SavedPassage) -> bool:
+    """Return whether a saved passage is code.
+
+    Parameters
+    ----------
+    chunks: Sequence[Chunk]
+        Indexed source chunks available for selection.
+    saved: SavedPassage
+        The passage.
+
+    Returns
+    -------
+    bool
+        What its kind tells. Not every answer has saved it; then that of the
+        place in the index counts.
+
+    """
+
+    return is_code(saved.kind or next(
+        (chunk.kind for chunk in chunks
+         if chunk.path.as_posix() == saved.path.as_posix()
+         and chunk.cell == saved.cell
+         and chunk.start_line <= saved.start_line <= chunk.end_line), None))
+
+
+def _code_today(
+    chunks: Sequence[Chunk], saved: SavedPassage,
+) -> tuple[SavedPassage, bool]:
+    """Find a saved passage of code in the index, by its lines.
+
+    Parameters
+    ----------
+    chunks: Sequence[Chunk]
+        Indexed source chunks available for selection.
+    saved: SavedPassage
+        The passage. It can have lines of two functions.
+
+    Returns
+    -------
+    tuple[SavedPassage, bool]
+        The passage with the numbers that its lines have today, and ``True``.
+        If the file no longer has all these lines in a row, the passage as it
+        was saved, and ``False``. Empty lines do not count, because the index
+        has none between two functions.
+
+    """
+
+    lines: dict[int, str] = {}
+    for chunk in chunks:
+        if (chunk.path.as_posix() == saved.path.as_posix()
+                and chunk.cell == saved.cell and is_code(chunk.kind)):
+            for number, line in enumerate(
+                    chunk.text.splitlines(), chunk.start_line):
+                if line.strip():
+                    lines.setdefault(number, line)
+    numbers = sorted(lines)
+    wanted = [line for line in saved.text.splitlines() if line.strip()]
+    places = [
+        (numbers[first], numbers[first + len(wanted) - 1])
+        for first in range(len(numbers) - len(wanted) + 1)
+        if wanted and wanted == [
+            lines[number] for number in numbers[first:first + len(wanted)]]
+    ]
+    if not places:
+        return saved, False
+    first, last = min(
+        places, key=lambda place: abs(place[0] - saved.start_line))
+    return replace(saved, start_line=first, end_line=last), True
+
+
+def _alone(path: Path, line: int, text: str) -> Sentence:
+    """Return a text that is shown without what is before and after it.
+
+    Parameters
+    ----------
+    path: Path
+        Its file.
+    line: int
+        Its first line.
+    text: str
+        The text.
+
+    Returns
+    -------
+    Sentence
+        The text as one sentence.
+
+    """
+
+    return Sentence(path, line, text, Chunk(
+        identifier="cited", path=path, text=text, start_line=line,
+        end_line=line, kind="text", symbol=None, section=None,
+    ))
 
 
 def _window(
@@ -527,6 +731,7 @@ def _window(
     clue: set[str],
     around: int,
     *,
+    about: Set[str] = frozenset(),
     page: int | None = None,
     cell: int | None = None,
     kind: str | None = None,
@@ -538,8 +743,9 @@ def _window(
     The sentences around it come from the index only if the index has the
     text exactly once at the saved place. Otherwise the cited text is shown
     on its own. The focus is the cited sentence that has most in common
-    with the clue. When none has a word of it, all cited sentences are
-    shown, without a focus.
+    with what the question is about, and then with the clue. The cited text
+    can have only a part of it. When none has a word of them, all cited
+    sentences are shown, without a focus.
 
     Parameters
     ----------
@@ -555,6 +761,8 @@ def _window(
         Words of the question and of the earlier answer.
     around: int
         Sentences to show before and after the focus.
+    about: collections.abc.Set[str], optional
+        Words that tell what the question is about. Defaults to none.
     page: int | None, optional
         PDF page that was saved with the text. Defaults to ``None``.
     cell: int | None, optional
@@ -594,19 +802,10 @@ def _window(
     found = matches[0] if len(matches) == 1 else None
     if found is None:
         # No longer indexed as it was: show the cited text on its own.
-        alone = Chunk(
-            identifier="cited",
-            path=path,
-            text=text,
-            start_line=line,
-            end_line=line,
-            kind="text",
-            symbol=None,
-            section=None,
-        )
-        sentences = split_sentences([alone], min_words=_config.MIN_WORDS) or [
-            Sentence(path, line, " ".join(text.split()), alone)
-        ]
+        alone = _alone(path, line, text)
+        sentences = split_sentences(
+            [alone.chunk], min_words=_config.MIN_WORDS
+        ) or [replace(alone, text=" ".join(text.split()))]
         return sentences, None, False
 
     # The passages before and after give the surrounding sentences.
@@ -614,20 +813,14 @@ def _window(
     if cell is not None:
         nearby = [chunk for chunk in nearby if chunk.cell == cell]
     sentences = split_sentences(nearby, min_words=_config.MIN_WORDS)
-    cited = normalized.casefold()
-    inside = [
-        index
-        for index, sentence in enumerate(sentences)
-        if sentence.chunk.identifier == paper[found].identifier
-        and " ".join(sentence.text.split()).casefold() in cited
-    ]
+    inside = _touching(sentences, paper[found], text)
     if not inside:
-        # The saved quotation may be shorter than a whole sentence.
-        # Do not substitute unrelated current sentences for it.
-        return _window((), path, line, text, clue, around)
+        # Too short for a sentence, such as a title.
+        return [Sentence(path, line, normalized, paper[found])], None, True
 
-    scores = _score([sentences[index].text for index in inside], clue)
-    if max(scores) <= 0:
+    texts = [sentences[index].text for index in inside]
+    scores = list(zip(_score(texts, about), _score(texts, clue)))
+    if max(scores) <= (0, 0):
         return [sentences[index] for index in inside], None, True
 
     focus = inside[scores.index(max(scores))]
@@ -635,9 +828,52 @@ def _window(
     return sentences[start : focus + around + 1], focus - start, True
 
 
-def _quotation(
-    sentences: Sequence[Sentence], focus: int | None, code: bool = False,
-) -> str:
+def _touching(
+    sentences: Sequence[Sentence], cited: Chunk, text: str,
+) -> list[int]:
+    """Find the sentences that have a part of a cited text.
+
+    Parameters
+    ----------
+    sentences: Sequence[Sentence]
+        Sentences of the cited passage and of those beside it, in their
+        order.
+    cited: Chunk
+        The passage of the index that has the text.
+    text: str
+        The cited text: the whole passage, or only some lines of it.
+
+    Returns
+    -------
+    list[int]
+        Positions of the sentences, also of one that begins in the passage
+        before or goes on in the next one. They are found by their lines.
+
+    """
+
+    place = re.search(r"\s+".join(map(re.escape, text.split())), cited.text)
+    start, end = place.span() if place else (0, len(cited.text))
+    first = cited.start_line + cited.text.count("\n", 0, start)
+    last = cited.start_line + cited.text.count("\n", 0, end)
+    begins: list[tuple[int, float]] = []
+    for index, sentence in enumerate(sentences):
+        chunk = sentence.chunk
+        if chunk.identifier == cited.identifier or (
+            # Passages can share lines. Each page and cell counts its own.
+            sentence.line >= cited.start_line and chunk.cell == cited.cell
+            and _page_number(chunk) == _page_number(cited)
+        ):
+            begins.append((index, sentence.line))
+        elif cited.identifier in {
+            other.identifier for other in sentence.continuation_chunks
+        }:
+            begins.append((index, cited.start_line))
+    ends = [*(begin for _, begin in begins[1:]), math.inf]
+    return [index for (index, begin), end in zip(begins, ends)
+            if begin <= last and end >= first]
+
+
+def _quotation(sentences: Sequence[Sentence], focus: int | None) -> str:
     """Quote sentences in Markdown, with the focus sentence in bold.
 
     The lines of the file are joined here. The sign of a heading at the
@@ -653,9 +889,6 @@ def _quotation(
         The sentences in their order.
     focus: int | None
         Position of the sentence to mark, if any.
-    code: bool, optional
-        Whether the passage is code, where "[1]" is no citation. Defaults to
-        ``False``.
 
     Returns
     -------
@@ -670,7 +903,7 @@ def _quotation(
     quoted, cut = _LONE_FENCE.subn("", _BLOCK.sub(_as_code, quoted))
     quoted = _HEADING.sub(r"\1", quoted)
     # Nothing tells which part is code if a block of code is not shown whole.
-    if not code and not cut:
+    if not cut:
         quoted = _CITED.sub(
             lambda found: found[0] if found["numbers"] is None
             else found[0].replace("[", "(").replace("]", ")"), quoted)

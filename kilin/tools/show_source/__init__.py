@@ -1,7 +1,7 @@
 """Expose the registered ``show_source`` tool.
 
 The tool shows the text that an earlier answer cited, with the sentences around
-it, and explains it.
+it, and explains it if the user wants more than to see it.
 
 Key Features
 ------------

@@ -33,6 +33,7 @@ from pathlib import Path
 import re
 import unicodedata
 
+from kilin._citation_text import cited_numbers
 from kilin._model_completion import strip_thinking
 from kilin._paths import is_linked, workspace_child_path
 
@@ -42,7 +43,6 @@ from .traces import TraceEvent
 
 __all__ = []
 
-_CITATION = re.compile(r"\[(\d+(?:\s*,\s*\d+)*)\]")
 _TOKENS = re.compile(r"\w+|[^\w\s]", re.UNICODE)
 _RANKINGS = (
     "retrieval.semantic.ranked", "retrieval.lexical.ranked",
@@ -434,17 +434,11 @@ def _evidence(turn: dict) -> tuple[list[dict], list[dict], list[str]]:
         citations[str(number)] = identity
     cited = []
     missing = []
-    seen = set()
-    for group in _CITATION.findall(strip_thinking(turn["answer"])):
-        for number in group.split(","):
-            number = number.strip().lstrip("0") or "0"
-            if number in seen:
-                continue
-            seen.add(number)
-            if number in citations:
-                cited.append(citations[number])
-            else:
-                missing.append(number)
+    for number in map(str, cited_numbers(strip_thinking(turn["answer"]))):
+        if number in citations:
+            cited.append(citations[number])
+        else:
+            missing.append(number)
     return passages, cited, missing
 
 

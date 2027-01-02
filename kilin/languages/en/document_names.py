@@ -29,7 +29,8 @@ from typing import Final
 from .number_words import UP_TO_TWENTY
 
 __all__ = [
-    "AFTER_NAME", "AND_OTHERS", "BY_KIND", "CALLED", "CODE_MARKERS",
+    "AFTER_NAME", "AND_OTHERS", "AS_WRITTEN", "BY_KIND", "CALLED",
+    "CODE_MARKERS",
     "CODE_NOUNS", "DESCRIPTION", "DOCUMENT_MARKERS", "DOCUMENT_NOUNS",
     "DOCUMENT_PHRASE", "DOCUMENT_WORDS", "IGNORED",
     "INDEFINITE", "JOINING", "LINKED_CONTENT_WORDS",
@@ -241,6 +242,19 @@ DOCUMENT_PHRASE: Final[re.Pattern[str]] = re.compile(
 # notes.txt".
 MENTIONS_OF: Final[str] = (
     r"\b(?:mentions?|occurrences?|instances?)\s+of\s+")
+# What is searched shall be written as in the question: "every exact occurrence
+# of Ebb", "exactly as I typed it", "in capitals"; not "how often exactly".
+# Only the group ``always`` also says so for a word without capitals.
+AS_WRITTEN: Final[re.Pattern[str]] = re.compile(
+    r"\b(?:exact|literal|verbatim)\s+(?:same\s+)?"
+    r"(?:(?:occurrence|mention|match|spelling|word|phrase|name|term|string"
+    r"|text|form|use)(?:e?s)?\b|(?=[\"\u201c`]))"
+    r"|\bexactly\s+(?:as|like|this)\b"
+    r"|\bas\s+(?:I\s+|it\s+is\s+|it's\s+)?"
+    r"(?:written|wrote|typed|spelled|spelt)\b"
+    r"|\bcapitals\b|\bcapital\s+letters?\b|\bcapitali[sz]ed\b"
+    r"|\bupper[- ]?case\b"
+    r"|(?<!\bnot\s)\b(?P<always>case[- ]sensitiv)", re.IGNORECASE)
 
 # Words used in plain prose that introduce a code name ("the reply method").
 CODE_NOUNS: Final[tuple[str, ...]] = ("function", "method", "class")

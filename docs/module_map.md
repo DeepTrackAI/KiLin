@@ -232,6 +232,7 @@ unit test. Consult source docstrings and nearby tests for exact contracts.
 | [`kilin/tools/_shared/citations.py`](../kilin/tools/_shared/citations.py) | Validate bounded passage citations for document tools, and link those written as words. | [Tool extension contracts](extension_interfaces.md) | [Tool tests](../tests/kilin/tools/_shared/test_citations.py) |
 | [`kilin/tools/_shared/claims.py`](../kilin/tools/_shared/claims.py) | Judge whether a cited work supports the sentence that cites it. | [Tool extension contracts](extension_interfaces.md) | [Tool tests](../tests/kilin/tools/) |
 | [`kilin/tools/_shared/_rating.py`](../kilin/tools/_shared/_rating.py) | Rate citation suitability from checked evidence, not search rank. | [Tool extension contracts](extension_interfaces.md) | [Tool tests](../tests/kilin/tools/_shared/) |
+| [`kilin/tools/_shared/code_text.py`](../kilin/tools/_shared/code_text.py) | Show code in an answer as it stands in its file. | [Tool extension contracts](extension_interfaces.md) | [Tool tests](../tests/kilin/tools/) |
 | [`kilin/tools/_shared/choose_document.py`](../kilin/tools/_shared/choose_document.py) | Choose the source document a request is about, or ask the user. | [Tool extension contracts](extension_interfaces.md) | [Tool tests](../tests/kilin/tools/) |
 | [`kilin/tools/_shared/document_notes.py`](../kilin/tools/_shared/document_notes.py) | Shared reading, note-taking and citation checks for document tools. | [Tool extension contracts](extension_interfaces.md) | [Tool tests](../tests/kilin/tools/) |
 | [`kilin/tools/_shared/group_reading.py`](../kilin/tools/_shared/group_reading.py) | Plan source-ordered reading and report actual member coverage from bound views. | [Tool extension contracts](extension_interfaces.md) | [Tool tests](../tests/kilin/tools/) |
@@ -324,7 +325,7 @@ unit test. Consult source docstrings and nearby tests for exact contracts.
 | [`kilin/tools/show_source/_configuration.py`](../kilin/tools/show_source/_configuration.py) | Validate the defaults owned by the show_source tool. | [Per-tool README](../kilin/tools/show_source/README.md) | [Tool tests](../tests/kilin/tools/) |
 | [`kilin/tools/show_source/tool.py`](../kilin/tools/show_source/tool.py) | Show the exact source text behind an earlier answer, and explain it. | [Per-tool README](../kilin/tools/show_source/README.md) | [Tool tests](../tests/kilin/tools/) |
 | [`kilin/tools/show_source/languages/__init__.py`](../kilin/tools/show_source/languages/__init__.py) | Give the display of sources its words in the chosen language. | [Per-tool README](../kilin/tools/show_source/README.md) | [Language tests](../tests/kilin/languages/test__languages.py) |
-| [`kilin/tools/show_source/languages/en.py`](../kilin/tools/show_source/languages/en.py) | Write around the shown sources in English. | [Per-tool README](../kilin/tools/show_source/README.md) | [Language tests](../tests/kilin/languages/test__languages.py) |
+| [`kilin/tools/show_source/languages/en.py`](../kilin/tools/show_source/languages/en.py) | Recognize what source a request means, and write around it in English. | [Per-tool README](../kilin/tools/show_source/README.md) | [Language tests](../tests/kilin/languages/test__languages.py) |
 | [`kilin/tools/suggest_reference/__init__.py`](../kilin/tools/suggest_reference/__init__.py) | Expose the registered ``suggest_reference`` tool. | [Per-tool README](../kilin/tools/suggest_reference/README.md) | [Tool tests](../tests/kilin/tools/) |
 | [`kilin/tools/suggest_reference/_configuration.py`](../kilin/tools/suggest_reference/_configuration.py) | Validate the defaults owned by the suggest_reference tool. | [Per-tool README](../kilin/tools/suggest_reference/README.md) | [Tool tests](../tests/kilin/tools/) |
 | [`kilin/tools/suggest_reference/tool.py`](../kilin/tools/suggest_reference/tool.py) | Tool ``suggest_reference``: find papers in the project to cite. | [Per-tool README](../kilin/tools/suggest_reference/README.md) | [Tool tests](../tests/kilin/tools/) |
@@ -417,13 +418,13 @@ unit test. Consult source docstrings and nearby tests for exact contracts.
 | Source manifest | 5 |
 | Source pipeline | 35 |
 | System testing | 41 |
-| Tool extension contracts | 31 |
+| Tool extension contracts | 32 |
 | Tool packages | 2 |
 | Trace architecture | 4 |
 | Trace recording | 1 |
 | Versioning | 1 |
 
-**Total production Python modules: 371.**
+**Total production Python modules: 372.**
 
 ## Non-Python resources and UI assets
 

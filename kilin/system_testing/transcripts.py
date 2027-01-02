@@ -86,6 +86,7 @@ import re
 import sys
 from typing import Final
 
+from kilin._citation_text import cited_numbers
 from kilin._model_completion import extract_thinking, strip_thinking
 from kilin._profile_file import read_profile
 from kilin.conversation_format import (
@@ -116,7 +117,6 @@ _CODE_BLOCK = re.compile(
     r"^[ \t]*(?P<mark>`{3,})[^`\n]*\n(?P<code>.*?)"
     r"(?:^[ \t]*(?P=mark)`*\s*?$|\Z)", re.M | re.S)
 _INLINE_CODE = re.compile(r"(?<!`)(?P<mark>`+)(?!`).+?(?<!`)(?P=mark)(?!`)")
-_CITATION = re.compile(r"\[(\d+(?:\s*,\s*\d+)*)\]")
 # A comment as ``_comment_cell`` writes it. It can begin with a word such as
 # "TODO:". Asterisks of a reviewer or a question are escaped.
 _COMMENT = re.compile(r"\*\*[\w\\-]+( \(STALE\))?:\*\* (?:([A-Z]+):)?")
@@ -353,8 +353,7 @@ def _turn_details(turn: dict) -> dict:
     memory = parameters.get("memory_references") or []
     completion = parameters.get("completion") or {}
     evidence = turn["evidence"]
-    numbers = {int(number) for group in _CITATION.findall(
-        strip_thinking(turn["answer"])) for number in group.split(",")}
+    numbers = cited_numbers(strip_thinking(turn["answer"]))
     cited = []
     for item in sorted(evidence, key=lambda e: (e["citation"], e["path"])):
         entry = (item["citation"], _location(item))

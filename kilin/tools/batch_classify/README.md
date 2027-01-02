@@ -25,8 +25,9 @@ the counts unnoticed.
    asked once more, in smaller batches; what is still missing is reported as
    not classified.
 5. The answer has the number of mentions in each group, and lists them with
-   their reasons and places. It says what was read, and names the files without
-   searchable text.
+   their reasons and places,
+   [shown as there](../scan_and_list/README.md#how-it-works). It says what was
+   read, and names the files without searchable text.
 
 The replies have the same form for every mention, so the model is not
 [stopped for repeating itself](../../../docs/model_management.md#repetition-detection).
@@ -43,7 +44,7 @@ See also
 
 | Setting | Default | Range | Meaning |
 | --- | --- | --- | --- |
-| `CASE_SENSITIVE` | `false` | `true`, `false` | Whether upper and lower case must match. |
+| `CASE_SENSITIVE` | `false` | `true`, `false` | Whether upper and lower case must always match, also if the question does not say so. |
 | `WHOLE_WORDS` | `true` | `true`, `false` | Whether a term has to be a whole word. |
 | `CONTEXT_LINES` | 2 | 0–5 | Lines before and after a mention that the model reads. |
 | `MAX_LISTED` | 100 | 1–1000 | Most mentions listed with a citation. The counts include all. |

@@ -1,31 +1,45 @@
 # `show_source`
 
-Shows the exact text behind an earlier answer, and explains it: "Show me that
-sentence", "Where exactly does it say that?", "What is that passage talking
-about?" It works on what the earlier answer cited, and searches nothing else.
+Shows the exact text behind an earlier answer, and explains it if the question
+wants more than to see it: "Show me that sentence", "Where exactly does it say
+that?", "What is that passage talking about?" It works on what the earlier
+answer cited, and searches nothing else.
 
 ## How it works
 
-1. The earlier turn is the one that the question points back to. Its cited
-   passages are compared with the words of the question and of the earlier
-   answer. Rare words that they share decide which passages are shown, and
-   which sentence of them is meant.
-2. Each passage is looked up in the index, by its file, its place and its text.
+1. Mostly, the last answer with sources is meant: "Show me that line." The
+   router can name an older one. It is taken if the question says so ("your
+   first answer"), or if it is about something that only stands there: "the
+   line on the roof".
+2. The passages that this answer cites are shown. If some of them, or the names
+   of their files, have a word that tells what the question is about ("roof"),
+   only these. If there are more than `MAX_PASSAGES`, the words that they share
+   with the question and the earlier answer decide. Rare words count most. If
+   the answer cites nothing, the passage with the best words is shown. The same
+   words tell which sentence of a passage is meant.
+3. Each passage is looked up in the index, by its file, its place and its text.
    The meant sentence is marked and shown with the sentences before and after
-   it, also across passages. A row of a table is a sentence of its own; rows
-   are shown below each other, under the header of their columns.
-3. The model explains what the shown text is about, from this text only. It
-   gets the instructions of the project and of the intent, and what the user
-   wishes for answers, such as their language. It does not get what the user
-   has settled in the conversation: the explanation says what the source says.
+   it, also across passages. It is shown whole, even if the answer cites only
+   some of its lines. A row of a table is a sentence of its own; rows are shown
+   below each other, under the header of their columns. Code has no sentences: a
+   passage of code is shown as a block with all of its lines, as they stand in
+   the file, without what is before and after it.
+4. If the question only asks to see the text ("Show me that line."), this is
+   all, and no model is asked. Otherwise the model explains the shown text in
+   one to three sentences, from this text only, or answers what the question
+   wants to know about it. It gets the instructions of the project and of the
+   intent, and what the user wishes for answers, such as their language. It
+   does not get what the user has settled in the conversation: the explanation
+   says what the source says.
 
-A passage is shown word for word, with the lines of its text joined. Some signs
-of the file would change how the answer looks or what it says:
+A text is shown word for word, with its lines joined. Some signs of the file
+would change how the answer looks or what it says:
 
 - The sign of a heading at the beginning is left out. It would make a heading
   of the whole quotation.
-- A block of code becomes code inside of the line, without the name of its
-  language. If only one end of the block is shown, its marks are left out.
+- A block of code in such a text becomes code inside of the line, without the
+  name of its language. If only one end of the block is shown, its marks are
+  left out.
 - Quotation marks and accents of a LaTeX file are shown as they are printed. In
   Markdown, their "`" would begin code. Commands stay.
 - The numbers that the file cites with get round brackets: "(7)" for "[7]". The
@@ -39,7 +53,8 @@ sentence with these marks, the explanation is shown without them. If it copies
 nothing but the passage, there is no explanation: the passage stands above.
 
 If the index no longer has a passage at its place, the text that was saved with
-the earlier answer is shown on its own, and the answer says so. If no sentence
+the earlier answer is shown on its own, and the answer says so. Code that only
+stands in other lines now gets their numbers. If no sentence
 shares a word with the question or the earlier answer, the whole passage is
 shown without a marked sentence.
 

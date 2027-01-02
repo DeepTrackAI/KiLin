@@ -53,7 +53,7 @@ class TestLongLists(unittest.TestCase):
 
         return offer_export(
             self.context, count=count, what="mentions", name="list.md",
-            markdown="# List\n\n- A line [1]\n- Another [2, 13]\n",
+            markdown="# List\n\n- A line [1]\n- `rows[3]` [2, 13]\n",
             **options,
         )
 
@@ -63,7 +63,7 @@ class TestLongLists(unittest.TestCase):
         self.assertEqual(saved.as_posix(), "outputs/list.md")
         self.assertEqual(
             (self.root / saved).read_text(encoding="utf-8"),
-            "# List\n\n- A line\n- Another\n",
+            "# List\n\n- A line\n- `rows[3]`\n",
         )
         validate.assert_called_once_with()
         question, options = self.context.choose.call_args.args

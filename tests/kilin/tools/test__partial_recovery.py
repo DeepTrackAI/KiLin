@@ -115,7 +115,8 @@ class TestIndependentRecovery(unittest.TestCase):
         context = _context([_failure()])
         context.chunks = [passage]
         bind_sources(context)
-        request = ToolRequest("Show the source", "Show the source", earlier=(
+        question = "Explain the source"
+        request = ToolRequest(question, question, earlier=(
             EarlierTurn(1, "Explain method", (passage.path,), (text,), (1,)),
         ))
         result = source_tool.run(

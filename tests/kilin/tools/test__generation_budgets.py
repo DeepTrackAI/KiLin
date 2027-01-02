@@ -50,7 +50,7 @@ class TestProductionBudgets(unittest.TestCase):
             1, request.question, paths=(piece.path,), texts=(text,),
             lines=(1,), answer=result.answer,
         )
-        request = ToolRequest("Show its source", "Show its source",
+        request = ToolRequest("Explain its source", "Explain its source",
                               earlier=(earlier,))
         result = source.run(source.SourceSettings(), request, context)
         self.assertEqual(context.ask_model.call_args.args[-1], None)

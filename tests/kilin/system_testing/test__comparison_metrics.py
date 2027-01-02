@@ -68,6 +68,14 @@ class TestComparisonMetrics(unittest.TestCase):
         self.assertEqual(result["citations"]["original_unresolved"], ["8"])
         self.assertEqual(result["citations"]["replayed_unresolved"], [])
 
+    def test_numbers_in_code_are_no_citations(self):
+        turn = {"answer": "`rows[1]` and `rows[7]` are read [2].",
+                "evidence": [_passage("a.py"), _passage("b.py", citation=2)]}
+        citations = evidence_metrics(turn, turn)["citations"]
+        self.assertEqual([item["path"] for item in citations["original"]],
+                         ["b.py"])
+        self.assertEqual(citations["original_unresolved"], [])
+
     def test_missing_ranking_is_not_empty_and_source_ranking_supported(self):
         rows = [{"rank": 1, "chunk": passage_identity(_passage("a"))}]
         ranked = _event(1, "retrieval.semantic.ranked", {

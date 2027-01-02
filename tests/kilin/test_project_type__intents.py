@@ -437,6 +437,33 @@ class TestCodeRelationshipCues(unittest.TestCase):
                 )
 
 
+class TestCountingCues(unittest.TestCase):
+    """Count a word by looking for it, not by asking a model."""
+
+    def test_how_often_a_quoted_word_is_written(self) -> None:
+        for question, expected in (
+            ('How often does the contract mention "liability"?', True),
+            ("How many times does “novel” occur in the abstracts?", True),
+            ("how often is the term `overfitting` used?", True),
+            ('How often are "mean" and "median" mentioned?', True),
+            ('In minutes.docx, how many times do we say "postpone"?', True),
+            ('How often do they contain the phrase "as far as we know"?',
+             True),
+            # These are about the thing, not about the word.
+            ('How often is the "safety valve" checked?', False),
+            ('How often does the committee use the "fast track"?', False),
+            ('How many times did the "pilot group" meet?', False),
+            ('How many times does it read "config.json"?', False),
+            # Nothing tells where the word begins and ends.
+            ("How often does the contract mention liability?", False),
+        ):
+            for name in ("literature", "code"):
+                intent = kilin.project_type(name).intents["mention_listing"]
+                with self.subTest(name=name, question=question):
+                    self.assertEqual(any(cue.search(question)
+                                         for cue in intent.cues), expected)
+
+
 class TestReviewingPassageCues(unittest.TestCase):
     """Search for passages by the wording, but not for one that is known."""
 

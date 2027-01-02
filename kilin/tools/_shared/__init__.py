@@ -32,6 +32,10 @@ Module Structure
 
     The exact terms of a question, and where the documents mention them.
 
+- ``code_text``
+
+    Code in an answer as it stands in its file.
+
 - ``document_notes``, ``sentences``, ``enough_evidence``,
   ``model_results`` and ``citations``
 

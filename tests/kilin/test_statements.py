@@ -68,6 +68,9 @@ class TestNote(unittest.TestCase):
             # Here, square brackets would be a citation.
             ("The times in [2] and [1, 3] are old.",
              "\u201cThe times in (2) and (1, 3) are old.\u201d"),
+            # But these are none.
+            ("`boats[1]` and boats[0] are red.",
+             "\u201c`boats[1]` and boats[0] are red.\u201d"),
         ):
             with self.subTest(told=told):
                 self.assertEqual(Note(told).text, f"Noted: {words}")

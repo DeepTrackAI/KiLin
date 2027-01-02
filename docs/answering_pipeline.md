@@ -1072,7 +1072,9 @@ in streamed and saved answers without rewriting inline or fenced Markdown code
 examples.
 After output normalization, `_invalid_citations()` checks whether cited
 numeric identifiers correspond to supplied evidence. Invalid references are
-recorded in turn parameters. Bare prose placeholders such as `[source]`,
+recorded in turn parameters. A number in code, such as `rows[0]`, is no
+citation, here and wherever KíLín reads what an answer cites
+(`cited_numbers()`). Bare prose placeholders such as `[source]`,
 `[sources]` and `[src]` are counted separately in
 `unresolved_citation_placeholders` when present. The placeholder check
 excludes ordinary Markdown code and links, including escaped brackets.

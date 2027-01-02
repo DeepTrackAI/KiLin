@@ -176,6 +176,10 @@
     },
     "mention_listing": {
       "description": "List or count every place an exact name or text appears in the code, and the lines that contain it ('find every use of load_data', 'list all TODO comments', 'how many files mention matplotlib?'). Exhaustive and exact; not for explaining what code does, what a function calls or what calls it (code_explanation), or sorting occurrences into groups.",
+      "cues": [
+        "\\bhow\\s+(?:often|many\\s+times)\\b.*?\\b(?:mention|contain|say|write|find|use\\s+(?:the\\s+)?(?:word|term|phrase|name|expression)s?)s?\\s+(?:the\\s+)?(?:(?:word|term|phrase|name|expression)s?\\s+)?(?:\"[^\"\\n]+\"|“[^”\\n]+”|`[^`\\n]+`)",
+        "\\bhow\\s+(?:often|many\\s+times)\\b.*?(?:\\b(?:word|term|phrase|name|expression)s?\\s+|(?<!the\\s))(?:\"[^\"\\n]+\"|“[^”\\n]+”|`[^`\\n]+`)\\s+(?:(?:is|was|are|were|be|been)\\s+)?(?:mention|occur|appear|come|came|used|written|found|said)"
+      ],
       "history": {
         "policy": "none"
       },

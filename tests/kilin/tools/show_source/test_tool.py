@@ -59,7 +59,7 @@ def _answer(
     turn = EarlierTurn(
         1, "What is it?", (passage.path,), (text,), (1,), answer=said,
         kinds=(kind,) if kind_saved else ())
-    request = ToolRequest("Show it", "Show it", earlier=(turn,))
+    request = ToolRequest("Explain it", "Explain it", earlier=(turn,))
     context = run_context([passage], ask_model=Mock(return_value=reply))
     return tool.run(tool.SourceSettings(), request, context).answer
 
@@ -93,6 +93,44 @@ class TestShowSource(unittest.TestCase):
         self.assertIn("Use only the text shown", system)
         self.assertIn("paper.md", prompt)
         self.assertIn(">>Important<<", prompt)
+
+    def test_explanation_does_not_repeat_the_text(self) -> None:
+        for marked, heading in (
+            (True, "Source text (the cited sentence is between >> and <<):"),
+            (False, "Source text:"),
+        ):
+            with self.subTest(marked=marked):
+                _, prompt = tool.explain_prompt(
+                    "Explain this", [(1, "paper.md", "Important")],
+                    marked=marked)
+                self.assertTrue(prompt.startswith(
+                    f"{heading}\n\n[1] paper.md:\nImportant\n\n"
+                    "The user already sees this text, so do not repeat it."))
+
+    def test_request_that_only_asks_to_see_the_text(self) -> None:
+        text = "The bells were cast in one summer."
+        for question, asked in (
+            ("Show me that line.", False),
+            ("Show these lines with the text around them, please.", False),
+            ("Can I see that line?", True),
+            ("Tell me what it says.", True),
+            ("Explain that line.", True),
+            ("Show me the line in simple words.", True),
+            ("Show me the line on the bells.", True),
+        ):
+            turn = EarlierTurn(
+                1, "What is it?", (chunk("a", text).path,), (text,), (1,),
+                answer="They are old [1].", kinds=("text",), citations=(1,))
+            context = run_context([replace(chunk("a", text), kind="text")],
+                                  ask_model=Mock(return_value="It is old."))
+            with self.subTest(question=question):
+                result = tool.run(
+                    tool.SourceSettings(),
+                    ToolRequest(question, question, earlier=(turn,)), context)
+                self.assertEqual(context.ask_model.called, asked)
+                self.assertEqual(
+                    result.answer.endswith("\n\nIt is old."), asked)
+                self.assertNotIn("incomplete", result.summary)
 
     def test_wishes_stand_after_the_question(self) -> None:
         passage = [(1, "paper.md", ">>Important<<")]
@@ -315,17 +353,21 @@ class TestShowSource(unittest.TestCase):
                 self.assertEqual(
                     _answer(text).split("\n")[1], f"> {shown or text}")
 
-    def test_numbers_in_a_passage_of_code_stay(self) -> None:
-        text = "for tone in [1, 2]: ring(tone, [3])"
-        for kind, stay in (
-            ("python_function", True), ("r_script", True), ("json_file", True),
-            ("notebook_code", True), ("html_element", True),
-            ("notebook_markdown", False), ("pdf_page", False),
-        ):
+    def test_code_is_a_block_as_in_the_file(self) -> None:
+        text = "for tone in [1, 2]:\n    ring(tone, **[3])\n\n    `stop`"
+        for kind in ("python_function", "r_script", "json_file",
+                     "notebook_code", "html_element"):
             for known in ({}, {"indexed": False}, {"kind_saved": False}):
                 with self.subTest(kind=kind, known=known):
-                    quoted = _answer(text, kind=kind, **known)
-                    self.assertEqual(f"\n> {text}\n" in quoted, stay)
+                    answer = _answer(text, kind=kind, **known)
+                    self.assertEqual(
+                        answer.split("\n", 1)[1],
+                        f"```\n{text}\n```\n\nIt is explained.")
+                    self.assertEqual(cited_numbers(answer), (1,))
+        for kind in ("notebook_markdown", "pdf_page"):
+            with self.subTest(kind=kind):
+                self.assertIn("\n> for tone in (1, 2): ring(",
+                              _answer(text, kind=kind))
 
 
 if __name__ == "__main__":

@@ -80,6 +80,7 @@ import re
 from time import perf_counter
 from typing import Final
 
+from kilin._citation_text import round_brackets
 from kilin._model_completion import IncompleteModelResponse
 from kilin.languages import counted
 from kilin.retrievals.document_reading import estimate_tokens
@@ -104,6 +105,7 @@ from kilin.tools._shared.mentions import (
     collect_mentions,
     mention_location,
     mention_snippet,
+    other_spellings_note,
 )
 from kilin.tools._shared.model_results import reply_object
 from kilin.tools._shared.paths import short_names
@@ -917,8 +919,8 @@ def classification_report(
         lines.append(
             _WORDS.QUICK.format(number=len(classified))
         )
-    if scope_note:
-        lines += ["", scope_note]
+    for note in filter(None, (scope_note, other_spellings_note(scan))):
+        lines += ["", note]
     order = [*categories, UNCLEAR]
     counts = {category: 0 for category in order}
     for label in labels.values():
@@ -944,7 +946,7 @@ def classification_report(
             lines.append(
                 f"{number}. {mention_location(mention, names[mention.path])}"
                 f": {mention_snippet(mention, 40)}"
-                + (f" — {_plain(reason)}" if reason else "")
+                + (f" — {round_brackets(reason)}" if reason else "")
                 + f" [{number}]"
             )
     if len(listed) < labelled:
@@ -992,21 +994,3 @@ def _listed(
         labels, key=lambda index: (order[labels[index].category], index)
     )
     return [(index, scan.mentions[index]) for index in items[:limit]]
-
-
-def _plain(text: str) -> str:
-    """Replace square brackets, which the chat would read as citations.
-
-    Parameters
-    ----------
-    text: str
-        The model's reason.
-
-    Returns
-    -------
-    str
-        The text with parentheses instead.
-
-    """
-
-    return text.replace("[", "(").replace("]", ")")

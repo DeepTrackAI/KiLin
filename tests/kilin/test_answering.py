@@ -2867,6 +2867,13 @@ class TestHistory(unittest.TestCase):
         self.assertEqual(representation["sources"], ["file2.py:fit"])
         self.assertEqual(representation["summary"], "Result.")
 
+    def test_representation_ignores_numbers_in_code(self) -> None:
+        """An index is no citation, so it selects no source."""
+
+        turn = _turn("Explain fit", "It fits `rows[1]` [2].", (1, 2))
+        representation = answering.turn_representation(turn, 4)
+        self.assertEqual(representation["sources"], ["file2.py:fit"])
+
     def test_representation_strips_thinking_and_collapses_spaces(self) -> None:
         """Exclude thinking text and normalize whitespace in summaries."""
 

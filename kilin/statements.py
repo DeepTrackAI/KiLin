@@ -51,7 +51,9 @@ import re
 from typing import Final
 
 from kilin._citation_matching import _Passage, statement_terms
-from kilin._citation_text import cited_numbers, remove_history_citations
+from kilin._citation_text import (
+    cited_numbers, remove_history_citations, round_brackets,
+)
 from kilin._settled_citations import remove_settled_citations
 from kilin.answering import _QUESTION_MARK
 from kilin.languages import MESSAGES
@@ -96,9 +98,6 @@ _ASK: Final[str] = (
 
 # Characters of the user's words in a note. The message stands above it.
 _LONGEST_QUOTE: Final[int] = 200
-# A number in square brackets, which the chat would link to a passage.
-_BRACKETED: Final[re.Pattern[str]] = re.compile(
-    r"\[(\d+(?:\s*[,\u2013-]\s*\d+)*)\]")
 _MARKS: Final[str] = ".!?\u2026\u3002\uff01\uff1f"
 # Where a sentence ends, with the citations behind its period. Not behind
 # "Dr.", "Fig.", the "K." of a name, or the number in "4. Mai".
@@ -166,7 +165,8 @@ class Note:
         str
             The user's words as a quote, on one line and shortened if they are
             long, and what a file says. A number in square brackets, such as
-            "[2]", stands in round ones, because the note does not cite it.
+            "[2]", stands in round ones, because the note does not cite it,
+            but not in code.
 
         """
 
@@ -175,7 +175,7 @@ class Note:
             words = words[:_LONGEST_QUOTE].rsplit(" ", 1)[0].rstrip(
                 " ,;:") + "\u2026"
         end = "" if words.endswith(tuple(_MARKS)) else "."
-        words = _BRACKETED.sub(r"(\1)", words)
+        words = round_brackets(words)
         return " ".join(filter(None, (
             f"{_TEXTS.NOTED}: \u201c{words}\u201d{end}", self.found)))
 

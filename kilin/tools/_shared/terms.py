@@ -35,9 +35,10 @@ Module Structure
 
     Write the user's words and those of a model in the same way.
 
-- ``term_pattern``
+- ``term_pattern`` and ``other_spelling``
 
-    Compile a robust exact-term search pattern.
+    Compile a robust exact-term search pattern, and tell if what it finds is
+    spelled in another way.
 
 - ``either``
 
@@ -61,6 +62,7 @@ from kilin.languages import MESSAGES
 from kilin.sources.typed_signs import (
     DASHES, HYPHENS, INVISIBLE, JOINED_LETTERS, SAME_SIGNS, as_typed,
 )
+from kilin.tools._shared.code_text import code_in_line
 from kilin.tools._shared.model_results import reply_object
 
 __all__ = [
@@ -70,6 +72,7 @@ __all__ = [
     "comparable",
     "document_phrase",
     "either",
+    "other_spelling",
     "quoted_terms",
     "term_pattern",
     "terms_prompt",
@@ -88,19 +91,27 @@ _QUOTED: Final[re.Pattern[str]] = re.compile(
     r'"([^"\n]{1,80})"|“([^”\n]{1,80})”|`([^`\n]{1,80})`'
 )
 
+# What Markdown or the chat would change in a term: "__init__" would be bold,
+# and the number of "rows[1]" that of a source.
+_CHANGED: Final[re.Pattern[str]] = re.compile(
+    r"[*`<$\\]|\[\d|(?<!\w)_|_(?!\w)")
+
 # Quotes and punctuation a model may leave around a term it copied.
 _TERM_EDGES: Final[str] = " '\"`“”?.,;:"
 
 # The parts of a term: letters, digits, and other signs. Spaces, hyphens and
-# underscores between them say nothing, but a minus belongs to its number.
+# underscores between them say nothing, but those at an end belong to a name,
+# as in "__init__", and a minus belongs to its number.
 _PARTS: Final[re.Pattern[str]] = re.compile(
     r"(?<![\w)\]])-(?=\.?\d)|[^\W\d_]+|\d+|[^\w\s-]+"
 )
 # Patterns for what a file can have between two parts. A dash with a space
-# before it separates, except between two numbers.
+# before it separates, except between two numbers, or if it was typed so.
 _SPACE: Final[str] = r"\s_" + re.escape(HYPHENS + INVISIBLE)
 _BETWEEN: Final[str] = rf"(?:[{DASHES}]\s*|[{_SPACE}]*)"
-_BETWEEN_NUMBERS: Final[str] = rf"[{_SPACE}{DASHES}]*"
+_WITH_DASH: Final[str] = rf"[{_SPACE}{DASHES}]*"
+# Behind a hyphen, the end of a line is no space.
+_HYPHEN_AT_END: Final[re.Pattern[str]] = re.compile(r"-\s*\n\s*")
 # A word can be divided at the end of a line.
 _DIVIDED: Final[str] = (
     rf"(?:[{re.escape(HYPHENS + INVISIBLE)}]\n\s*|[{INVISIBLE}])?"
@@ -134,11 +145,14 @@ def either(terms: Iterable[str]) -> str:
     Returns
     -------
     str
-        For example "“MRI” or “EEG”".
+        For example "“MRI” or “EEG”". A term that would not be shown as it
+        is, such as "__init__", stands there as code.
 
     """
 
-    return f" {MESSAGES.common_words.OR} ".join(f"“{term}”" for term in terms)
+    return f" {MESSAGES.common_words.OR} ".join(
+        code_in_line(term) if _CHANGED.search(term) else f"“{term}”"
+        for term in terms)
 
 
 def quoted_terms(text: str) -> tuple[str, ...]:
@@ -319,23 +333,20 @@ def document_phrase(text: str) -> str | None:
     return " ".join(match.group(1).split()) if match else None
 
 
-def term_pattern(
-    term: str, case_sensitive: bool, whole_words: bool
-) -> re.Pattern[str]:
+def term_pattern(term: str, whole_words: bool) -> re.Pattern[str]:
     """Match a term in every form in which a file can print it.
 
     The term is split into runs of letters, runs of digits, and runs of
     other characters. Between these parts, spaces, hyphens, and underscores
-    are optional: "XYZ2", "XYZ 2", "xyz-2" are one term. A sign can be another
+    are optional: "XYZ2", "XYZ 2", "xyz-2" are one term. Those at an end of
+    the term are not: "_xyz" is another name than "xyz". A sign can be another
     one that means the same (``kilin.sources.typed_signs``), and a word can
-    be divided at the end of a line.
+    be divided at the end of a line. Upper and lower case can differ.
 
     Parameters
     ----------
     term: str
         The term as the user wrote it.
-    case_sensitive: bool
-        Whether letter case must match.
     whole_words: bool
         Whether the match must not continue into adjacent word characters
         (checked only at an end of the term that is a word character or a
@@ -344,28 +355,100 @@ def term_pattern(
     Returns
     -------
     re.Pattern[str]
-        Compiled pattern for the term.
+        Compiled pattern for the term. Its groups are what stands between the
+        parts.
 
     """
 
-    typed = as_typed(term)
-    # A term can also be a hyphen, a dash or an underscore alone.
-    parts = _PARTS.findall(typed) or [term]
-    body = ""
-    for part, following in zip(parts, [*parts[1:], ""]):
-        body += _letters(part, case_sensitive) if part.isalpha() else (
+    typed = " ".join(as_typed(term).split())
+    parts, around = _divide(term)
+    body = "".join(map(_sign, around[0]))
+    for part, following, signs in zip(parts, [*parts[1:], ""], around[1:]):
+        body += _letters(part) if part.isalpha() else (
             "".join(map(_sign, part))
         )
         if following:
             numbers = part.isdigit() and following.isdigit()
-            body += _BETWEEN_NUMBERS if numbers else _BETWEEN
+            body += (
+                f"({_WITH_DASH if numbers or ' -' in signs else _BETWEEN})")
+    body += "".join(map(_sign, around[-1]))
     if whole_words:
         if re.match(r"\w|-.", typed):
             body = rf"(?<!\w){body}"
         if re.search(r"\w$", typed):
             body = rf"{body}(?!\w)"
 
-    return re.compile(body, 0 if case_sensitive else re.IGNORECASE)
+    return re.compile(body, re.IGNORECASE)
+
+
+def other_spelling(
+    term: str, match: re.Match[str], case_sensitive: bool
+) -> str | None:
+    """Return how a file spells a term, if it is not as in the question.
+
+    Parameters
+    ----------
+    term: str
+        The term as the user wrote it.
+    match: re.Match[str]
+        A place that the pattern of ``term_pattern`` has found.
+    case_sensitive: bool
+        Whether it is another spelling too if only the capitals differ.
+
+    Returns
+    -------
+    str | None
+        The term with the spaces, hyphens and underscores of the file, and
+        with its capitals if they count: "peak-level" for "peak level". None
+        if it is spelled as in the question. Only the form of a sign, a line
+        break, and capitals that do not count can differ then.
+
+    """
+
+    parts, around = _divide(term)
+    found = [
+        re.sub(r"\s+", " ", _HYPHEN_AT_END.sub("-", as_typed(signs)))
+        for signs in match.groups()
+    ]
+    words = parts
+    if case_sensitive:
+        letters = filter(str.isalpha, as_typed(match[0]))
+        words = [
+            "".join(next(letters, sign) if sign.isalpha() else sign
+                    for sign in part)
+            for part in parts
+        ]
+    if found == around[1:-1] and words == parts:
+        return None
+    signs = [around[0], *found]
+    return "".join(map("".join, zip(signs, words))) + around[-1]
+
+
+def _divide(term: str) -> tuple[list[str], list[str]]:
+    """Divide a term into its parts and what stands around them.
+
+    Parameters
+    ----------
+    term: str
+        The term as the user wrote it.
+
+    Returns
+    -------
+    tuple[list[str], list[str]]
+        The letters, numbers and other signs of the term, and the spaces,
+        hyphens and underscores before each of them and behind the last one.
+
+    """
+
+    typed = " ".join(as_typed(term).split())
+    parts = list(_PARTS.finditer(typed))
+    if not parts:
+        # A term can also be a hyphen, a dash or an underscore alone.
+        return [term], ["", ""]
+    ends = [0, *(part.end() for part in parts)]
+    starts = [*(part.start() for part in parts), len(typed)]
+    return [part[0] for part in parts], [
+        typed[end:start] for end, start in zip(ends, starts)]
 
 
 def _sign(typed: str) -> str:
@@ -387,15 +470,13 @@ def _sign(typed: str) -> str:
     return f"[{re.escape(typed + printed)}]" if printed else re.escape(typed)
 
 
-def _letters(letters: str, case_sensitive: bool) -> str:
+def _letters(letters: str) -> str:
     """Return a pattern for letters without a space between them.
 
     Parameters
     ----------
     letters: str
         A word, or a part of one.
-    case_sensitive: bool
-        Whether letter case must match.
 
     Returns
     -------
@@ -408,9 +489,8 @@ def _letters(letters: str, case_sensitive: bool) -> str:
     pattern = []
     for part in _JOINED.findall(letters):
         ways = [_DIVIDED.join(map(_sign, part))]
-        small = part if case_sensitive else part.lower()
         for joined, signs in JOINED_LETTERS.items():
-            before, found, after = small.partition(joined)
+            before, found, after = part.lower().partition(joined)
             if found:
                 ways.append(_DIVIDED.join((*before, f"[{signs}]", *after)))
         pattern.append(ways[0] if len(ways) == 1 else f"(?:{'|'.join(ways)})")

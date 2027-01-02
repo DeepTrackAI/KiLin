@@ -401,7 +401,7 @@ def run(
         quick_chunks, min_words=_config.MIN_WORDS, join_across_chunks=False,
     )
     quick = pack(quick_sentences, _tokens, settings.batch_tokens)
-    patterns = [term_pattern(term, False, True) for term in terms]
+    patterns = [term_pattern(term, True) for term in terms]
     exact = [
         sentence
         for sentence in quick_sentences
