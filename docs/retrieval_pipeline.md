@@ -384,6 +384,21 @@ A name alone does not count, because it can be one of the authors of the last
 document: "What does Brink recommend?". The wordings are in `STUDY_OF` in the
 [language file](languages.md). In a question about code, a name is no author.
 
+**A study that is named by its subject** ("the study on pine", "the one about
+kites", "the review of bridges", "the pine study") is often the one of the last
+answer, so KíLín first looks at what the documents are about. It reads "another
+study" there only if another document is clearly more about the subject:
+
+- A word of the subject stands in its title, that is, in the name of its file or
+  in its first 400 characters.
+- These words stand in at least every tenth of its passages, and in twice as many
+  as in the document of the last answer, in relation to the length.
+
+If no document is called so, "the study on pine" is another one if the last
+document never has the word. All other questions are about the last document: "the
+full paper", "the text about the methods", "the work on it". The wordings are in
+`STUDY_ON` in the [language file](languages.md).
+
 **Words for several** ("Do they agree?", "Which of them is newer?", "these
 articles", "both") can mean documents that the earlier turns compared, those
 that the last answer cites, or other things in it, such as its results. So the

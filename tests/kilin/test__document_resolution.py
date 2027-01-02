@@ -17,8 +17,9 @@ from kilin._document_resolution import (
     named_files, recorded_operands, resolve_documents, role_notice,
     scope_notice,
 )
-from kilin.languages.en.document_names import STUDY_OF
+from kilin.languages.en.document_names import STUDY_OF, STUDY_ON
 from kilin.tools import EarlierTurn, ToolRequest
+from tests.kilin.tools._shared._support import chunk
 
 
 class TestDocumentResolution(unittest.TestCase):
@@ -1210,6 +1211,221 @@ class TestStudyThatAQuestionNames(unittest.TestCase):
             with self.subTest(question=question):
                 self.assertEqual(
                     self.decide(question, turn).alone.paths, (_PINE,))
+
+
+class TestStudyNamedByItsSubject(unittest.TestCase):
+    """"The study on pine", after an answer from oak.md."""
+
+    TEXTS = {
+        _OAK: ("How hard is oak?\nBy Ada Brink, 2022.",
+               "Twelve boards were pressed until they broke. " * 10,
+               "One board of pine broke first. Limits: one forest only."),
+        _PINE: ("The resin of soft pines\nBy Mira Moreau, 2019.",
+                "The pines were cut in May.", "Limits: only young pines."),
+        _YEW: ("Bows of the north\nBy Jan Tamm, 2021.",
+               "A bow bends far before it breaks. " * 15,
+               "Limits: nine bows of yew."),
+    }
+
+    def decide(self, question, *, named=False, linked=True, texts=None,
+               **options):
+        """Resolve a question after an answer from oak.md.
+
+        Parameters
+        ----------
+        question: str
+            The question.
+        named: bool, optional
+            Whether the question before has named the file. Defaults to
+            ``False``.
+        linked: bool, optional
+            Whether the words of this one point back to it, and not only the
+            router. Defaults to ``True``.
+        texts: Mapping[pathlib.Path, Sequence[str]] | None, optional
+            The passages of each document. Defaults to ``None``, for
+            ``TEXTS``.
+        **options
+            Options of ``resolve_documents``.
+
+        Returns
+        -------
+        tuple[str, tuple[pathlib.Path, ...], tuple[pathlib.Path, ...]]
+            Status, documents, and the document that is tried alone.
+
+        """
+        texts = self.TEXTS if texts is None else texts
+        turn = _searched(1, "oak.md")
+        if named:
+            turn = replace(turn, question="Read oak.md.",
+                           source_resolution=_saved("restricted", "oak.md"))
+        decision = resolve_documents(
+            ToolRequest(question, question, earlier=(turn,) if linked else (),
+                        related=(turn,)),
+            Mock(return_value="SAME"), _WOODS, **{
+                "widen": True, "documents": _WOODS, "chunks": [
+                    chunk(f"{path}{number}", text, path=path.as_posix())
+                    for path, passages in texts.items()
+                    for number, text in enumerate(passages)], **options})
+        return (decision.status, decision.paths,
+                decision.alone.paths if decision.alone else ())
+
+    def assert_last(self, question, **options):
+        """It is the document of the last answer, as without a subject.
+
+        Parameters
+        ----------
+        question: str
+            The question.
+        **options
+            Options of ``decide``.
+
+        """
+        for named in (False, True):
+            for linked in (True, False):
+                with self.subTest(question=question, named=named,
+                                  linked=linked, **options):
+                    status, paths, alone = self.decide(
+                        question, named=named, linked=linked, **options)
+                    self.assertEqual(
+                        paths if status == "restricted" else alone, (_OAK,))
+
+    def assert_another(self, question, **options):
+        """All files are searched, and oak.md is not tried alone.
+
+        Parameters
+        ----------
+        question: str
+            The question.
+        **options
+            Options of ``decide``.
+
+        """
+        for named in (False, True):
+            for linked in (True, False):
+                with self.subTest(question=question, named=named,
+                                  linked=linked, **options):
+                    self.assertEqual(self.decide(
+                        question, named=named, linked=linked, **options),
+                        ("project", (), ()))
+
+    def test_another_document_is_about_it(self):
+        """Although a sentence of oak.md is about pine as well."""
+        for question in (
+            "What are the limits of the study on pine?",
+            "Who paid for your long work on the resin of a pine?",
+            "How many trees were in the resin study?",
+            "Does that soft resin paper name a sponsor?",
+            # Only the file is called so.
+            "What are the limits of the study on yew?",
+        ):
+            self.assert_another(question)
+
+    def test_what_a_document_can_be(self):
+        on_bows = ("article", "book", "document", "file", "letter",
+                   "manuscript", "one", "paper", "preprint", "publication",
+                   "report", "research", "review", "study", "studies",
+                   "survey", "thesis", "work")
+        of_bows = ("article", "book", "letter", "manuscript", "paper",
+                   "preprint", "publication", "report", "review", "study",
+                   "survey", "thesis")
+        for question in (
+            *(f"What are the limits of the {noun} on bows?"
+              for noun in on_bows),
+            *(f"What are the limits of the study {word} bows?"
+              for word in ("about", "concerning", "regarding")),
+            *(f"What are the limits of the {noun} of bows?"
+              for noun in of_bows),
+            *(f"What are the limits of the bow {noun}?" for noun in of_bows),
+        ):
+            with self.subTest(question=question):
+                self.assertEqual(self.decide(question), ("project", (), ()))
+
+    def test_last_document_can_be_the_one(self):
+        for question in (
+            "What are the limits of the study on oak?",
+            "Who paid for the work on hard oaks?",
+            "How long did the oak study last?",
+            "What does the study on oak say about soft pines?",
+            # No title has it, but the document.
+            "What are the limits of the study on boards?",
+        ):
+            self.assert_last(question)
+        # Only its name has it.
+        self.assert_last("What are the limits of the study on oak?",
+                         texts={**self.TEXTS, _OAK: ("Hard wood",)})
+
+    def test_subject_that_nobody_has(self):
+        """Then it is not the last document, if it is a subject for sure."""
+        self.assert_another("What are the limits of the study on glue?")
+        for question in ("What are the limits of the review of glue?",
+                         "How long did the glue study last?"):
+            self.assert_last(question)
+
+    def test_words_without_a_subject(self):
+        texts = {**self.TEXTS, _PINE: (
+            "The first whole pine: a new report on how we do it with a saw",)}
+        for question in (
+            "What does the whole paper say?", "Is the new article longer?",
+            "How long did the first study take?",
+            "What are the limits of the study on the whole?",
+            "What are the limits of the study on how we do that?",
+            "Who paid for the work on this pine?",
+            "How long was the work of the bows?",
+            "What does the text on the pine say?",
+            "Did they write a report on pine?",
+            "Does the paper report on pine?", "Would the saw work?",
+            "Did the pine reporter pay?", "Does the pine make this paper wet?",
+        ):
+            self.assert_last(question, texts=texts)
+        self.assertIsNone(STUDY_ON.search("Did the pine reporter pay?"))
+
+    def test_how_much_of_a_document_is_about_it(self):
+        """Much more than of the last one, and not only a word in its title."""
+        for oak, pine, yew, another in (
+            # So many of its passages have the word.
+            ((1, 3), (2, 3), (0, 1), True),
+            ((1, 3), (1, 2), (0, 1), False),
+            ((1, 3), (3, 9), (0, 1), False),
+            ((0, 3), (1, 10), (0, 1), True),
+            ((0, 3), (1, 11), (0, 1), False),
+            # Its title does not have it.
+            ((1, 3), (0, 1), (3, 3), False),
+        ):
+            texts = {
+                path: (*["A board."] * found, *["No."] * (every - found))
+                for path, (found, every) in (
+                    (_OAK, oak), (_PINE, pine), (_YEW, yew))}
+            texts[_YEW] = ("x" * 400 + texts[_YEW][0], *texts[_YEW][1:])
+            check = self.assert_another if another else self.assert_last
+            check("How long did the board study last?", texts=texts)
+            if pine == (1, 10):
+                # Only one of the two words.
+                self.assert_last("How long did the steel board study last?",
+                                 texts=texts)
+
+    def test_title_stands_at_the_beginning(self):
+        for before, another in ((380, True), (400, False)):
+            texts = {**self.TEXTS, _YEW: ("x" * before + " arrows",)}
+            check = self.assert_another if another else self.assert_last
+            check("How long did the arrow study last?", texts=texts)
+
+    def test_it_can_stand_beside_the_last_document(self):
+        self.assert_last("What does it say about the study on pine?")
+        for question in ("Compare it with the study on pine.",
+                         "Does the study on pine agree with the paper?"):
+            with self.subTest(question=question):
+                self.assertEqual(
+                    self.decide(question), ("preferred", (_OAK,), ()))
+
+    def test_when_nothing_is_compared(self):
+        question = "What are the limits of the study on pine?"
+        # Nothing is indexed, or the question is about code.
+        self.assert_last(question, texts={})
+        self.assert_last(question, authors=False)
+        # What belongs to another document has no study of its own.
+        question = "How long did the bow study last?"
+        self.assert_another(question)
+        self.assert_last(question, documents=(_OAK, _PINE))
 
 
 class TestDocumentThatIsEnough(unittest.TestCase):

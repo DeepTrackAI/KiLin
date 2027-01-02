@@ -36,7 +36,7 @@ __all__ = [
     "INDEFINITE", "JOINING", "LINKED_CONTENT_WORDS",
     "LINKED_FILE_WORDS", "MENTIONS_OF", "NAME", "NEWEST", "NOTEBOOK_MARKERS",
     "NO_NAMES", "OLDEST", "OR", "OTHER_STUDY", "POSSESSIVE", "SMALL_WORDS",
-    "STUDY_OF", "TEST_WORDS", "YEAR_AFTER",
+    "STUDY_OF", "STUDY_ON", "TEST_WORDS", "YEAR_AFTER",
 ]
 
 # Nouns that end a description of one document.
@@ -195,7 +195,28 @@ STUDY_OF: Final[re.Pattern[str]] = re.compile(
     rf"|\b(?P<cited>{_WHO})(?:{AND_OTHERS}|\s+\({_A_YEAR}\))",
     re.IGNORECASE,
 )
-# What KíLín reads in its place.
+# A study that a question names by what it is about. The group ``behind`` has
+# the words behind "the study on", "the one about" or "the review of", up to
+# the next "about" or "on"; the group ``before`` those in "the pine study". It
+# can also be the study of the last answer, or no subject at all ("the whole
+# paper"), so the code looks at what the documents are about. Not "a note on
+# safety" and "the text about the methods", which are parts of a document, and
+# not "the work on it" and "Would the laser work?".
+_ABOUT: Final[str] = r"(?:about|concerning|on|regarding)"
+_DOCUMENT: Final[str] = rf"(?:{_STUDY}|(?:document|file|research)s?(?![a-z]))"
+_IN_FRONT: Final[str] = (
+    rf"(?:(?!{_DOCUMENT}|{_NEXT_PHRASE}\b)[\w'\u2019-]+\s+)")
+STUDY_ON: Final[re.Pattern[str]] = re.compile(
+    rf"\b(?:the|that|this|these|those|my|our|your|his|her|their)\s+"
+    rf"{_IN_FRONT}{{0,2}}(?:(?P<of>(?!works?\b){_STUDY}\s+of)"
+    rf"|(?:{_DOCUMENT}|ones?)\s+{_ABOUT})\s+"
+    r"(?!(?:it|its|them|this|that|these|those|my|our|your|his|her|their)\b)"
+    rf"(?=(?P<behind>[\w'\u2019-]+(?:\s+(?!{_ABOUT}\b)[\w'\u2019-]+){{0,5}}))"
+    r"[\w'\u2019-]+"
+    rf"|\b(?:the|that|this)\s+(?P<before>{_IN_FRONT}{{1,3}})"
+    r"(?:article|book|letter|manuscript|paper|preprint|publication|report"
+    r"|review|study|survey|thesis)(?![a-z])", re.IGNORECASE)
+# What KíLín reads in their place.
 OTHER_STUDY: Final[str] = "another study"
 # Behind the name of a file: "the hinton paper" is ``hinton.pdf``.
 DOCUMENT_MARKERS: Final[str] = (

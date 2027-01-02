@@ -226,6 +226,7 @@ class TestLiveSourceScope(unittest.TestCase):
             instruct=lambda system, **kwargs: system,
             source_view=host.bind, project_root=self.project.root,
             graph=self.session.indexes.code_graph, retrieval_count=4,
+            chunks=self.session.chunks,
             progress=Mock(), done=Mock(), trace=Mock(), trace_turn_id=None,
             choose=None, confirm=None, model_id="fake", write_pdf=None,
             ask_router=Mock(return_value="NONE"), ask_model=Mock(),
@@ -1444,6 +1445,8 @@ class TestLiveSourceScope(unittest.TestCase):
             ("What does the study by Moreau report?", {"related": (1,)}),
             ("What does the study by Moreau report?", {"dropped": (1,)}),
             ("How many mice died in Moreau's study?", {"dropped": (1,)}),
+            # This is the subject of manuscript.md.
+            ("What does the report on descriptions say?", {"related": (1,)}),
         ):
             with self.subTest(question=question, options=options):
                 turn, prompts = self.follow_up("no", question, **options)

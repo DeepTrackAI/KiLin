@@ -154,7 +154,7 @@ def resolve_tool_documents(
         request, context.ask_router, known,
         selected=view.operation.inventory.selected, eligible=view.targets,
         cards=cards, documents=documents.targets, allow_revision=False,
-        route=route, widen=widen,
+        route=route, widen=widen, chunks=context.chunks,
     )
     if not widen:
         return decision
