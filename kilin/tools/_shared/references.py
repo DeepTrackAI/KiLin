@@ -1260,12 +1260,14 @@ def reference_lists(
     if not citing:
         return _together(found)  # No passages can cite them.
     spans = _list_spans(citing)
-    ends = [0, *(span.stop for span in spans)]
-    last = len(spans) - 1
+    # "References" in a table of contents is no list.
+    found = [item for item in found if len(found) == 1 or 2 * _worth(
+        [item])[0] >= len(item.entries)] or found
+    ends = [0, *(spans[item.index].stop for item in found)]
     return _together([replace(
-        item, body=between(ends[item.index], spans[item.index].start),
-        behind=between(ends[-1], len(citing)) if item.index == last else (),
-    ) for item in found])
+        item, body=between(before, spans[item.index].start),
+        behind=between(ends[-1], len(citing)) if item is found[-1] else (),
+    ) for item, before in zip(found, ends)])
 
 
 def _together(lists: Sequence[ReferenceList]) -> list[ReferenceList]:

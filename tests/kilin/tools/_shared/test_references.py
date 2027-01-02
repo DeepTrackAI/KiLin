@@ -175,6 +175,20 @@ class TestReferenceBody(unittest.TestCase):
         self.assertEqual(body[1].text, "Results hold [2].\n")
         self.assertEqual((body[1].start_line, body[1].end_line), (3, 4))
 
+    def test_heading_in_a_table_of_contents(self) -> None:
+        """What stands below it is the paper, and no list."""
+
+        contents = ("Contents\nIntroduction\nReferences\nAppendix of knots\n"
+                    "Kites fly in spring [1], and we count them here.\n")
+        for between in ("", "References\n"):
+            text = f"{contents}{between}Cells grow [2].\n"
+            passages = (chunk("a", f"{text}References\n1. {ENTRY}\n"
+                              f"2. {ENTRY}\n3. {ENTRY}\n"),)
+            with self.subTest(between=between):
+                found = reference_lists(passages, LAYOUT)
+                self.assertEqual([len(item.entries) for item in found], [3])
+                self.assertEqual(joined_text(found[0].body), text)
+
     def test_heading_at_passage_start_drops_it(self) -> None:
         passages = (
             chunk("a", "Text [1].\n"),
