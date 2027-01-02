@@ -709,6 +709,14 @@ citations, like "Make it shorter." In trials, a search made short answers longer
 brought in facts from other texts, also with large models. There is a search all the
 same if the message asks for what is in a file, or if the earlier answer was cut off.
 
+Nor does this intent tell the model that it has no evidence, as an answer without
+passages does elsewhere: nothing is missing. With this sentence, models of all sizes
+doubted the right answer that they had before them, called it speculation, or refused.
+So it has `evidence_unavailable: false` in both maps of
+[conditional instructions](PROJECT_TYPE_SCHEMA.md#conditional-instructions), and an
+`answer_guidance` of its own, which asks for the new version only. If the earlier
+passages are used again, the instructions on citations apply as always.
+
 Below the new answer, the user is told if a file no longer says what the earlier
 answer cites from it: "`oven.md` has changed since the earlier answer." This needs
 two things: the version of the file that was saved with the answer is another one,

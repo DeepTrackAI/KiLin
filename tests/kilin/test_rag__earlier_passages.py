@@ -20,6 +20,7 @@ from unittest.mock import patch
 import kilin
 from kilin import rag
 from kilin._evidence_provenance import _chunk_evidence
+from kilin._instructions import CONDITIONAL_PROMPTS
 from kilin.answering import RouteDecision
 from kilin.project_type import project_type
 from kilin.tools import ToolResult
@@ -75,6 +76,12 @@ class FollowUpCase(unittest.TestCase):
         """Return the message that the model has got."""
 
         return self.session.chat_session.reply.call_args.args[0]
+
+    def _told(self) -> str:
+        """Return the instructions that the model has got."""
+
+        history = self.session.chat_session.restore_history.call_args.args[0]
+        return history[0]["content"]
 
     def _files(self, turn: rag.ConversationTurn) -> list[str]:
         """Return the files whose passages an answer has got."""
@@ -392,6 +399,27 @@ class TestReworksOfAnAnswer(FollowUpCase):
                 turn = self._ask(*self.SHORTER, reply="A reply.")
                 self._is_reworked_alone(turn, 1, of="The tool has found it.")
 
+    def test_answer_is_all_that_is_needed(self) -> None:
+        """Do not tell the model that evidence is missing."""
+
+        for type_id in ("literature", "code"):
+            intent = project_type(type_id).intents["rephrase_previous"]
+            for message in (self.SHORTER[0], "Make it shorter."):
+                with self.subTest(type_id=type_id, message=message):
+                    self._open(type_id)
+                    self._look_up("alpha.md", "alpha.md")
+                    turn = self._ask(
+                        message, *self.SHORTER[1:], reply="A reply.")
+                    self._is_reworked_alone(
+                        turn, 1, of="The tool has found it.")
+                    self.assertEqual(
+                        self._asked(),
+                        f"{message}\n\n{intent.answer_guidance}")
+                    self.assertIn(intent.system_prompt, self._told())
+                    self.assertNotIn(
+                        CONDITIONAL_PROMPTS["evidence_unavailable"],
+                        self._told())
+
     def test_answer_from_a_changed_file(self) -> None:
         self._ask("What is the result?", reply="A first reply.")
         self.a.write_text("# Alpha\nThe corrected diffusion result.\n")
@@ -403,11 +431,18 @@ class TestReworksOfAnAnswer(FollowUpCase):
     def test_same_passages_are_kept(self) -> None:
         """Let the new answer cite what the old one cites."""
 
-        first = self._ask("What is the result?")
-        turn = self._ask(*self.SHORTER)
-        self.assertEqual(turn.parameters["retrieval_mode"], "reuse")
-        self.assertEqual(self._files(turn), self._files(first))
-        self.assertEqual(turn.answer, "A reply [1].")
+        for type_id in ("literature", "code"):
+            with self.subTest(type_id=type_id):
+                self._open(type_id)
+                first = self._ask("What is the result?")
+                turn = self._ask(*self.SHORTER)
+                self.assertEqual(turn.parameters["retrieval_mode"], "reuse")
+                self.assertEqual(self._files(turn), self._files(first))
+                self.assertEqual(turn.answer, "A reply [1].")
+                self.assertIn(CONDITIONAL_PROMPTS["evidence_available"],
+                              self._told())
+                self.assertIn("Place each citation immediately after its "
+                              "supporting claim", self._asked())
 
     def test_file_that_the_message_asks_for_is_read(self) -> None:
         """Search, or the model could only invent what the file says."""
