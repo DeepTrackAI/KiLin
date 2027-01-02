@@ -191,7 +191,7 @@ FILES_MISSING: Final[str] = (
 )
 KEYS_MISSING: Final[str] = "Cited but not in the bibliography: {keys}."
 
-# Text that stands in the list of a Word file and is no reference.
+# Text that stands in the list and is no reference.
 LEFT_OUT: Final[tuple[str, str]] = (
     "{number} paragraph in the list does not look like a reference and was "
     "left out: {texts}.",

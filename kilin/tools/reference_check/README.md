@@ -60,6 +60,11 @@ their own limits. They copy the entries of the paper and invent nothing.
   of a text that was pasted from a PDF. One that has neither authors at its
   beginning nor a date or an address is left out, and the answer names it. A
   heading ends the list, unless references follow on it ("Books").
+- **Marks, notes and comments.** A mark in front of a reference, such as
+  "*Smith, J." or "•• 12.", is no part of it. A note between the heading and
+  the first reference ("References marked with an asterisk are included in the
+  analysis.") is left out, and the answer names it. A comment that a journal
+  prints below a reference belongs to that reference.
 - **Several lists.** A paper can have a main and a supplementary list, each
   numbered from 1. The one that the question names is checked; otherwise the
   user chooses. Where nobody can be asked, it is the first one, and the answer

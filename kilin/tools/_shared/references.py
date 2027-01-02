@@ -46,7 +46,8 @@ Key Features
     order of the whole list tell them from names in a title. Other lists
     split after a line that ends an entry. In files without pages, such as
     Word files, most paragraphs are an entry; those that do not look like
-    one are returned apart from them.
+    one are returned apart from them, and so is a note below the heading.
+    Marks in front of entries ("*Smith, J.") are dropped.
 
 - **Page furniture removed**
 
@@ -160,6 +161,16 @@ _OTHER_NUMBERS: Final[tuple[re.Pattern[str], ...]] = (
 )
 # The mark of an item in a list that Word or Markdown numbers itself.
 _ITEM_MARK: Final[re.Pattern[str]] = re.compile(r"\s*[-*•]\s")
+# Most lines without the mark that can begin with authors behind the end of a
+# sentence, as a share of the items.
+_OTHERS_MAX: Final[float] = 0.25
+# Marks of references that a review includes or recommends: "*Smith, J.",
+# "•• 12. Smith, J.". Journals also print them on a line of their own.
+_MARKS: Final[str] = r"^\s*(?:[*∗⁎＊†‡•●○▪▫■□]+|-(?=\s))\s*"
+_MARK: Final[re.Pattern[str]] = re.compile(_MARKS)
+_MARK_BEFORE_NUMBER: Final[re.Pattern[str]] = re.compile(
+    rf"{_MARKS}(?={_NUMBER_MARKER}(?:\s|$))"
+)
 # The end of an entry: "(2019).", "2019.", "(Springer, Berlin, 1989).",
 # "2023;24(9):557–74.", a year followed by pages ("1995; 289–300.", "2016,
 # 160422.", "24 (1970) 156."), a PMID, or a DOI.
@@ -875,8 +886,8 @@ class ReferenceList:
         The citing passages cut using this same list's indexed bounds.
         Empty when no indexed citing text is available.
     left_out: tuple[str, ...]
-        Paragraphs of a Word, Markdown or text file that stand in the list
-        and do not look like references.
+        Texts that stand in the list and do not look like references: a note
+        below the heading, and paragraphs of a Word, Markdown or text file.
 
     """
 
@@ -1210,8 +1221,9 @@ def _parse_entries(
     Returns
     -------
     tuple[list[ReferenceEntry], tuple[str, ...]]
-        Copied entries, in their printed or inferred order, and the
-        paragraphs between them that do not look like references.
+        Copied entries, in their printed or inferred order, and the note
+        above them and the paragraphs between them that do not look like
+        references.
 
     """
 
@@ -1232,6 +1244,15 @@ def _parse_entries(
         ]
         lines = _joined_numbers([_accents_joined(line) for line in lines])
 
+    lines = [_MARK_BEFORE_NUMBER.sub("", line) for line in lines]
+    start = _first_reference(lines)
+    left_out = [
+        " ".join(part.split())
+        for part in re.split(r"\n\s*\n", "\n".join(lines[:start]))
+        if part.strip()
+    ]
+    lines = lines[start:]
+
     items = _items(lines)
     lines = items or _usual_numbers(lines)
     numbered = sum(bool(_ENTRY_START.match(line)) for line in lines)
@@ -1243,14 +1264,16 @@ def _parse_entries(
     lines = [
         line.strip() for line in lines
         if not _PAPERS.PAGE_NUMBER.match(line) and not _FURNITURE.search(line)
+        and not _MARK.fullmatch(line)
     ]
     # In a document without pages, an empty line ends a paragraph.
     apart = [not before for before, line in zip(["", *lines], lines) if line]
     lines = [line for line in lines if line]
+    plain = [_MARK.sub("", line) for line in lines]
     # A few numbers do not make a list of authors and years a numbered one.
     by_name = not by_number and (
-        not marked or 2 * marked < sum(map(_dated_authors, lines)))
-    heads, style = _heads(lines)
+        not marked or 2 * marked < sum(map(_dated_authors, plain)))
+    heads, style = _heads(plain)
 
     # The list in order: entries (printed number or None, lines) and the
     # numbers printed alone, which belong to entries without a number.
@@ -1258,7 +1281,6 @@ def _parse_entries(
     complete = True
     last_printed: int | None = None
     name = ""  # The first author of the entry before.
-    left_out: list[str] = []
     for index, (line, head) in enumerate(zip(lines, heads)):
         if not paged and _MARKDOWN_HEADING.match(line):
             if _goes_on(lines[index:], heads[index:]):
@@ -1283,6 +1305,7 @@ def _parse_entries(
                 match = None  # A number inside the entry.
         text = (match.group(3) if match else line).strip()
         entries = [item for item in sequence if isinstance(item, tuple)]
+        comment = False
         if not entries or match:
             begins = True
         elif apart[index]:
@@ -1292,21 +1315,25 @@ def _parse_entries(
                 continue
         elif by_name:
             begins = _begins(text, head, entries[-1][1], name, style)
+        elif by_number:
+            begins = False
         else:
-            begins = not by_number and bool(
-                complete and not _CONTINUATION.match(text)
-                or _dated_authors(text)
+            ready = complete and not _CONTINUATION.match(text)
+            comment = ready and not _can_begin(plain[index:], heads[index:])
+            begins = ready and not comment or bool(
+                _dated_authors(plain[index])
                 and _ENTRY_HAS_YEAR.search(" ".join(entries[-1][1]))
             )
         if begins:
             number = int(match.group(1) or match.group(2)) if match else None
             if number is not None:
                 last_printed = number
+            text = _MARK.sub("", text)
             sequence.append((number, [text]))
             name = head.names[0] if head else text
         else:
             entries[-1][1].append(text)
-        complete = _ends_entry(text)
+        complete = comment or _ends_entry(text)
 
     # Short fragments are dropped before lone numbers are paired, so they
     # cannot take a number. On a page, they are parts of its print.
@@ -1566,6 +1593,37 @@ def _goes_on(lines: Sequence[str], heads: Sequence[EntryHead | None]) -> bool:
     ), False)
 
 
+def _can_begin(
+    lines: Sequence[str], heads: Sequence[EntryHead | None],
+) -> bool:
+    """Return whether the next reference can begin behind a finished one.
+
+    Journals can print a comment on a reference below it: "The authors compare
+    all kites of the beach."
+
+    Parameters
+    ----------
+    lines: Sequence[str]
+        The lines from the one in question on.
+    heads: Sequence[EntryHead | None]
+        The authors with which each begins.
+
+    Returns
+    -------
+    bool
+        False for a text that begins with neither authors nor a number and
+        has no date, up to the next reference that does. A number alone can
+        stand below the first line of its reference.
+
+    """
+
+    end = next((
+        index for index, (line, head) in enumerate(zip(lines, heads))
+        if head is not None or _ENTRY_START.match(line)
+    ), len(lines))
+    return end == 0 or _has_date(" ".join(lines[:end]))
+
+
 def _has_date(text: str) -> bool:
     """Return whether a text has the year of a work, or says where it is.
 
@@ -1676,8 +1734,39 @@ def _has_initials(text: str) -> bool:
     )
 
 
+def _first_reference(lines: Sequence[str]) -> int:
+    """Return where the first reference of a list begins.
+
+    A note can stand between the heading and the references: "References
+    marked with an asterisk are part of the analysis."
+
+    Parameters
+    ----------
+    lines: Sequence[str]
+        The list's lines below its heading.
+
+    Returns
+    -------
+    int
+        The place of the first line with a number, with authors, or with a
+        heading. Zero when a year or an address stands above it, because a
+        reference can also begin with its title, and when there is none.
+
+    """
+
+    for index, line in enumerate(lines):
+        begin = _MARK.sub("", line)
+        if read_head(begin) or any(pattern.match(begin) for pattern in (
+                _ENTRY_START, _LONE_NUMBER, _MARKDOWN_HEADING,
+                *_OTHER_NUMBERS)):
+            return index
+        if _has_date(begin):
+            break
+    return 0
+
+
 def _first_line(lines: Sequence[str]) -> str:
-    """Return the first line of a list that is no page number or the like.
+    """Return the first line of a list that is no heading or page number.
 
     Parameters
     ----------
@@ -1693,6 +1782,7 @@ def _first_line(lines: Sequence[str]) -> str:
 
     return next((
         line for line in lines if line.strip()
+        and not _MARKDOWN_HEADING.match(line)
         and not _PAPERS.PAGE_NUMBER.match(line) and not _FURNITURE.search(line)
     ), "")
 
@@ -1713,12 +1803,20 @@ def _items(lines: Sequence[str]) -> list[str]:
     list[str]
         "1. Smith, J." for "- Smith, J." and so on. Lines without the mark
         of the first one, such as the items of a list inside the list,
-        belong to the entry before. Empty when the first line has no mark.
+        belong to the entry before. Empty when the first line has no mark, or
+        when it marks only some references ("* Smith, J.").
 
     """
 
     mark = _ITEM_MARK.match(_first_line(lines))
     if mark is None:
+        return []
+    marked = sum(line.startswith(mark[0]) for line in lines)
+    others = sum(
+        _dated_authors(line) and bool(_LINE_END.search(before))
+        for before, line in zip(lines, lines[1:])
+    )
+    if _OTHERS_MAX * marked < others:
         return []
     number = 0
     changed = []
