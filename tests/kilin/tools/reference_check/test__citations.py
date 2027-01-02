@@ -215,6 +215,47 @@ class TestBrackets(unittest.TestCase):
         self.assertEqual(scan.uncited, (1, 2, 3))
 
 
+class TestTextBehindTheList(unittest.TestCase):
+
+    def test_citations_behind_the_list_in_the_same_style(self) -> None:
+        entries = ((1, "Abel, R., 2019. Kites."),
+                   (2, "Brook, M., 2020. Silk."),
+                   (3, "Cole, S., 2021. Sand."))
+        raised = {"2": ("ofbrook",), "3": ("ofcole", "ofwind")}
+        # The text in front of the list tells the style of the paper. Behind
+        # it, other numbers can stand in brackets or parentheses.
+        for first, behind, superscripts, known, cited in (
+            ("All kites [1] fly.", "We used silk [3]. Step (2) is next.",
+             None, (), [(1,), (3,)]),
+            ("All kites (1) fly.", "We used silk (3) and string [2].",
+             None, (), [(1,), (3,)]),
+            ("Kites are those of Brook2.",
+             "We used the sand of Cole3. Rows [1], [2], [3], [4] and [5].",
+             raised, (), [(2,), (3,)]),
+            ("All kites (Abel, 2019) fly.",
+             "We used sand (Cole, 2021) in tests [1], [2], [3].",
+             None, entries, [(1,), (3,)]),
+            # A list without numbers can be cited by the places of its works.
+            ("All kites [1] fly.",
+             "We used silk [3]. (Abel, 2019; Cole, 2021) (Brook, 2020)",
+             None, entries, [(1,), (3,)]),
+            ("As in Ref. 1, kites fly.", "We used sand as in Ref. 3.",
+             {"9": ("nothing",)}, (), [(1,), (3,)]),
+            ("As in Ref. 1, kites fly.", "We used sand as in Ref. 3.",
+             None, (), [(1,), (3,)]),
+        ):
+            with self.subTest(behind=behind):
+                scan = find_citations(
+                    (chunk("a", first),), 3, superscripts, RULES, known,
+                    (chunk("b", behind),))
+                self.assertEqual(
+                    [citation.numbers for citation in scan.citations], cited)
+                self.assertEqual(
+                    scan.uncited, tuple(
+                        {1, 2, 3} - {number for numbers in cited
+                                     for number in numbers}))
+
+
 class TestAuthorYear(unittest.TestCase):
     """Author-year citations of an unnumbered reference list."""
 

@@ -82,6 +82,28 @@ class TestReferenceLists(ReferenceCheckFixture):
         self.assertIn("No reference list was chosen", result.answer)
         self.assertNotIn("references", result.summary)
 
+    def test_methods_behind_the_list_cite_it(self) -> None:
+        for heading, first, second, listed in (
+            ("STAR★METHODS", "(Abel, 2019)", "(Brook, 2020)", "{work}"),
+            ("Online Methods", "[Abe19]", "[Bro20]", "[{label}] {work}"),
+        ):
+            text = (
+                f"Kites fly well {first}.\n\nReferences\n" + "".join(
+                    listed.format(label=label, work=work) + "\n"
+                    for label, work in (
+                        ("Abe19", "Abel, R., 2019. Kites. J. Wind 1, 2–3."),
+                        ("Bro20", "Brook, M., 2020. Silk. J. Wind 4, 5–6."),
+                        ("Col21", "Cole, S., 2021. Sand. J. Wind 7, 8–9.")))
+                + f"{heading}\nTheir strings are made of silk {second}.\n")
+            with self.subTest(heading=heading):
+                report = check_references(
+                    Path("a.pdf"), (pdf_page(text),), None, ())
+                self.assertEqual(
+                    [citation.numbers for citation in report.scan.citations],
+                    [(1,), (2,)])
+                self.assertEqual(report.scan.uncited, (3,))
+                self.assertEqual(report.scan.unresolved, ())
+
     def test_untitled_supplement_verifies_its_citing_claim(self) -> None:
         main_body, entries = PAPER.split("References\n")
         first, rest = entries.split("2. Mijalkov", 1)

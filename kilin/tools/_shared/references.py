@@ -25,14 +25,14 @@ of numbers. Compact interior notes can be bounded by successive numbers
 but do not provide evidence by themselves. Explicit headings take
 precedence over a run in their own list. Other text can divide a list
 whose numbers go on behind it, such as the methods of a paper; then both
-parts are one list, and this text cites it. Index-derived list bounds
-isolate the corresponding citing passages. Alternate PDF representations
-must contain the same identifiable lists, or the same lines on each
-page; then these tell the citing passages from the list. Recorded native
-or OCR page provenance restricts the allowed replacement text. Uncertain
-unheaded runs are not inferred; when a plausible earlier bibliography
-cannot be bounded, the later citing text is withheld rather than
-guessed.
+parts are one list, and this text cites it. So can the text behind the
+last list. Index-derived list bounds isolate the corresponding citing
+passages. Alternate PDF representations must contain the same identifiable
+lists, or the same lines on each page; then these tell the citing passages
+from the list. Recorded native or OCR page provenance restricts the allowed
+replacement text. Uncertain unheaded runs are not inferred; when a
+plausible earlier bibliography cannot be bounded, the later citing text is
+withheld rather than guessed.
 
 The numeric thresholds are not owned here: each caller passes a
 ``ReferenceLayout`` built from its own validated ``defaults.json``.
@@ -122,7 +122,7 @@ from __future__ import annotations
 from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
-from functools import lru_cache
+from functools import lru_cache, partial
 from itertools import accumulate, takewhile
 from pathlib import Path
 import re
@@ -1014,11 +1014,11 @@ def _contains_uncertain_list(text: str) -> bool:
     return False
 
 
-def _body_for_span(
+def _text_between(
     passages: Sequence[Chunk], parts: Sequence[tuple[int, str]],
-    spans: Sequence[_ListSpan], which: int,
+    begin: int, end: int,
 ) -> tuple[Chunk, ...]:
-    """Project a list's citing interval onto original indexed passages.
+    """Project an interval between lists onto original indexed passages.
 
     Parameters
     ----------
@@ -1026,27 +1026,20 @@ def _body_for_span(
         The original indexed passages, in order.
     parts: Sequence[tuple[int, str]]
         Their overlap-free text with skipped-head lengths.
-    spans: Sequence[_ListSpan]
-        Bibliographies of the joined indexed text.
-    which: int
-        Selected list position (including negative indexing).
+    begin: int
+        Where the interval begins in the joined text of these parts.
+    end: int
+        Where it ends.
 
     Returns
     -------
     tuple[Chunk, ...]
-        Only the text between the preceding list's end and the selected
-        list's start, retaining original physical paths, page metadata,
-        identifiers and clipped line ranges. Empty for an invalid index.
+        Only the text in this interval, retaining original physical paths,
+        page metadata, identifiers and clipped line ranges. Empty when it
+        seems to have another list, which has no clear bounds.
 
     """
 
-    try:
-        span = spans[which]
-    except IndexError:
-        return ()
-    index = which % len(spans)
-    begin = spans[index - 1].stop if index else 0
-    end = span.start
     indexed = "\n".join(kept for _, kept in parts)
     if _contains_uncertain_list(indexed[begin:end]):
         return ()
@@ -1152,6 +1145,9 @@ class ReferenceList:
     left_out: tuple[str, ...]
         Texts that stand in the list and do not look like references: a note
         below the heading, and paragraphs of a Word, Markdown or text file.
+    behind: tuple[Chunk, ...]
+        The passages behind the last list, which can cite it as well, such as
+        the methods in some journals. Empty for other lists.
 
     """
 
@@ -1160,6 +1156,7 @@ class ReferenceList:
     entries: tuple[ReferenceEntry, ...]
     body: tuple[Chunk, ...] = ()
     left_out: tuple[str, ...] = ()
+    behind: tuple[Chunk, ...] = ()
 
     @property
     def label(self) -> str:
@@ -1244,8 +1241,8 @@ def reference_lists(
     """
 
     parts, furniture = _reference_parts(passages)
-    indexed = "\n".join(kept for _, kept in parts)
-    indexed_spans = _list_spans(indexed)
+    indexed = citing = "\n".join(kept for _, kept in parts)
+    between = partial(_text_between, passages, parts)
     text = _source_text(passages, file, cached_pdf=cached_pdf)
     found = _lists_in(text, passages, layout, accept_short)
     # Where both texts have the same lists, the one by columns is read already.
@@ -1254,12 +1251,17 @@ def reference_lists(
         columns = _by_columns(passages, furniture, file, cached_pdf)
         better = _lists_in(columns, passages, layout, accept_short)
         if _worth(_together(better)) > _worth(_together(found)):
-            spans = _list_spans(columns)
-            return _together([replace(item, body=_body_by_lines(
-                passages, parts, columns, spans, item.index,
-            )) for item in better])
-    return _together([replace(item, body=_body_for_span(
-        passages, parts, indexed_spans, item.index)) for item in found])
+            found, citing = better, columns
+            between = partial(_lines_between, passages, parts, columns)
+    if not citing:
+        return _together(found)  # No passages can cite them.
+    spans = _list_spans(citing)
+    ends = [0, *(span.stop for span in spans)]
+    last = len(spans) - 1
+    return _together([replace(
+        item, body=between(ends[item.index], spans[item.index].start),
+        behind=between(ends[-1], len(citing)) if item.index == last else (),
+    ) for item in found])
 
 
 def _together(lists: Sequence[ReferenceList]) -> list[ReferenceList]:
@@ -1286,7 +1288,7 @@ def _together(lists: Sequence[ReferenceList]) -> list[ReferenceList]:
                 <= _NUMBER_STEP_MAX):
             whole[-1] = replace(
                 before, entries=(*before.entries, *item.entries),
-                body=(*before.body, *item.body),
+                body=(*before.body, *item.body), behind=item.behind,
                 left_out=(*before.left_out, *item.left_out))
         else:
             whole.append(item)
@@ -1359,14 +1361,14 @@ def _worth(lists: Sequence[ReferenceList]) -> tuple[int, int]:
     return worth, ends
 
 
-def _body_by_lines(
+def _lines_between(
     passages: Sequence[Chunk], parts: Sequence[tuple[int, str]],
-    columns: str, spans: Sequence[_ListSpan], which: int,
+    columns: str, begin: int, end: int,
 ) -> tuple[Chunk, ...]:
-    """Return the passages that cite a list which the columns show.
+    """Return the passages with an interval between lists by columns.
 
     The passages have the lines of each page in another order, so they have
-    no place where the list begins.
+    no place where a list begins.
 
     Parameters
     ----------
@@ -1377,22 +1379,20 @@ def _body_by_lines(
     columns: str
         The text by columns, with the same lines on each page
         (``_by_columns``).
-    spans: Sequence[_ListSpan]
-        The lists of this text.
-    which: int
-        The selected list.
+    begin: int
+        Where the interval begins in this text.
+    end: int
+        Where it ends.
 
     Returns
     -------
     tuple[Chunk, ...]
-        The passages with the lines between the list before and this one.
-        Empty lines stand for all others, so each line keeps its number.
-        None when these lines seem to have another list (``_body_for_span``).
+        The passages with the lines of this interval. Empty lines stand for
+        all others, so each line keeps its number. None when these lines seem
+        to have another list (``_text_between``).
 
     """
 
-    begin = spans[which - 1].stop if which else 0
-    end = spans[which].start
     if _contains_uncertain_list(columns[begin:end]):
         return ()
     numbers = sorted({chunk.pdf_extraction.page for chunk in passages

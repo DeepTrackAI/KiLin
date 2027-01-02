@@ -147,6 +147,8 @@ class TestMixedColumns(unittest.TestCase):
         (found,) = _read([(TEXT, TEXT), (mixed, [*left, *right]), (end, end)])
         self.assertEqual(
             [entry.text for entry in found.entries[:7]], WORKS[:7])
+        self.assertEqual(
+            [passage.text.strip() for passage in found.behind], [end[1]])
         first, second = found.body
         self.assertEqual(first.text, "\n".join(TEXT))
         self.assertEqual(second.start_line, 1)

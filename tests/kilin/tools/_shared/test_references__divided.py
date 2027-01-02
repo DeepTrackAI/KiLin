@@ -243,9 +243,44 @@ class TestDividedList(unittest.TestCase):
         text, methods = pdf_page(TEXT), pdf_page(METHODS)
         (whole,) = _together([
             listed(1, 2, body=(text,), left_out=("A note",)),
-            listed(3, 4, body=(methods,), left_out=("A comment",))])
+            listed(3, 4, body=(methods,), left_out=("A comment",),
+                   behind=(text,))])
         self.assertEqual(whole, listed(
-            1, 4, body=(text, methods), left_out=("A note", "A comment")))
+            1, 4, body=(text, methods), left_out=("A note", "A comment"),
+            behind=(text,)))
+
+
+class TestTextBehindTheList(unittest.TestCase):
+
+    def test_text_behind_the_last_list(self) -> None:
+        supplement = ("Supplementary References\n" + _numbered(WORKS[:5])
+                      + "Supplementary Methods\nThe knots are old [5].\n")
+        main = f"{TEXT}References\n" + _numbered(WORKS[:8]) + METHODS
+        for text, behind in (
+            (main, [METHODS]),
+            # What stands in front of a list cites this one.
+            (main + supplement,
+             ["", "Supplementary Methods\nThe knots are old [5].\n"]),
+            # The second half of a list, and the text behind it.
+            (main + _numbered(WORKS[8:], first=9) + "Notes\nAs in [3].\n",
+             ["Notes\nAs in [3].\n"]),
+            (f"{TEXT}References\n" + _numbered(WORKS[:8]), [""]),
+            # Three references are too few for a list of their own.
+            (main + _numbered(WORKS[:3]), [""]),
+        ):
+            with self.subTest(text=text[-40:]):
+                self.assertEqual(
+                    [joined_text(found.behind).split() for found in
+                     reference_lists([pdf_page(text)], LAYOUT)],
+                    [part.split() for part in behind])
+
+    def test_lines_behind_the_list_keep_their_numbers(self) -> None:
+        text = f"{TEXT}References\n" + _numbered(WORKS[:8]) + METHODS
+        (found,) = reference_lists([pdf_page(text)], LAYOUT)
+        (passage,) = found.behind
+        first = passage.text.splitlines()
+        self.assertEqual(
+            text.splitlines()[passage.start_line - 1:][:len(first)], first)
 
 
 class TestLinesBetweenReferences(unittest.TestCase):

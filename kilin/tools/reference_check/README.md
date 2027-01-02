@@ -78,7 +78,8 @@ their own limits. They copy the entries of the paper and invent nothing.
   says so. Citations are looked for in the text that belongs to the chosen
   list. A list that goes on with the numbers of the one before is a part of it:
   some journals print the references 1–56, then the methods, and then those
-  that only the methods cite, 57–74. The text in between cites the list, too.
+  that only the methods cite, 57–74. The text in between cites the list, too,
+  and so does the text behind the last list.
 - **No heading.** A list without one needs at least five entries in order,
   numbered with brackets, a full stop or a closing parenthesis, with authors
   and dates, a place in a journal or a strong identifier, and a recognizable
@@ -141,7 +142,9 @@ claims are provisional until the file has been checked.
 
 ## Finding the citations
 
-The text before the list is searched for these forms (`_citations.py`):
+The text before the list is searched for these forms, and tells which of them
+the paper uses. The text behind the last list is searched for the same form
+(`_citations.py`):
 
 - **Numbers in brackets** (`[3]`, `[2, 5–7]`, `[3, Theorem 1.2]`) or
   parentheses (`(6,7)`), if the paper uses parentheses more often. The number

@@ -1,9 +1,9 @@
 """Find a paper's in-text citations and their citing sentences.
 
 Private to ``reference_check``. The checker needs, for each cited
-reference, the sentence that cites it. This module finds numbered
-citation markers in the paper's body (the passages before its reference
-list) and maps each to reference numbers. These styles are supported:
+reference, the sentence that cites it. This module finds the citation
+markers in the passages before the reference list, and in those behind it, and
+maps each to reference numbers. These styles are supported:
 
 1. **Brackets**: ``[3]``, ``[3,4]``, ``[1–4]``, ``[2, 5–7]``, also with a
    place in the work, ``[3, Theorem 1.2]``. Brackets are unambiguous, so
@@ -599,14 +599,15 @@ def find_citations(
     superscripts: Superscripts | None,
     rules: CitationRules,
     entries: Sequence[tuple[int, str]] = (),
+    behind: Sequence[Chunk] = (),
 ) -> CitationScan:
-    """Find every citation in a paper's body.
+    """Find every citation in a paper's text.
 
     Parameters
     ----------
     passages: Sequence[Chunk]
-        The paper's body, in order: the passages without the reference
-        list, whose own numbers are no citations.
+        The passages before the reference list, whose own numbers are no
+        citations, in order. They tell the style of the paper.
     entry_count: int
         Number of entries in the paper's reference list.
     superscripts: Superscripts | None
@@ -618,6 +619,10 @@ def find_citations(
         The reference list's numbers and texts, given when the list prints
         no numbers, so author-year citations can be resolved. Defaults to
         none.
+    behind: Sequence[Chunk], optional
+        The passages behind the list, such as the methods in some journals.
+        They are searched for citations in the same style; a table or a
+        supplement can have other numbers. Defaults to none.
 
     Returns
     -------
@@ -641,10 +646,11 @@ def find_citations(
         for s in sentences
         for match in _PARENTHESIS.finditer(s.text)
     )
+    others = split_sentences(behind, min_words=1)
     if entries:
         scan = _author_year(sentences, entries)
         if len(scan.citations) > max(brackets, parentheses):
-            return scan
+            return _author_year([*sentences, *others], entries)
     superscript_found = (
         _superscripts(sentences, superscripts, rules) if superscripts else []
     )
@@ -677,7 +683,7 @@ def find_citations(
             else (STYLE_PARENTHESES, _PARENTHESIS)
         )
         found = []
-        for sentence in sentences:
+        for sentence in (*sentences, *others):
             found.extend(
                 (sentence, match)
                 for match in sorted(
@@ -694,7 +700,8 @@ def find_citations(
                 )
             )
     elif superscripts:
-        found = superscript_found
+        found = [*superscript_found,
+                 *_superscripts(others, superscripts, rules)]
         style = (
             STYLE_WRITTEN
             if found and all(match.re is _REF_WORD for _, match in found)
@@ -703,7 +710,7 @@ def find_citations(
     else:
         found = [
             (sentence, match)
-            for sentence in sentences
+            for sentence in (*sentences, *others)
             for match in _REF_WORD.finditer(sentence.text)
         ]
         if not found:

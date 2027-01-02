@@ -691,8 +691,10 @@ def check_references(
                selected_list.entries if selected_list is not None else ())
     body = (latex.body if latex is not None else
             selected_list.body if selected_list is not None else ())
+    behind = selected_list.behind if selected_list is not None else ()
     labels = {entry.label: entry.number for entry in entries if entry.label}
     body = labels_as_numbers(body, labels)
+    behind = labels_as_numbers(behind, labels)
     matches = settle_duplicates(
         [
             match_reference(
@@ -727,6 +729,7 @@ def check_references(
             if latex is None and not any(entry.printed for entry in entries)
             else ()
         ),
+        behind=behind,
     )
 
     source_note = latex.note if latex is not None else ""
