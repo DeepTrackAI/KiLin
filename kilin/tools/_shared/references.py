@@ -308,10 +308,11 @@ _BARE_DIGITS: Final[re.Pattern[str]] = re.compile(r"^\s*\d+\s*$")
 _NUMBERS_LINE: Final[re.Pattern[str]] = re.compile(
     r"\s*(?:[\d\s().,;:–-]+|[A-Za-z]?\d[\w–-]*)[.)]\s*$"
 )
-# The year alone, which can be the last line of many references in a narrow
-# column: "(2016).".
-_YEAR_LINE: Final[re.Pattern[str]] = re.compile(
-    r"\s*\(?(?:1[5-9]|20)\d\d[a-z]?\)?[.,;]?\s*$"
+# A year, or one or two words, which can be the last line of many references:
+# "(2016).", "University Press.".
+_LAST_WORDS: Final[re.Pattern[str]] = re.compile(
+    r"\s*(?:\(?(?:1[5-9]|20)\d\d[a-z]?\)?[.,;]?"
+    r"|(?:[^\W\d_]+\s)?[^\W\d_]{4,}\.)\s*$"
 )
 # Accents printed apart from their letter, after it ("Fu¨ rth", "Rı´o",
 # "Carle´ n") or before it ("Bostr¨om", "Fern´andez"). "Alzheimer´s", "5´UTR"
@@ -382,6 +383,14 @@ _ARTICLE_PAGE: Final[re.Pattern[str]] = re.compile(
     r"([0-9]{6})-([1-9][0-9]{0,2})"
 )
 _UNTITLED_LISTS_MAX: Final[int] = 3
+# How many of the first and last lines of a page can be its head and foot, on
+# how many pages these stand, how many characters they have at least, and the
+# number of the page in them.
+_EDGE_LINES: Final[int] = 3
+_RUNNING_PAGES: Final[int] = 3
+_EDGE_CHARACTERS: Final[int] = 5
+_EDGE_NUMBER: Final[re.Pattern[str]] = re.compile(
+    r"^\W*(\d+)\W+|\W+(\d+)\W*$")
 
 
 @dataclass(frozen=True, slots=True)
@@ -1039,8 +1048,9 @@ def _text_between(
     -------
     tuple[Chunk, ...]
         Only the text in this interval, retaining original physical paths,
-        page metadata, identifiers and clipped line ranges. Empty when it
-        seems to have another list, which has no clear bounds.
+        page metadata, identifiers and clipped line ranges. The heads and
+        feet of pages are blank. Empty when it seems to have another list,
+        which has no clear bounds.
 
     """
 
@@ -1054,11 +1064,13 @@ def _text_between(
         right = min(end - position, len(kept))
         if left < right and kept[left:right].strip():
             first, last = dropped + left, dropped + right
-            if first == 0 and last == len(passage.text):
+            # Without the heads and feet of the pages.
+            whole = passage.text[:dropped] + kept
+            if whole[first:last] == passage.text:
                 body.append(passage)
             else:
                 body.append(replace(
-                    passage, text=passage.text[first:last],
+                    passage, text=whole[first:last],
                     start_line=passage.start_line + passage.text[:first]
                     .count("\n"),
                     end_line=min(
@@ -1665,7 +1677,7 @@ def _parse_entries(
     repeats = Counter(
         " ".join(line.split()) for line in text.splitlines()
         if 0 < len(line.split()) <= layout.running_line_words
-        and not _YEAR_LINE.match(line)
+        and not _LAST_WORDS.match(line)
     )
     if span.untitled:
         raw = "\n".join(_usual_numbers(raw.splitlines(), span.number))
@@ -2839,6 +2851,8 @@ def _reference_parts(
                         "\n".join(pages[number]).splitlines()) == 1):
             lines.add(head)
         furniture[number] = lines
+    for number, lines in _running_lines(pages).items():
+        furniture.setdefault(number, set()).update(lines)
 
     return [
         (dropped, _mask_page_lines(
@@ -2846,6 +2860,54 @@ def _reference_parts(
         ))
         for chunk, (dropped, kept) in zip(passages, parts)
     ], furniture
+
+
+def _running_lines(
+    pages: Mapping[int, Sequence[str]],
+) -> dict[int, set[str]]:
+    """Return the heads and feet that the pages of a paper have in common.
+
+    Parameters
+    ----------
+    pages: Mapping[int, Sequence[str]]
+        The text of each page, in pieces.
+
+    Returns
+    -------
+    dict[int, set[str]]
+        For each page, those of its first and last lines that stand on at
+        least three pages, or on both of two, also with a number at the
+        beginning or the end that counts the pages: "Smith (2020). Kites. 5",
+        and then "Smith (2020). Kites. 6", which is no reference. Other
+        numbers are those of references: "[PubMed: 18723035]". The heading
+        of a list counts if the page before has it as well: some papers
+        print it on each page of the list, and the first one is the heading.
+
+    """
+
+    edges: dict[int, dict[str, list[tuple[str, int]]]] = {}
+    for number, pieces in pages.items():
+        lines = [line.strip() for line in "\n".join(pieces).splitlines()
+                 if line.strip()]
+        edges[number] = {
+            # The same words, and how far a number is from that of the page.
+            line: [(line, 0), *(
+                (words, int(match[1] or match[2]) - number)
+                for match in _EDGE_NUMBER.finditer(line))]
+            for line in (*lines[:_EDGE_LINES], *lines[-_EDGE_LINES:])
+            if len(words := _EDGE_NUMBER.sub("", line)) >= _EDGE_CHARACTERS
+        }
+    found = Counter(chain.from_iterable(
+        set(chain.from_iterable(lines.values())) for lines in edges.values()))
+    least = max(2, min(_RUNNING_PAGES, len(pages)))
+    return {
+        number: {
+            line for line, signs in lines.items()
+            if (line in edges.get(number - 1, ()) if any(
+                heading.match(line) for heading in _HEADINGS)
+                else any(found[sign] >= least for sign in signs))
+        } for number, lines in edges.items()
+    }
 
 
 def _mask_page_lines(text: str, furniture: set[str]) -> str:

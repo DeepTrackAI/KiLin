@@ -424,7 +424,7 @@ class TestReferenceEntries(unittest.TestCase):
         text = (
             f"{running}\nIntro.\n{running}\nReferences\n"
             "Smith, J. A study of cells. Nature 1, 2-3 (2019).\n"
-            "12\n"
+            "12\n– 31 –\n- 32 -\n"
             f"{running}\n"
             "PLOS ONE | https://doi.org/10.1371/x\n"
             "Lee, K. Another study of tissue. Science 4, 5-6 (2020).\n"
@@ -438,6 +438,20 @@ class TestReferenceEntries(unittest.TestCase):
                 "Lee, K. Another study of tissue. Science 4, 5-6 (2020).",
             ],
         )
+
+    def test_words_that_stand_alone(self) -> None:
+        """Many books can have the same publisher on their last line."""
+
+        for end in ("Press.", "Sand Press."):
+            works = [f"{name}, R. (201{number}). Kites of the north, and a "
+                     f"wind from the sea. Skagen: {end}"
+                     for number, name in enumerate(
+                         ("Abel", "Brook", "Cole", "Dunn", "Ek"), start=1)]
+            text = "References\n" + "".join(
+                work.replace(f" {end}", f"\n{end}\n") for work in works)
+            with self.subTest(end=end):
+                self.assertEqual(
+                    reference_entries((chunk("a", text),), LAYOUT), works)
 
     def test_years_that_stand_alone(self) -> None:
         # In narrow columns, many references can have the same last line. It

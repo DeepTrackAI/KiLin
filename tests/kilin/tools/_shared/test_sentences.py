@@ -168,7 +168,7 @@ class TestSplitSentences(unittest.TestCase):
 
     def test_page_number_between_the_halves_of_a_sentence(self) -> None:
         within = [
-            chunk("a", "Cells respond to stress through the\n\n13\n\n"
+            chunk("a", "Cells respond to stress through the\n\n– 13 –\n\n"
                        "accumulation of proteins. Next one starts.")
         ]
         across = [

@@ -59,9 +59,9 @@ PLACEHOLDER_TITLE: Final[re.Pattern[str]] = re.compile(
 )
 
 # A page number printed alone between the halves of a sentence that runs
-# onto the next page ("13", "Page 13").
+# onto the next page ("13", "Page 13", "– 13 –").
 PAGE_NUMBER: Final[re.Pattern[str]] = re.compile(
-    r"^\s*(?:page\s*)?\d{1,4}\s*$", re.I
+    r"^\s*(?:page\s*\d{1,4}|([–—-]?)\s*\d{1,4}\s*\1)\s*$", re.I
 )
 # A figure or table caption printed at the top of a page, between the
 # halves of a sentence that runs onto it ("Fig. 2. Standard ...",
