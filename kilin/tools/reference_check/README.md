@@ -46,6 +46,14 @@ their own limits. They copy the entries of the paper and invent nothing.
   ("…919–\n927."), stays inside its entry. Where Word or Markdown numbers the
   list, the text has only a mark for each entry; its number is then its place
   in the list.
+- **Authors.** In a list without numbers, a reference begins where the one
+  before is complete and a line begins with authors in a usual form: "Smith,
+  J. A.", "Smith JA", "Smith, John A.", "John A. Smith", or an organization
+  before the year. The names can go on over several lines. Where the year
+  stands at the end, one name alone could also be a publisher: it has to have
+  the form of the other names and to go on in the alphabet. If most references
+  begin with something else, such as their titles, the list is divided at
+  their ends.
 - **Several lists.** A paper can have a main and a supplementary list, each
   numbered from 1. The one that the question names is checked; otherwise the
   user chooses. Where nobody can be asked, it is the first one, and the answer

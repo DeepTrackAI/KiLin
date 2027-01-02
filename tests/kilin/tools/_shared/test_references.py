@@ -685,6 +685,27 @@ class TestReferenceEntries(unittest.TestCase):
         # The DOI broken over lines is joined without a space.
         self.assertIn("j.neuro.2013.07.003 PMID", entries[0].text)
 
+    def test_lone_numbers_and_authors(self) -> None:
+        # The numbers stand in a column of their own, one is lost, and the
+        # entries have no end that tells them apart.
+        text = (
+            "References\n1.\n2.\n3.\n"
+            "Abel RT, Brook M. Kites in the\n"
+            "Sand Wind 2019, 3, on page 45\n"
+            "Cole S, Dunn I. Tails in the\n"
+            "Sand Wind 2020, 5, on page 67\n"
+            "Ek L, Fox P. Silk and 2021 as the year of\n"
+            "Vitamin D. Tails in the sand, 7, on page 89\n"
+            "Gray E, Hill A. Lines in the\n"
+            "Sand Wind 2022, 9, on page 10\n"
+        )
+        entries = numbered_reference_entries((chunk("a", text),), LAYOUT)
+        self.assertEqual(
+            [(e.number, e.printed, e.text[:4]) for e in entries],
+            [(1, True, "Abel"), (2, True, "Cole"), (3, True, "Ek L"),
+             (4, False, "Gray")],
+        )
+
     def test_numbers_inside_an_entry_start_no_entry(self) -> None:
         # A page range wrapped after its dash ("919–\n927.") looks like an
         # entry number but does not follow the previous one.

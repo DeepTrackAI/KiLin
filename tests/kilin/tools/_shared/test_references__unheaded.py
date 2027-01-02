@@ -305,6 +305,17 @@ class TestUntitledReferenceList(unittest.TestCase):
         self.assertIn("Supplemental text cites", later)
         self.assertNotIn("Note added", later)
 
+    def test_date_below_the_authors_ends_no_entry(self) -> None:
+        text = "We thank our colleagues.\n\n" + "".join(
+            f"{n}. {name}, R. T. (201{n}).\nKites on beach {n}. J. Wind "
+            f"{n}, 4{n}. https://doi.org/10.1000/wind.{n}\n"
+            for n, name in enumerate(
+                ("Abel", "Brook", "Cole", "Dunn", "Ek"), start=1)
+        )
+        (found,) = reference_lists((chunk("a", text),), LAYOUT)
+        self.assertEqual([e.text[-6:] for e in found.entries],
+                         [f"wind.{n}" for n in range(1, 6)])
+
     def test_numbered_text_that_is_not_a_list(self) -> None:
         for text in (
             # Numbered headings or steps, without years.
@@ -340,7 +351,11 @@ class TestUntitledReferenceList(unittest.TestCase):
             f"{n}. {2010 + n}: a milestone of the field is reached.\n"
             for n in range(1, 7)
         )
-        for text in (sections, events):
+        persons = "".join(
+            f"{n}. Ruth Abel: a kite over the beach ({2010 + n}).\n"
+            for n in range(1, 7)
+        )
+        for text in (sections, events, persons):
             with self.subTest(text=text[:20]):
                 passages = [chunk("a", text)]
                 self.assertEqual(reference_lists(passages, LAYOUT), [])

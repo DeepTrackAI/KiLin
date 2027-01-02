@@ -101,6 +101,7 @@ __all__ = [
     "entry_keys",
     "find_markers",
     "normalized_name",
+    "only_head",
     "read_head",
     "resolve",
     "usual_form",
@@ -235,7 +236,8 @@ _GIVEN_AUTHOR: Final[re.Pattern[str]] = re.compile(
 # "J. A. Smith", "John A. Smith" (natbib); not "Smith JA".
 _SPOKEN_AUTHOR: Final[re.Pattern[str]] = re.compile(
     rf"(?:{_POINTED}\s*|{_WORD}\s+){{1,4}}?"
-    rf"(?:(?<=\.)|(?<=\.\s)|{_NO_INITIALS})(?P<name>{_NAME_ONE})"
+    rf"(?:(?<=\.)|(?<=\.\s)|{_NO_INITIALS})(?!{_UPPER}(?:-{_UPPER})?\.)"
+    rf"(?P<name>{_NAME_ONE})"
     rf"{_JUNIOR}?{_NAME_STOP}"
 )
 # The form of the first author, and those that the others can have: "Smith,
@@ -260,11 +262,17 @@ _ODD_AUTHOR: Final[re.Pattern[str]] = re.compile(
     r"(?P<name>[^\W\d_][^\s,;.()\d]*(?:\s+[^\s,;.()\d]+){0,2})\s?,\s*"
     r"(?:\w\.(?:\s?\w\.)*,\s*)?"
 )
+# The beginning of an author at the end of a line: "and V. M.", "Smith,".
+_CUT_AUTHOR: Final[re.Pattern[str]] = re.compile(
+    rf"(?:{_BETWEEN.pattern}(?:{_POINTED}|{_FAMILY})?)?[\s.,:;]*"
+)
 _OTHERS: Final[re.Pattern[str]] = re.compile(rf"[,;]?{_ET_AL}")
 # More authors in a form that is not read, up to the date if there is one:
-# "Smith, J., and the Ice Study Group (2020)".
+# "Smith, J., and the Ice Study Group (2020)". The last word is a name, and
+# not one of a title.
 _UNREAD: Final[re.Pattern[str]] = re.compile(
-    r"\s*[,;&]\s*[^\W\d_](?:[^()\d.]{2,120}?"
+    rf"\s*(?:[,;]|{_AND})\s*[^\W\d_]"
+    rf"(?:[^()\d.]{{2,120}}?\b{_UPPER}[\w'’-]*,?\s*"
     rf"(?P<date>\({_YEAR}[^()]{{0,20}}\)|(?<=,\s){_YEAR}(?=[.,:])))?"
 )
 _JUNIOR_END: Final[re.Pattern[str]] = re.compile(rf"{_JUNIOR}$")
@@ -753,6 +761,30 @@ def read_head(text: str, form: str = "") -> EntryHead | None:
     return EntryHead(
         tuple(names), form, authors, year, suffix, date.end() if date else end
     )
+
+
+def only_head(text: str) -> bool:
+    """Return whether a text has authors and perhaps their date, and no more.
+
+    Parameters
+    ----------
+    text: str
+        The beginning of a reference, such as its first lines.
+
+    Returns
+    -------
+    bool
+        True for "Smith, J. (2020)." and "Smith, J., Lee, B., and V. M.",
+        where the last author goes on in the next line. False when the
+        words before the date cannot be read, because they could be a title.
+
+    """
+
+    head = read_head(text)
+    if head is None or head.year and (
+            head.authors is None and head.form != "group"):
+        return False
+    return bool(_CUT_AUTHOR.fullmatch(text, head.end))
 
 
 def usual_form(heads: Iterable[EntryHead | None]) -> str:

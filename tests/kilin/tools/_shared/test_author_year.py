@@ -21,6 +21,7 @@ from kilin.tools._shared.author_year import (
     entry_keys,
     find_markers,
     normalized_name,
+    only_head,
     read_head,
     resolve,
     usual_form,
@@ -298,6 +299,8 @@ class TestHeads(unittest.TestCase):
              ("Abel", "de la Fuente"), 2, "", ". Kites in"),
             ("R. T. Abel and M. Ng. Kites in spring. Wind, 2019.",
              ("Abel", "Ng"), 2, "", ". Kites in"),
+            # The surname is on the next line.
+            ("R. T. Abel and M. B.", ("Abel",), None, "", " and M. B."),
             ("R.T. Abel. Kites in spring. Wind, 2019.", ("Abel",), 1, "",
              ". Kites in"),
             ("Ruth O’Neill and Mia Brook Jr. 2019. Kites.",
@@ -341,6 +344,9 @@ class TestHeads(unittest.TestCase):
              "2019"),
             ("Abel RT, Brook M, for the Kite Study Group. Kites. 2019.",
              ("Abel", "Brook"), ""),
+            # A title, and not the name of a group.
+            ("Abel R, Brook M, Kites and how they fly, 2019.",
+             ("Abel", "Brook"), ""),
             # A title behind a comma has no authors.
             ("R. T. Abel, Kites in spring, J. Wind, 3, 4 (2019).", ("Abel",),
              ""),
@@ -352,6 +358,21 @@ class TestHeads(unittest.TestCase):
         # Three are known to be many.
         head = read_head("Abel R, Brook M, Cole S, and the Kite Group. Wind.")
         self.assertEqual(head.authors, 3)
+
+    def test_authors_and_no_more(self) -> None:
+        for text, whole in (
+            ("Abel, R. (2019).", True), ("Abel RT, Brook M.", True),
+            ("World Kite Board. 2019.", True),
+            # The last author goes on in the next line.
+            ("Abel, R., Brook, M., and C. D.-E.", True),
+            ("Abel, Ruth, and Mia", True), ("Abel, R., Brook,", True),
+            ("Abel, R. (2019). Kites", False), ("Abel RT. Kites.", False),
+            # A title behind a comma.
+            ("Abel, R., Kites and how they fly in Spring, 2019.", False),
+            ("of kites", False),
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(only_head(text), whole)
 
     def test_words_that_are_no_authors(self) -> None:
         for text in (

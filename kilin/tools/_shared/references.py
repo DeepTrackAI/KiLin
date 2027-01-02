@@ -8,7 +8,8 @@ in one place, so tools do not import one another to reuse them.
 The rules are deterministic and model-free. They identify bounded reference
 lists and split them at entry numbers, in the forms that journals print, or
 (for two-column PDFs, which print the numbers apart from the entries) at the
-ends of entries; numbers printed alone are given back to their entries.
+ends of entries; numbers printed alone are given back to their entries. A
+list without numbers is split where authors begin, in any usual style.
 Indexed passages overlap, so their shared lines are read once. Extracted
 PDF text can interleave the two columns of a reference list, so when the
 caller passes the PDF, its pages are read again in column order. Every
@@ -40,9 +41,10 @@ Key Features
 
 - **Layout-aware splitting**
 
-    Numbered lists split at their numbers. Author-year lists use author
-    headings, including wrapped author lists with the year on a later line.
-    Other lists split after a line that ends an entry.
+    Numbered lists split at their numbers. Lists without numbers split at
+    their authors, also when those go on in the next lines; the style and the
+    order of the whole list tell them from names in a title. Other lists
+    split after a line that ends an entry.
 
 - **Page furniture removed**
 
@@ -116,6 +118,12 @@ from kilin.languages import DOCUMENTS, MESSAGES, counted
 from kilin.sources._extraction import _readable_signs
 from kilin.sources.pdf_marks import authors_text
 from kilin.sources.sources import SourceFile
+from kilin.tools._shared.author_year import (
+    EntryHead,
+    only_head,
+    read_head,
+    usual_form,
+)
 
 __all__ = [
     "ReferenceEntry",
@@ -130,7 +138,6 @@ __all__ = [
 ]
 
 _PAPERS: Final = DOCUMENTS.papers
-_COMMON: Final = DOCUMENTS.common_words
 _LISTS: Final = MESSAGES.reports
 
 # Shared printed numbering grammar for discovery and splitting.
@@ -161,7 +168,7 @@ _ENTRY_END: Final[re.Pattern[str]] = re.compile(
     r"|\b(?:19|20)\d\d[a-z]?\)?\."
     r"|\((?:19|20)\d\d[a-z]?\)\s*[A-Za-z]?\d[\w–-]*\."
     r"|\d+(?:\(\d+\))?:\s*[\w–-]+\."
-    r"|\b(?:19|20)\d\d[a-z]?[;,]\s*[\w–-]+\."
+    r"|\b(?:19|20)\d\d[a-z]?[;,]\s*[A-Za-z]?\d[\w–-]*\."
     r"|PMID:\s*\d+"
     r"|doi\.org/\S+[0-9A-Za-z])\s*$"
 )
@@ -186,42 +193,23 @@ _NUMBER_STEP_MAX: Final[int] = 3
 _BROKEN_URL: Final[re.Pattern[str]] = re.compile(
     r"(?:https?://|doi\.\s*org/|\b10\.\d{4,9}/)\S*[./_-]\s*$"
 )
-# The start of an author-year entry: "Smith, J. A., ... (2020)" (APA,
-# Harvard), "Smith JA, Lee B, ..." or "Hunter JD. 2007." (eLife), "The
-# pandas development team. 2020."; in an unnumbered list it starts a new
-# entry once the entry before has its year.
-_SURNAME: Final[str] = (
-    r"(?:(?i:van|von|der|den|de|del|di|da|du|la|le)\s+)*"
-    r"[^\W\d_a-zß-ÿ][\w'’\-]*(?:\s+[^\W\d_a-zß-ÿ][\w'’\-]*)?"
+# Lines over which the authors of one reference can go on.
+_HEAD_LINES: Final[int] = 12
+# A line that is the last of an entry or of a part of it: with a full stop, a
+# bracket, a number or an address at its end.
+_LINE_END: Final[re.Pattern[str]] = re.compile(
+    r"(?:[.)\]\d]|https?://\S+|\b10\.\d{4,9}/\S+)\s*$"
 )
-# The year must follow a sequence of surnames and initials, not a title
-# with a parenthesized year near its end ("Smith, J. Title ... (2020)").
-_APA_INITIALS: Final[str] = r"[A-Z]\.(?:\s*-?\s*[A-Z]\.)*"
-_APA_AUTHOR: Final[str] = rf"{_SURNAME},\s+{_APA_INITIALS}"
-_ELIFE_AUTHOR: Final[str] = (
-    rf"{_SURNAME}\s+[A-Z]{{1,3}}(?:-[A-Z]{{1,2}})?"
-)
-# The first line of a wrapped author list may not yet contain its year.
-# Start a new unnumbered entry at such a line only after the previous
-# entry's date is already known. The following author lines belong to
-# the new entry until its date is read.
-_WRAPPED_AUTHOR_HEAD: Final[re.Pattern[str]] = re.compile(
-    rf"^{_APA_AUTHOR}(?:,\s*(?:&\s*|{_COMMON.AND}\s+)?{_APA_AUTHOR})+"
-    rf"(?:,\s*(?:&|{_COMMON.AND})?)?\s*$"
-    rf"|^{_ELIFE_AUTHOR}(?:,\s*{_ELIFE_AUTHOR})+\s*,?\s*$"
-)
-_AUTHOR_YEAR_HEAD: Final[re.Pattern[str]] = re.compile(
-    rf"^{_APA_AUTHOR}(?:,?\s*(?:,|{_COMMON.AND}\s+|&\s+)?"
-    rf"{_APA_AUTHOR})*"
-    r"\s*\((?:19|20)\d\d[a-z]?\)"
-    rf"|^{_SURNAME}\s+[A-Z]{{1,3}}(?:-[A-Z]{{1,2}})?(?:,\s+{_SURNAME}\s+[A-Z]"
-    r"|\.\s+(?:19|20)\d\d[a-z]?\.)"
-    rf"|^(?:{_PAPERS.THE}\s+)?[A-Z][\w-]*(?:\s+[\w-]+){{0,4}}\."
-    r"\s+(?:19|20)\d\d[a-z]?\.\s"
-)
-# The year of an author-year entry: "(2020)", or "2020." before the title.
+# A line that ends in the middle of a sentence: "in", "In:".
+_OPEN_END: Final[re.Pattern[str]] = re.compile(r"(?:[,:;&–-]|\b[a-zß-ÿ]+)\s*$")
+# Least share of the names that follow the one before in the alphabet, so that
+# a list counts as ordered. Some of the names are those of publishers.
+_ORDERED_SHARE: Final[float] = 0.7
+# The date of an entry: "(2020)", "(in press)", or a year alone, which is no
+# part of a number, a range or an address.
 _ENTRY_HAS_YEAR: Final[re.Pattern[str]] = re.compile(
-    r"\((?:19|20)\d\d[a-z]?\)|\b(?:19|20)\d\d[a-z]?\.(?=\s|$)"
+    rf"\((?:(?:19|20)\d\d[a-z]?|(?i:{_PAPERS.UNDATED}))[^()]{{0,20}}\)"
+    r"|(?<![\w–./-])(?:19|20)\d\d[a-z]?(?![\w–/-])"
 )
 # A number broken off the line before: the rest of a PMID ("PMID: 1772" /
 # "8438"), a DOI or URL ("joss." / "02668"), or a page range ("p. 87–" /
@@ -286,10 +274,7 @@ _REFERENCE_MARK: Final[re.Pattern[str]] = re.compile(
     r"\((?:19|20)\d\d[a-z]?\)|\barXiv:|\bdoi\b|doi\.org/", re.I
 )
 _INLINE_TEXT: Final[re.Pattern[str]] = re.compile(r"[ \t]+\S")
-_REFERENCE_AUTHOR: Final[re.Pattern[str]] = re.compile(
-    rf"^(?:{_APA_AUTHOR}|{_APA_INITIALS}\s+{_SURNAME}\b"
-    rf"|{_SURNAME}\s+{_APA_INITIALS}|{_ELIFE_AUTHOR}(?=[,.]))"
-)
+_FIRST_INITIAL: Final[re.Pattern[str]] = re.compile(r"[^\W\d_a-zß-ÿ]\.")
 _REFERENCE_IDENTIFIER: Final[re.Pattern[str]] = re.compile(
     r"\b10\.\d{4,9}/\S+|\bPMID:\s*\d{4,}|\bPMCID:\s*PMC\d+|"
     r"\barXiv:\s*(?:\d{4}\.\d{4,5}|[a-z.-]+/\d{7})", re.I,
@@ -596,7 +581,7 @@ def _reads_like_entry(text: str) -> bool:
     item = _NUMBERED_MARKER.sub("", text, count=1).strip()
     locator = _LOCATOR_PREFIX.sub("", item, count=1).rstrip(".")
     return bool(_REFERENCE_IDENTIFIER.fullmatch(locator) or (
-        _REFERENCE_AUTHOR.match(item) and (
+        _has_initials(item) and (
             _REFERENCE_IDENTIFIER.search(item)
             or _REFERENCE_MARK.search(item)
             or any(_ENTRY_END.search(line.strip())
@@ -661,8 +646,7 @@ def _entry_stop(text: str, offset: int, limit: int) -> int | None:
         previous = previous + stripped if broken else stripped
         # An author followed by a date is a head, not an entry end.
         item = _NUMBERED_MARKER.sub("", content, count=1).strip()
-        head = _AUTHOR_YEAR_HEAD.match(item)
-        date_only = bool(head and not item[head.end():].strip(" ."))
+        date_only = only_head(item)
         terminal = previous.rstrip(".")
         identifier_end = any(
             match.end() == len(terminal)
@@ -1074,21 +1058,21 @@ def numbered_reference_entries(
         One entry per reference, without the paper's own number, with
         lines joined (and words hyphenated across lines rejoined).
         Inferred lists are split at the discovered printed markers,
-        including detached numbers. In a headed list of items ("- ...")
-        each item is an entry, numbered by its place. For other headed
-        lists, when at least
-        ``layout.numbered_entries_min`` lines start with a number
-        ("12. ...", "[12] ...", or as ``_usual_numbers`` reads it) and no
-        number stands alone, a new entry
-        starts at each number; otherwise (as two-column PDFs print them)
-        also after a line that ends an entry (a year, volume and pages, a
-        PMID, or a DOI), unless the next line is a DOI or PMID (a URL or
-        DOI broken over lines is joined without a space), and at a
-        line that starts like an author-year entry ("Smith, J. A., ...
-        (2020)", "Smith JA, Lee B, ...", "Hunter JD. 2007.") once the entry
-        before has its year. In an unnumbered author-year list, a single
-        recognizable entry head is enough to keep following title lines
-        with that entry. Numbers broken off a PMID, DOI or page range
+        including detached numbers, and headed lists of items ("- ...") at
+        each item, numbered by its place. Other headed lists are split
+
+        - at their numbers ("12. ...", "[12] ...", or as ``_usual_numbers``
+          reads them), when at least ``layout.numbered_entries_min`` lines
+          start with one and none stands alone;
+        - also after a line that ends an entry (a year, volume and pages, a
+          PMID, or a DOI), unless the next line is a DOI or PMID, and at
+          authors with a year, when some numbers stand alone, as two-column
+          PDFs print them, or when they are few;
+        - where authors begin (``_begins``), when the list has no numbers,
+          or only some stray ones.
+
+        A URL or DOI broken over lines is joined without a space.
+        Numbers broken off a PMID, DOI or page range
         are joined back, and accents printed apart from their letters
         ("Fu¨ rth") are joined. A number
         that does not follow the previous entry's (more than
@@ -1212,29 +1196,28 @@ def _parse_entries(
     items = _items(lines)
     lines = items or _usual_numbers(lines)
     numbered = sum(bool(_ENTRY_START.match(line)) for line in lines)
-    lone_numbers = any(_LONE_NUMBER.match(line) for line in lines)
+    lone_numbers = sum(bool(_LONE_NUMBER.match(line)) for line in lines)
+    marked = numbered + lone_numbers
     by_number = span.untitled or bool(items) or (
         numbered >= layout.numbered_entries_min and not lone_numbers
     )
-    # Author-year lists need head-based splitting even when short. A
-    # wrapped author line without its year also signals a possible head.
-    # Keep the numeric threshold for numbered lists only.
-    by_head = not numbered and not lone_numbers and any(
-        _AUTHOR_YEAR_HEAD.match(line.strip())
-        or _WRAPPED_AUTHOR_HEAD.match(line.strip())
-        for line in lines
-    )
+    lines = [
+        line.strip() for line in lines
+        if not _PAPERS.PAGE_NUMBER.match(line) and not _FURNITURE.search(line)
+    ]
+    # A few numbers do not make a list of authors and years a numbered one.
+    by_name = not by_number and (
+        not marked or 2 * marked < sum(map(_dated_authors, lines)))
+    heads, style = _heads(lines)
 
     # The list in order: entries (printed number or None, lines) and the
     # numbers printed alone, which belong to entries without a number.
     sequence: list[tuple[int | None, list[str]] | int] = []
     complete = True
     last_printed: int | None = None
-    for line in lines:
-        if _ends_list(line):
-            break
-
-        if lone_number := _LONE_NUMBER.match(line):
+    name = ""  # The first author of the entry before.
+    for line, head in zip(lines, heads):
+        if not by_name and (lone_number := _LONE_NUMBER.match(line)):
             number = int(lone_number.group(1) or lone_number.group(2))
             sequence.append(number)
             if last_printed is None or (
@@ -1243,14 +1226,7 @@ def _parse_entries(
                 last_printed = number
             continue
 
-        if (
-            not line.strip()
-            or _PAPERS.PAGE_NUMBER.match(line)
-            or _FURNITURE.search(line)
-        ):
-            continue
-
-        match = _ENTRY_START.match(line)
+        match = None if by_name else _ENTRY_START.match(line)
         if match and last_printed is not None:
             number = int(match.group(1) or match.group(2))
             if number == 1 and last_printed >= layout.numbered_entries_min:
@@ -1260,24 +1236,20 @@ def _parse_entries(
         text = (match.group(3) if match else line).strip()
         entries = [item for item in sequence if isinstance(item, tuple)]
         if not entries or match or (
-            not by_number and not by_head and complete
-            and not _CONTINUATION.match(text)
-        ) or (
-            not by_number and (
-                _AUTHOR_YEAR_HEAD.match(text)
-                or (by_head and _WRAPPED_AUTHOR_HEAD.match(text))
-            )
+            by_name and _begins(text, head, entries[-1][1], name, style)
+        ) or not by_number and not by_name and (
+            complete and not _CONTINUATION.match(text)
+            or _dated_authors(text)
             and _ENTRY_HAS_YEAR.search(" ".join(entries[-1][1]))
         ):
             number = int(match.group(1) or match.group(2)) if match else None
             if number is not None:
                 last_printed = number
             sequence.append((number, [text]))
+            name = head.names[0] if head else text
         else:
             entries[-1][1].append(text)
-        complete = bool(_ENTRY_END.search(text)) and not _BROKEN_URL.search(
-            text
-        )
+        complete = _ends_entry(text)
 
     # Short fragments are dropped before lone numbers are paired, so they
     # cannot take a number.
@@ -1331,6 +1303,247 @@ def _parse_entries(
             for position, entry in enumerate(cleaned, start=1)
         ]
     return cleaned
+
+
+@dataclass(frozen=True, slots=True)
+class _ListStyle:
+    """How the references of a list without numbers begin.
+
+    Attributes
+    ----------
+    form: str
+        The form in which most name their authors (``EntryHead.form``).
+    named: bool
+        Whether most begin with authors that can be read.
+    dated: bool
+        Whether most have the year behind the authors.
+    ordered: bool
+        Whether they stand in the order of the alphabet.
+
+    """
+
+    form: str
+    named: bool
+    dated: bool
+    ordered: bool
+
+
+def _heads(
+    lines: Sequence[str],
+) -> tuple[list[EntryHead | None], _ListStyle]:
+    """Read the authors with which lines begin, and the style of the list.
+
+    Parameters
+    ----------
+    lines: Sequence[str]
+        The list's lines, without page numbers and the like.
+
+    Returns
+    -------
+    tuple[list[EntryHead | None], _ListStyle]
+        For each line, the authors that begin there and can go on in the
+        next lines, or None; and what most references have in common, by
+        the first line and those behind a finished one.
+
+    """
+
+    texts = [
+        " ".join(lines[index:index + _HEAD_LINES]) if read_head(line) else ""
+        for index, line in enumerate(lines)
+    ]
+    first = [
+        index for index in range(len(lines)) if index == 0
+        or _LINE_END.search(lines[index - 1])
+    ]
+    heads = [read_head(text) for text in texts]
+    form = usual_form(heads[index] for index in first)
+    heads = [read_head(text, form) for text in texts]
+    behind = [
+        heads[index] for index in first
+        if index == 0 or _ends_entry(lines[index - 1])
+    ]
+    usual = [
+        head for index in first if (head := heads[index]) and head.form == form
+    ]
+    right = sum(
+        _in_order(before.names[0], after.names[0])
+        for before, after in zip(usual, usual[1:])
+    )
+    dated = sum(bool(head.year) for head in usual)
+    named = sum(head is not None for head in behind)
+    return heads, _ListStyle(
+        form, 2 * max(named, dated) >= len(behind), 2 * dated >= len(usual),
+        right >= _ORDERED_SHARE * (len(usual) - 1) > 0,
+    )
+
+
+def _begins(
+    line: str, head: EntryHead | None, entry: Sequence[str], name: str,
+    style: _ListStyle,
+) -> bool:
+    """Return whether a line begins the next reference of a list.
+
+    Parameters
+    ----------
+    line: str
+        The line.
+    head: EntryHead | None
+        The authors that begin there.
+    entry: Sequence[str]
+        The lines of the reference before, as far as it goes.
+    name: str
+        Its first author.
+    style: _ListStyle
+        The style of the list.
+
+    Returns
+    -------
+    bool
+        True when the reference before has its date, and the line begins
+        with authors and their date, or with several authors. One author
+        without a date has to follow the end of a reference; in a list with
+        the year at the end, a line that could be the last one is enough,
+        if the name has the form of the others and goes on in the alphabet.
+        Without authors, a line has to follow an end and be a whole
+        reference; where most references begin with something else, each
+        line behind an end begins one.
+
+    """
+
+    text, last = " ".join(entry), entry[-1]
+    ends, finished = _ends_entry(last), bool(_LINE_END.search(last))
+    if head is None:
+        whole = _has_date(line) and _ends_entry(line)
+        return ends and not _CONTINUATION.match(line) and (
+            whole or not style.named)
+    if only_head(text):
+        return False  # Its title follows: "Vitamin D, sand and kites".
+    dated = _has_date(text)
+    initials, count = head.form in ("comma", "space"), len(head.names)
+    # "Sand Press, Skagen, 2016" is no author with a date.
+    if head.year and (initials or finished and style.dated):
+        return dated or finished and style.dated
+    if not dated:
+        return False
+    if count > 2 and (initials or finished):
+        return True
+    if count == 2 and initials and not _OPEN_END.search(last):
+        return True
+    # One name can also be a journal or a publisher: "J. Neurosci. 31, 1".
+    likely = ends and initials if style.dated else ends or (
+        finished and style.ordered and head.form in (style.form, "group"))
+    return likely and (
+        not style.ordered or _in_order(name, head.names[0]))
+
+
+def _has_date(text: str) -> bool:
+    """Return whether a text has the year of a work, or an identifier.
+
+    Parameters
+    ----------
+    text: str
+        An entry or a part of one.
+
+    Returns
+    -------
+    bool
+        Whether it has a year, "(in press)" or the like, a DOI, a PMID or
+        the number of a preprint.
+
+    """
+
+    return bool(
+        _ENTRY_HAS_YEAR.search(text) or _REFERENCE_IDENTIFIER.search(text))
+
+
+def _in_order(before: str, name: str) -> bool:
+    """Return whether a name can follow another one in the alphabet.
+
+    Parameters
+    ----------
+    before: str
+        The name of the reference before.
+    name: str
+        The next name.
+
+    Returns
+    -------
+    bool
+        Whether its first letter is the same or a later one. "de la Tour"
+        stands under D or T. Where "Ø" and "É" stand depends on the
+        language, so they can follow and precede every letter.
+
+    """
+
+    first, last = (
+        {text[:1].casefold(), text.split()[-1][:1].casefold()}
+        for text in (before, name)
+    )
+    return not (first | last) <= set("abcdefghijklmnopqrstuvwxyz") or (
+        min(first) <= max(last))
+
+
+def _ends_entry(line: str) -> bool:
+    """Return whether a line ends as entries do, and no address goes on.
+
+    Parameters
+    ----------
+    line: str
+        A line of a list.
+
+    Returns
+    -------
+    bool
+        Whether it ends with a year, pages, a PMID or a DOI.
+
+    """
+
+    return bool(_ENTRY_END.search(line)) and not _BROKEN_URL.search(line)
+
+
+def _dated_authors(text: str) -> bool:
+    """Return whether a line begins with initials and a date, or the like.
+
+    Parameters
+    ----------
+    text: str
+        A line of a list.
+
+    Returns
+    -------
+    bool
+        True for "Smith, J. (2020)", "Smith JA. 2020", and for two authors
+        with initials, whose date can come later.
+
+    """
+
+    head = read_head(text)
+    return head is not None and head.form != "group" and (
+        bool(head.year) or head.form in ("comma", "space")
+        and len(head.names) > 1
+    )
+
+
+def _has_initials(text: str) -> bool:
+    """Return whether a text begins with an author that has initials.
+
+    Parameters
+    ----------
+    text: str
+        An entry.
+
+    Returns
+    -------
+    bool
+        True for "Smith, J.", "Smith JA" and "J. Smith".
+
+    """
+
+    head = read_head(text)
+    return head is not None and (
+        head.form in ("comma", "space")
+        or head.form == "spoken" and bool(_FIRST_INITIAL.match(text))
+    )
 
 
 def _first_line(lines: Sequence[str]) -> str:
