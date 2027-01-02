@@ -211,7 +211,7 @@ class TestRegenerate(RegenerationFixture):
         config.conversation_memory = replace(
             config.conversation_memory, enabled=True)
         self._ask("Shown in the prompt")
-        first = self._ask("Did we discuss foldons?")
+        first = self._ask("Did we discuss foldons in detail?")
         index = SimpleNamespace(embedded_count=0)
         for topic, excluded in (
             (None, {turn.conversation_turn_uuid

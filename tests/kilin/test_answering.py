@@ -1033,6 +1033,176 @@ class TestSecondOpinion(unittest.TestCase):
                     "question_answering" if asked else "mention_listing"))
 
 
+class TestSmallTalk(unittest.TestCase):
+    """Ask the larger model before a message is answered as small talk."""
+
+    def _decide(
+        self, message: str, kind: str | Exception, *others: str,
+        project: object = "literature", turns: tuple = (), **options,
+    ) -> tuple[answering.RouteDecision, list[str], list[str]]:
+        """Route a message that the router takes for small talk at first.
+
+        Parameters
+        ----------
+        message: str
+            Message of the user.
+        kind: str | Exception
+            What the larger model says about the message, or how its calls
+            fail.
+        *others: str
+            What the router chooses when it is asked again.
+        project: str | ProjectType, optional
+            Project type. Defaults to ``"literature"``.
+        turns: tuple, optional
+            Earlier turns. Defaults to none.
+        **options
+            Further options of ``route_question``.
+
+        Returns
+        -------
+        tuple[RouteDecision, list[str], list[str]]
+            The decision, what the router was asked, and what the larger
+            model was asked.
+
+        """
+
+        choices = iter(("small_talk", *others))
+        asked: dict[str, list[str]] = {"router": [], "judge": []}
+
+        def reply(chat, system, prompt, **_):
+            asked[chat].append(prompt)
+            if chat == "router":
+                return json.dumps({"intent": next(choices)})
+            if isinstance(kind, Exception):
+                raise kind
+            return kind
+
+        config = project_type(project) if isinstance(
+            project, str) else project
+        with patch.object(answering, "side_reply", reply):
+            decision = answering.route_question(
+                "router", config, list(turns), message,
+                **{"judge": "judge", "statement": STATEMENT, **options})
+        return decision, asked["router"], asked["judge"]
+
+    def test_it_stays_if_the_larger_model_agrees(self) -> None:
+        for kind in ("literature", "code", "grounded_brainstorming",
+                     "creative_brainstorming"):
+            for message in ("You are very kind today!", "Did you sleep?"):
+                with self.subTest(kind=kind, message=message):
+                    decision, router, judge = self._decide(
+                        message, "4", project=kind)
+                    self.assertEqual(decision.intent, "small_talk")
+                    self.assertIsNone(decision.fallback)
+                    self.assertEqual((len(router), len(judge)), (1, 1))
+
+    def test_router_chooses_again_for_everything_else(self) -> None:
+        """Ask it once more, without the intent for small talk."""
+        for kind, other in (("literature", "fact_finding"),
+                            ("code", "code_explanation"),
+                            ("grounded_brainstorming", "grounded_ideation"),
+                            ("creative_brainstorming", "open_ideation")):
+            for reply in ("1", "2", "3", "2: the user asks something"):
+                with self.subTest(kind=kind, reply=reply):
+                    decision, router, judge = self._decide(
+                        "How cold is the tower?", reply, other, project=kind)
+                    self.assertEqual(decision.intent, other)
+                    self.assertEqual(
+                        decision.fallback,
+                        f"intent small_talk replaced by {other}: the "
+                        "message is no small talk")
+                    self.assertIn("- small_talk: ", router[0])
+                    self.assertNotIn("- small_talk: ", router[1])
+                    self.assertEqual((len(router), len(judge)), (2, 1))
+
+    def test_choice_stands_if_in_doubt(self) -> None:
+        for reply in ("", "Yes", "12", OSError("offline")):
+            with self.subTest(reply=reply):
+                decision, router, _ = self._decide("How cold is it?", reply)
+                self.assertEqual(decision.intent, "small_talk")
+                self.assertEqual(len(router), 1)
+        decision, router, judge = self._decide(
+            "How cold is it?", "2", judge=None)
+        self.assertEqual(decision.intent, "small_talk")
+        self.assertEqual((len(router), judge), (1, []))
+
+    def test_model_is_asked_once_about_a_message(self) -> None:
+        """The reply also tells whether the message is a statement."""
+        for message, reply, intent in (
+                ("Ring the bells.", "2", "fact_finding"),
+                ("Ring the bells.", "1", "statement"),
+                ("What a day!", "4", "small_talk")):
+            with self.subTest(message=message, reply=reply):
+                decision, _, judge = self._decide(
+                    message, reply, "fact_finding")
+                self.assertEqual(decision.intent, intent)
+                self.assertEqual(len(judge), 1)
+                self.assertIn(f'Message of the user: "{message}"', judge[0])
+
+    def test_clear_words_are_not_judged(self) -> None:
+        for message in ("Thanks!", "How are you today?"):
+            with self.subTest(message=message):
+                decision, router, judge = self._decide(message, "2")
+                self.assertEqual(decision.intent, "small_talk")
+                self.assertEqual((router, judge), ([], []))
+        # The wording names another intent.
+        decision, router, judge = self._decide(
+            "List passages about the bells?", "2")
+        self.assertEqual(decision.intent, "topic_listing")
+        self.assertEqual((len(router), judge), (1, []))
+
+    def test_second_choice_gets_its_second_opinion(self) -> None:
+        """A report in the place of small talk is judged like any other."""
+        decision, _, judge = self._decide(
+            "How many bells are there?", "2", "mention_listing")
+        self.assertEqual(decision.intent, "question_answering")
+        self.assertIn("What is this message?", judge[0])
+        self.assertIn("Which way fits the message?", judge[1])
+        self.assertEqual(len(judge), 2)
+
+    def test_settings_and_not_the_name_tell_what_small_talk_is(self) -> None:
+        config = project_type("literature")
+        small = config.intents["small_talk"]
+        for changes, asked in (
+                ({}, 1), ({"history_policy": "recent"}, 0),
+                ({"retrieval_mode": "search"}, 0)):
+            with self.subTest(changes=changes):
+                changed = replace(config, intents={
+                    **config.intents, "small_talk": replace(small, **changes)})
+                decision, _, judge = self._decide(
+                    "How cold is the tower?", "2", "fact_finding",
+                    project=changed)
+                self.assertEqual(len(judge), asked)
+                self.assertEqual(
+                    decision.intent, "fact_finding" if asked else "small_talk")
+        # Nothing else can answer.
+        for intents in ({"small_talk": small},
+                        {"small_talk": small, "project_inventory":
+                         config.intents["project_inventory"]}):
+            with self.subTest(intents=list(intents)):
+                decision, _, judge = self._decide(
+                    "How cold is the tower?", "2",
+                    project=replace(config, default_intent=list(intents)[-1],
+                                    intents=intents))
+                self.assertEqual((decision.intent, judge), ("small_talk", []))
+
+    def test_another_way_is_judged_too(self) -> None:
+        question = "How cold is the tower?"
+        asked = _turn(question, "The papers do not tell.")
+        asked.parameters.update(intent="question_answering", standalone=True,
+                                related_turn_ids=[])
+        for reply, intent in (("2", "fact_finding"), ("4", "small_talk")):
+            with self.subTest(reply=reply):
+                decision, router, judge = self._decide(
+                    question, reply, "fact_finding", turns=(asked,),
+                    choose=lambda question, options: 1)
+                self.assertTrue(decision.another_way)
+                self.assertEqual(decision.intent, intent)
+                self.assertEqual(len(judge), 1)
+                for prompt in router:
+                    self.assertNotIn("- question_answering: ", prompt)
+
+
 class TestStatements(unittest.TestCase):
     """Tell what only informs KíLín from what asks for something."""
 
@@ -1150,18 +1320,17 @@ class TestStatements(unittest.TestCase):
 
         project = project_type("literature")
         for name, mode, asked in (
-            ("question_answering", "document", 1),
-            ("question_answering", "none", 0),
-            ("fact_finding", "none", 1),
+            ("question_answering", "document", True),
+            ("question_answering", "none", False),
+            ("fact_finding", "none", True),
         ):
             with self.subTest(name=name, mode=mode):
-                judge = _FakeChat(response="1")
-                self.assertEqual(answering._only_tells(judge, replace(
-                    project, default_intent=name, intents={
-                        **project.intents, name: replace(
-                            project.intents[name], retrieval_mode=mode)},
-                ), "We take the night train."), bool(asked))
-                self.assertEqual(len(judge.observations), asked)
+                changed = replace(project, default_intent=name, intents={
+                    **project.intents, name: replace(
+                        project.intents[name], retrieval_mode=mode)})
+                self.assertIs(answering.takes_notes(changed), asked)
+                self.assertIs(answering._may_be_statement(
+                    changed, "We take the night train."), asked)
 
     def test_only_if_the_caller_and_a_model_allow_it(self) -> None:
         for options in ({"statement": None}, {"judge": None}):

@@ -49,6 +49,12 @@ Key Features
     only tells something. Such a message needs no router
     (``kilin.statements``).
 
+- **Small talk**
+
+    If the router takes a message for small talk, ``route_question`` asks the
+    larger model what the message is. If it is something else, the router
+    chooses again.
+
 - **Second opinion**
 
     If the router chose a tool that only lists, counts or quotes,
@@ -137,6 +143,10 @@ Module Structure
 - ``refers_back``
 
     Tell whether a question's wording depends on earlier turns.
+
+- ``takes_notes``
+
+    Tell whether KíLín takes note of statements in a project type.
 
 - ``states_something``
 
@@ -228,6 +238,7 @@ __all__ = [
     "states_something",
     "strip_thinking",
     "summarize_answer",
+    "takes_notes",
     "turn_representation",
 ]
 
@@ -264,7 +275,10 @@ _JUDGE_SYSTEM: Final[str] = (
     "answer the user's message. You only judge what the user wants, and "
     "reply as briefly as you are told."
 )
-# A longer message brings a text to work on; it is not judged.
+# Two of the numbers with which a model says what a message is.
+_STATEMENT: Final[int] = 1
+_SMALL_TALK: Final[int] = 4
+# A longer message brings a text to work on and is no statement.
 _STATEMENT_MAX_CHARACTERS: Final[int] = require_default_int(
     _ANSWERING_DEFAULTS, "STATEMENT_MAX_CHARACTERS", "ANSWERING"
 )
@@ -935,9 +949,9 @@ def route_question(
         returns its index. Used only for a question asked twice in a row.
         Defaults to ``None``: nobody can be asked, so the router decides.
     judge: ChatSession | None, optional
-        Model session for a second opinion on a tool that the router chose,
-        if the tool wants one. Its conversation is restored afterwards.
-        Defaults to ``None``: the router's choice stands.
+        Model session that checks two choices of the router: small talk, and
+        a tool that wants a second opinion. Its conversation is restored
+        afterwards. Defaults to ``None``: the router's choice stands.
     statement: Intent | None, optional
         Intent for a message that only tells something (``kilin.statements``).
         If ``judge`` finds that this is so, the router is not asked. Defaults
@@ -983,12 +997,13 @@ def route_question(
     of them to match, and a tool that works on an earlier answer
     (``follows_up``) is not meant when the question names a file and says
     nothing of earlier answers ("In Figure 1G of smith20.pdf, what does
-    79.7 represent?"). An intent with ``needs_text`` patterns gives way to
-    the default intent, without another model call, when a matching request
-    has no text to work on (``_without_text``). So does an intent whose tool
-    wants a second opinion (``second_opinion``), when ``judge`` finds that an
-    ordinary answer fits better; a choice of the user or of a cue is not
-    judged.
+    79.7 represent?"). Small talk is not meant when ``judge`` finds that
+    the message is something else. An intent with ``needs_text`` patterns
+    gives way to the default intent, without another model call, when a
+    matching request has no text to work on (``_without_text``). So does an
+    intent whose tool wants a second opinion (``second_opinion``), when
+    ``judge`` finds that an ordinary answer fits better; a choice of the
+    user or of a cue is not judged.
 
     """
 
@@ -1039,14 +1054,17 @@ def route_question(
     if repeated == len(turns) and choose is not None:
         chosen = _repeat_choice(
             chat, project, representations, question, turns, choose,
-            unavailable, statement,
+            unavailable, judge, statement,
         )
         if chosen is not None:
             return chosen
     pointing = refers_back(question)
     cued = _cued_intent(project, question, frozenset(unavailable))
+    kind: int | None = None
     if (statement is not None and cued is None and judge is not None
-            and _only_tells(judge, project, question)):
+            and _may_be_statement(project, question)):
+        kind = _kind_of_message(judge, project, question)
+    if kind == _STATEMENT:
         # It is about what was said last, whatever the wording.
         last = next((item["turn_id"] for item in reversed(representations)
                      if not item["skip"]), None)
@@ -1115,6 +1133,9 @@ def route_question(
         selected = cued
     elif cued is None:
         excluded = {**_unmeant_intents(project, question), **unavailable}
+        if selected not in excluded:
+            excluded |= _no_small_talk(
+                judge, project, selected, question, kind)
         if selected in excluded:
             # Retry once without the unavailable or unmeant intents;
             # an invalid retry must not restore an excluded default.
@@ -1287,6 +1308,7 @@ def _repeat_choice(
     turns: list[object],
     choose: Callable[[str, tuple[str, ...]], int | None],
     unavailable: Mapping[str, str],
+    judge: _Chat | None = None,
     statement: Intent | None = None,
 ) -> RouteDecision | None:
     """Ask the user how to answer a question asked twice in a row.
@@ -1311,6 +1333,9 @@ def _repeat_choice(
         Asks the user to pick one option.
     unavailable: Mapping[str, str]
         Intents whose history prerequisites are not met.
+    judge: ChatSession | None, optional
+        Model session that checks small talk as another way. Defaults to
+        ``None``: the router's choice stands.
     statement: Intent | None, optional
         Intent for a message that only tells something, if the same way can
         be a note. Defaults to ``None``.
@@ -1371,6 +1396,12 @@ def _repeat_choice(
     retry = _reroute(
         chat, project, representations, question, number, excluded
     )
+    small_talk = _no_small_talk(judge, project, retry.intent, question)
+    if small_talk:
+        retry = _reroute(
+            chat, project, representations, question, number,
+            {**excluded, **small_talk},
+        )
     # Preserve the new router's history judgment, but apply the same
     # relevance checks used by ordinary routing to its related IDs.
     terms = _content_terms(question)
@@ -1796,8 +1827,56 @@ Which way fits the message? Reply 1 or 2."""
     return _judged(judge, prompt) == 2
 
 
-def _only_tells(judge: _Chat, project: ProjectType, message: str) -> bool:
-    """Ask a model whether a message tells something and asks for nothing.
+def takes_notes(project: ProjectType) -> bool:
+    """Tell whether KíLín takes note of what the user only tells.
+
+    Parameters
+    ----------
+    project: ProjectType
+        Current project type.
+
+    Returns
+    -------
+    bool
+        False if the default intent uses no documents, as in creative
+        brainstorming: its answer takes up what the user tells.
+
+    """
+
+    default = project.intents[project.default_intent]
+    return (default.tool is not None
+            or default.retrieval_mode != RETRIEVAL_MODE_NONE)
+
+
+def _may_be_statement(project: ProjectType, message: str) -> bool:
+    """Tell whether a model should judge if a message only tells something.
+
+    Parameters
+    ----------
+    project: ProjectType
+        Current project type.
+    message: str
+        The new message.
+
+    Returns
+    -------
+    bool
+        False for a message with a question mark, for a long one, for a mere
+        "Yes.", and in a project type without notes.
+
+    """
+
+    return takes_notes(project) and not (
+        _QUESTION_MARK.search(message)
+        or len(message) > _STATEMENT_MAX_CHARACTERS
+        or _WORDS.REPLY.fullmatch(message.strip())
+    )
+
+
+def _kind_of_message(
+    judge: _Chat, project: ProjectType, message: str
+) -> int | None:
+    """Ask a model what a message is.
 
     Parameters
     ----------
@@ -1810,23 +1889,13 @@ def _only_tells(judge: _Chat, project: ProjectType, message: str) -> bool:
 
     Returns
     -------
-    bool
-        True for "We take the night train." False for a request, a text to
-        work on and small talk, and if in doubt. Without asking the model,
-        False for a message with a question mark, for a long one, for a mere
-        "Yes.", and in a project type whose default intent uses no documents,
-        such as creative brainstorming: its answer takes up what the user
-        tells.
+    int | None
+        ``_STATEMENT`` for "We take the night train.", ``_SMALL_TALK`` for a
+        greeting or thanks, and another number for a request or a text to
+        work on. None if in doubt.
 
     """
 
-    default = project.intents[project.default_intent]
-    if (_QUESTION_MARK.search(message)
-            or len(message) > _STATEMENT_MAX_CHARACTERS
-            or _WORDS.REPLY.fullmatch(message.strip())
-            or default.tool is None
-            and default.retrieval_mode == RETRIEVAL_MODE_NONE):
-        return False
     prompt = f"""The user works in this kind of project: {project.description}
 
 Message of the user: "{message}"
@@ -1838,7 +1907,57 @@ What is this message?
 4: a greeting, thanks or small talk
 
 Reply with one number."""
-    return _judged(judge, prompt) == 1
+    return _judged(judge, prompt)
+
+
+def _no_small_talk(
+    judge: _Chat | None, project: ProjectType, selected: str, message: str,
+    kind: int | None = None,
+) -> dict[str, str]:
+    """Rule out small talk if a model finds that a message is none.
+
+    An intent is for small talk if its answer uses neither the chat nor the
+    documents. A question that gets such an intent is answered with "How can
+    I help you?".
+
+    Parameters
+    ----------
+    judge: ChatSession | None
+        Model session that is asked, if there is one; its conversation is
+        restored.
+    project: ProjectType
+        Current project type with its intents.
+    selected: str
+        Intent that the router chose.
+    message: str
+        The new message.
+    kind: int | None, optional
+        What the message is, if the model has already told. Defaults to
+        ``None``.
+
+    Returns
+    -------
+    dict[str, str]
+        The intents for small talk with the reason against them. Empty if the
+        choice stands: for another intent, for small talk, if in doubt, and
+        if nothing else is sure to answer, because the default intent is for
+        small talk itself or has a tool.
+
+    """
+
+    intents = {
+        intent_id: "the message is no small talk"
+        for intent_id, intent in project.intents.items()
+        if intent.tool is None
+        and intent.history_policy == HISTORY_POLICY_NONE
+        and intent.retrieval_mode == RETRIEVAL_MODE_NONE
+    }
+    default = project.default_intent
+    if (judge is None or selected not in intents or default in intents
+            or project.intents[default].tool is not None):
+        return {}
+    kind = kind or _kind_of_message(judge, project, message)
+    return {} if kind in (None, _SMALL_TALK) else intents
 
 
 def _alternative_intent(

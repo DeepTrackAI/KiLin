@@ -73,6 +73,7 @@ from kilin.conversation_memory.remembered import RememberedSnapshot
 from kilin.languages import MESSAGES
 from kilin.regeneration import replaced_turns
 from kilin.remembering import REMEMBERING, ListedEntry, forgotten_turns
+from kilin.statements import STATEMENT
 from kilin.tools._registry import (
     TOOL_ASSISTANT_GUIDE, TOOL_BATCH_REVIEW, TOOL_FIND_FACT,
 )
@@ -134,6 +135,9 @@ class OutlineEntry:
         ``not_found`` if the answer says that the documents do not state it,
         ``unanswered`` if there is no complete answer. A statement of the user
         is always ``answered``, because it leaves nothing open.
+    told: bool
+        Whether KíLín only took note of the message, because it tells
+        something and asks for nothing.
 
     """
 
@@ -142,6 +146,7 @@ class OutlineEntry:
     question: str
     result: str
     status: str = ANSWERED
+    told: bool = False
 
     @property
     def outcome(self) -> str:
@@ -270,6 +275,21 @@ class ConversationOutline:
              if entry.status == status),
             key=lambda entry: entry.number,
         ))
+
+    @property
+    def told(self) -> tuple[OutlineEntry, ...]:
+        """List what the user told without asking for anything.
+
+        Returns
+        -------
+        tuple[OutlineEntry, ...]
+            These messages of all topics in their order.
+
+        """
+
+        return tuple(sorted(
+            (entry for topic in self.topics for entry in topic.entries
+             if entry.told), key=lambda entry: entry.number))
 
     @property
     def questions(self) -> int:
@@ -570,6 +590,7 @@ def outline_conversation(
         entries.setdefault(topic[number], []).append(OutlineEntry(
             number, turn.conversation_turn_uuid, turn.question, result,
             _status(turn, result),
+            told=parameters.get("intent") == STATEMENT.intent_id,
         ))
     # What was said with a question that was asked again belongs to the last
     # one of these turns.

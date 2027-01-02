@@ -166,7 +166,7 @@ class TestConversationMemoryTutorial(unittest.TestCase):
             "**What was said about “laser”**",
             "*These are quotes from this chat. The documents were not "
             "searched.*",
-            "Nobody said it: answered like any other question.",
+            "“neutrinos” did not come up in the chats of this project.",
             "Not about the chat: answered like any other question.",
         ):
             with self.subTest(line=line):

@@ -37,12 +37,15 @@ class ChatAnswers {
     if (turn.parameters?.from_documents) this.answered(turn.question);
     if (!about) return;
     const references = turn.parameters.chat_references || [];
+    const items = [...body.querySelectorAll("li")];
     body.classList.add("chat-answer");
     if (about.kind === "topic") {
       // What KíLín always remembers about the topic stands above the quotes.
-      this.lines(body, references.filter((item) => item.remembered));
+      // Items below it can also belong to an answer that is quoted.
+      const remembered = references.filter((item) => item.remembered);
+      this.lines(body, items.slice(0, remembered.length), remembered);
       this.quotes(body, references.filter((item) => !item.remembered), turn.answer);
-    } else this.lines(body, references);
+    } else this.lines(body, items, references);
     const button = document.createElement("button");
     button.type = "button";
     button.className = "chat-answer-documents";
@@ -89,16 +92,26 @@ class ChatAnswers {
 
   /**
    * Link the place above each quote, add its day, and show the user's words
-   * as they were written, not what Markdown makes of them.
+   * as they were written, not what Markdown makes of them. Link the items of
+   * the list of what the user told later, which is the last one.
    *
    * @param body Rendered answer.
-   * @param references One reference for each quote.
+   * @param references One reference for each quote, then one for each item.
    * @param text Saved answer.
    */
   quotes(body, references, text) {
     const words = text.split("\n\n").filter((part) => part.startsWith(">"));
     const parts = [...body.children];
     const quotes = parts.filter((part) => part.nodeName === "BLOCKQUOTE");
+    const later = references.slice(quotes.length);
+    const list = later.length
+      ? parts.filter((part) => part.nodeName === "UL").pop() : null;
+    later.forEach((reference, index) => {
+      const line = list?.children[index];
+      if (line) this.link(line, [...line.childNodes], reference);
+    });
+    // The title of this list, or the last line of the answer.
+    const end = list ? parts.indexOf(list) - 1 : parts.length - 1;
     quotes.forEach((quote, index) => {
       if (words.length === quotes.length) {
         quote.textContent = words[index].replace(/^> ?/gm, "");
@@ -113,12 +126,15 @@ class ChatAnswers {
         day.textContent = this.page.day(reference.timestamp);
         label.append(day);
       }
-      // KíLín's sentence stands between this quote and the next place, or
-      // the last line of the answer.
+      // KíLín's answer stands between this quote and the next place, or the
+      // end.
       const next = index + 1 < quotes.length
-        ? parts.indexOf(quotes[index + 1]) - 1 : parts.length - 1;
-      parts.slice(place + 1, next).forEach(
-        (part) => part.classList.add("chat-answer-said"));
+        ? parts.indexOf(quotes[index + 1]) - 1 : end;
+      parts.slice(place, next).forEach((part) => {
+        // What stands above a list in an answer is no title of this one.
+        part.classList.remove("chat-answer-heading");
+        if (part !== quote) part.classList.add("chat-answer-said");
+      });
     });
   }
 
@@ -126,17 +142,18 @@ class ChatAnswers {
    * Link the items of a list, with what came out of a question below it.
    *
    * @param body Rendered answer.
+   * @param items Items of its lists.
    * @param references One reference for each item. Something to remember has
    *   no number to go to if its chat is no longer there.
    */
-  lines(body, references) {
+  lines(body, items, references) {
     // The name of a chat, or another heading, above its list.
     [...body.children].forEach((part, index, all) => {
       if (index && all[index + 1]?.nodeName === "UL") {
         part.classList.add("chat-answer-heading");
       }
     });
-    [...body.querySelectorAll("li")].forEach((line, index) => {
+    items.forEach((line, index) => {
       const reference = references[index];
       // The further questions of a topic stand in a list below its first one,
       // outside of its link.
@@ -145,7 +162,8 @@ class ChatAnswers {
       const parts = [...line.childNodes].filter(
         (part) => part.nodeName !== "#text" || part.textContent);
       // The user's own words have no outcome.
-      const place = reference?.remembered ? -1 : parts.findIndex((part) =>
+      const own = reference?.remembered || reference?.told;
+      const place = own ? -1 : parts.findIndex((part) =>
         part.nodeName === "#text" && part.textContent.includes(ANSWER_ARROW));
       if (place >= 0) {
         const [question, ...outcome] = parts[place].textContent.split(ANSWER_ARROW);

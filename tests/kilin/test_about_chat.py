@@ -153,12 +153,72 @@ class TestQuestionsAboutTheChat(unittest.TestCase):
              "laser"),
             ("What did we say about Smith's-type lenses?",
              "Smith-type lenses", "Smith-type lenses"),
+            # A sign belongs to its word.
+            ("Did we discuss the 85% limit?", "85 limit", "85% limit"),
+            ("Did we talk about 30 \u00b0C?", "30 \u00b0C", "30 \u00b0C"),
+            ("Did we talk about -80 \u00b0C?", "80 \u00b0C", "-80 \u00b0C"),
+            ("Did we mention a $5 sensor?", "5 sensor", "$5 sensor"),
+            ("Did we discuss A/B testing?", "B testing", "A/B testing"),
+            ("Did we talk about 30 km/h?", "30 km", "30 km/h"),
+            ("Did we discuss the S/N ratio (new)?", "S N ratio new",
+             "S/N ratio, new"),
+            ("Did we talk about the laser/camera?", "laser camera",
+             "laser/camera"),
+            # Nothing of this names a topic.
+            ("Did we discuss what happens when it gets too warm?", "warm",
+             "warm"),
+            ("Did we talk about the stage as well?", "stage", "stage"),
+            ("Did we talk about the new well?", "new well", "new well"),
         ):
             with self.subTest(message=message):
                 found = about_chat(message)
                 self.assertEqual(
                     (found.kind, found.where, found.topic, found.phrase),
                     (TOPIC, THIS_CHAT, topic, phrase))
+
+    def test_several_topics(self) -> None:
+        """Divide them at "and", "or" and commas that stand between them."""
+        for message, topics in (
+            ("Did we talk about the laser or the camera?",
+             ("laser", "camera")),
+            ("What did we say about the laser, the camera and the stage?",
+             ("laser", "camera", "stage")),
+            ("Did we choose neither the red lamp nor the blue one?",
+             ("red lamp", "blue")),
+            ("Did we speak about the size of the field, or about the cost?",
+             ("size of the field", "cost")),
+            ("Which laser and which lens did we pick for the trial?",
+             ("laser", "lens, trial")),
+            ("When did we discuss the laser, and what did we say about Ben?",
+             ("laser", "Ben")),
+            ('What did we say about "drift" and "noise"?',
+             ("drift", "noise")),
+            ("Did we agree on Smith's or Jones's method?",
+             ("Smith", "Jones's method")),
+            ("Did we discuss a second laser in this chat, or the camera?",
+             ("second laser", "camera")),
+            ("Did we discuss the laser as well as the camera?",
+             ("laser", "camera")),
+            ("Did we talk about the laser & the camera?",
+             ("laser", "camera")),
+            ("Did we discuss the 80% or the 90% limit?",
+             ("80%", "90% limit")),
+            ("Did we discuss pre- and post-treatment?",
+             ("pre-", "post-treatment")),
+            # Each topic is also a part of a word before it.
+            ("Did we talk about a bout or a ring?", ("bout", "ring")),
+            ("Did we discuss a disc or a ring?", ("disc", "ring")),
+            # One topic.
+            ("What did we decide about the size of the field?", ()),
+            ("What did we decide, and why, about the camera?", ()),
+            ("Which laser did we choose, and why?", ()),
+            ("Did we discuss 1,200 cells?", ()),
+            ("Did we discuss the R&D budget?", ()),
+            ("What have we discussed, and what is open?", ()),
+        ):
+            with self.subTest(message=message):
+                found = about_chat(message)
+                self.assertEqual(found.topics, topics)
 
     def test_what_kilin_remembers_about_a_topic(self) -> None:
         for message, phrase in (
@@ -299,6 +359,14 @@ class TestOtherQuestions(unittest.TestCase):
         self.assertEqual(
             topic_words("what we said about filter X and 5 of the b samples"),
             ["filter", "X", "5", "samples"])
+        # Names and numbers stay as they are written.
+        self.assertEqual(
+            topic_words("whether we discussed load_constants, Node.js, e.g. "
+                        "2.5 mm or 1,200 cells"),
+            ["load_constants", "Node.js", "2.5", "mm", "1,200", "cells"])
+        self.assertEqual(
+            about_chat("Did we discuss load_constants or the 2.5 mm screws?"
+                       ).topics, ("load_constants", "2.5 mm screws"))
 
 
 if __name__ == "__main__":

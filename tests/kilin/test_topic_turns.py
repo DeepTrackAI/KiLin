@@ -15,7 +15,7 @@ import unittest
 
 from kilin.about_chat import OTHER_CHATS, PROJECT
 from kilin.topic_turns import (
-    SavedChat, SavedTurn, choose_turns, is_about, passage_about,
+    SavedChat, SavedTurn, choose_turns, is_about, passage_about, says,
 )
 
 
@@ -48,15 +48,78 @@ class TestWordsOfATopic(unittest.TestCase):
             ("The calibrations are done.", "calibration"),
             ("Weigh the mass.", "mass"),
             ("One series is missing.", "series"),
+            ("Take one GPU.", "GPUs"), ("The movie is short.", "movies"),
+            ("It dries slowly.", "dry"), ("Tie it.", "ties"),
+            ("Take the box.", "boxes"), ("Take the dish.", "dishes"),
+            ("An arch of stone", "arches"), ("The echo is loud.", "echoes"),
+            ("A note, please.", "notes"), ("She is a chemist.", "chemistry"),
+            ("The lampshade is new.", "lamp"),
         ):
             with self.subTest(text=text, topic=topic):
                 self.assertTrue(is_about(text, topic))
         for text, topic in (
             ("Read the label.", "lab"), ("Take the map.", "sea ice"),
-            ("Anything", ""),
+            ("Anything", ""), ("It takes time.", "Tim"),
+            ("The same again.", "Sam"), ("It is not here.", "notes"),
+            ("The plan is new.", "planes"), ("A linear scale.", "lines"),
+            ("Two experiments", "experiences"), ("Up to now", "toe"),
         ):
             with self.subTest(text=text, topic=topic):
                 self.assertFalse(is_about(text, topic))
+
+    def test_other_forms_of_a_word(self) -> None:
+        for one, other in (
+            ("We heat the room.", "heating"), ("Mix the powder.", "mixing"),
+            ("Cut the wire.", "cutting"), ("Who calls?", "calling"),
+            ("We measure twice.", "measurements"),
+            ("They observe the bees.", "observation"),
+            ("The balance is calibrated.", "calibration"),
+            ("How thick is it?", "thickness"), ("It is humid.", "humidity"),
+            ("We pay in May.", "payment"), ("Is it dry?", "dryness"),
+            ("Copy the file.", "copied"), ("It has dried.", "drying"),
+            ("The water is pure.", "purity"), ("Wire the lamp.", "wiring"),
+            ("Code it in R.", "coding"), ("Close the door.", "closing"),
+            ("Place the lamp.", "placing"), ("Take a sample.", "sampling"),
+        ):
+            with self.subTest(one=one, other=other):
+                self.assertTrue(is_about(one, other))
+        self.assertTrue(is_about("It was heated.", "heating"))
+        # Other words, although they begin in the same way.
+        for text, topic in (
+            ("Even so.", "evening"), ("Set it to 3.", "settings"),
+            ("It was found.", "foundation"), ("The plan is new.", "plants"),
+            ("Come in.", "comments"), ("It is based on two.", "base"),
+            ("Our project is new.", "projection"),
+            ("The state is new.", "station"), ("There it is.", "thermos"),
+            ("She is an expert.", "experiment"),
+        ):
+            with self.subTest(text=text, topic=topic):
+                self.assertFalse(is_about(text, topic))
+
+    def test_name_of_one_letter(self) -> None:
+        for text, topic, named in (
+            ("The statistics are done in R.", "R", True),
+            ("We write C++.", "C++", True), ("We write C++.", "C#", False),
+            ("We write C#.", "C#", True), ("Is C faster?", "C", True),
+            ("Is C faster?", "C#", False), ("We have 7.", "7", True),
+            ("At 20 \u00b0C", "C", False), ("Take a red one.", "R", False),
+            ("Cs is heavy.", "C", False),
+            ("r is 3.", "R", False),
+        ):
+            with self.subTest(text=text, topic=topic):
+                self.assertIs(is_about(text, topic), named)
+
+    def test_words_as_the_question_has_them(self) -> None:
+        for question, answer, stands in (
+            ("The black and  White\npaint is dry.", "", True),
+            ("Which paint is dry?", "Black and white paints are.", True),
+            ("The white and black paint is dry.", "", False),
+            ("A blackened pan", "and white paint", False),
+            ("Is pitchblack and white paint cheap?", "", False),
+        ):
+            with self.subTest(question=question, answer=answer):
+                self.assertIs(says(SavedTurn(1, "", question, answer),
+                                   "black and white paint"), stands)
 
     def test_enough_words_of_a_longer_topic(self) -> None:
         # One of two words, but two of three or four.
@@ -67,6 +130,10 @@ class TestWordsOfATopic(unittest.TestCase):
             ("The red one.", "big new red laser", False),
             ("A new red one.", "big new red laser", True),
             ("Site 7 is new.", "site 7", True),
+            # A digit alone says nothing, unless it is the whole topic.
+            ("We have 7 of them.", "site 7", False),
+            ("It has 7 mm.", "7 mm", True), ("It has 5 mm.", "7 mm", False),
+            ("It has 532 nm.", "532 nm laser", True),
         ):
             with self.subTest(text=text, topic=topic):
                 self.assertIs(is_about(text, topic), enough)
@@ -96,6 +163,12 @@ class TestTurnsOfOneChat(unittest.TestCase):
         self.assertEqual(self._numbers("lasers"), [1, 2])
         self.assertEqual(self._numbers("frame"), [4])
 
+    def test_words_of_the_saved_sentence(self) -> None:
+        """It can name what the answer only means."""
+        chat = SavedChat("", "", (SavedTurn(
+            1, "a", "Is it new?", "Yes.", "The laser is new."),))
+        self.assertTrue(choose_turns(chat, _others(), "laser"))
+
     def test_statement_that_goes_on_with_a_turn(self) -> None:
         self.assertEqual(self._numbers("samples"), [5, 6])
 
@@ -112,6 +185,17 @@ class TestTurnsOfOneChat(unittest.TestCase):
             laser, ("Is 25 ms enough?", "Yes."), ("And 10 KHZ?", "Yes."),
             ("Is 30 ms enough?", "No.")), [1, 2, 3])
         self.assertEqual(numbers(("Is 25 ms enough?", "Yes."), laser), [2])
+
+    def test_only_values_that_stand_with_the_topic_count(self) -> None:
+        chat = _chat(
+            "Dye", ("When does the dye bleach?", "It takes 3 s. Then it "
+                    "bleaches by 8 %\n- at an exposure of 25 ms"),
+            ("With 25 ms, how long is it?", "100 s."),
+            ("Is 8% too much?", "No."), ("Is 3 s enough?", "Yes."))
+        for topic, numbers in (("bleaching", [1, 3]), ("exposure", [1])):
+            with self.subTest(topic=topic):
+                self.assertEqual([turn.number for _, turn in choose_turns(
+                    chat, _others(), topic)], numbers)
 
     def test_only_a_statement_goes_on_with_what_the_user_named(self) -> None:
         for question, turns, expected in (
@@ -262,6 +346,10 @@ class TestLongMessage(unittest.TestCase):
         found = passage_about("Remarks. " * 100 + "We take the laser.",
                               "laser")
         self.assertTrue(found.endswith("We take the laser."))
+        # Another form of the word.
+        found = passage_about("Remarks. " * 100 + "We heated the room.",
+                              "heating")
+        self.assertTrue(found.endswith("heated the room."))
 
 
 if __name__ == "__main__":

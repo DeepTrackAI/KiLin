@@ -132,13 +132,39 @@ class TestQuestionsAboutTheChat(unittest.TestCase):
 
     def test_nothing_was_said_about_it(self):
         self._ask(_STATEMENT)
-        turn = self._ask("What did we decide about the coffee machine?")
-        self.mocks.route.assert_called_once()
+        calls = self.model.call_count
+        question = "What did we decide about the tea kitchen?"
+        turn = self._ask(question)
+        self.mocks.route.assert_not_called()
+        self.mocks.retrieve.assert_not_called()
+        self.assertEqual(self.model.call_count, calls)
+        self.assertEqual(turn.answer, (
+            "\u201ctea kitchen\u201d did not come up in the chats of this "
+            "project.\n\n*The documents were not searched.*"))
+        values = turn.parameters
+        self.assertEqual(
+            (values["intent"], values["chat_references"],
+             values["related_turn_ids"]), ("about_the_chat", [], []))
+        event = self.session.trace.events["turn.about_chat.recognized"][-1]
+        self.assertEqual((event["answered"], event["references"]), (True, 0))
+        # The user can still ask for the documents.
+        turn = self._ask(question, from_documents=True)
         self.mocks.retrieve.assert_called_once()
-        self.assertNotIn("about_chat", turn.parameters)
         self.assertEqual(turn.answer, "model answer")
-        self.assertFalse(self.session.trace.events[
-            "turn.about_chat.recognized"][-1]["answered"])
+
+    def test_decisions_need_notes(self):
+        """Leave them to the model where KíLín takes no notes."""
+        self._ask("Which camera is used?")
+        question = "What have we decided?"
+        turn = self._ask(question)
+        self.mocks.route.assert_not_called()
+        self.assertEqual(turn.answer, (
+            "I have not noted a decision in this chat yet.\n\n*The documents "
+            "were not searched.*"))
+        self.intent = replace(self.intent, retrieval_mode="none")
+        turn = self._ask(question)
+        self.mocks.route.assert_called_once()
+        self.assertEqual(turn.answer, "model answer")
 
     def test_answer_from_the_documents_instead(self):
         self._ask(_STATEMENT)

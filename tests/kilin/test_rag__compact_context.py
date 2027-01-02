@@ -492,14 +492,13 @@ class TestDirectCompactContext(unittest.TestCase):
     def test_question_about_the_chat_without_conversation_memory(self):
         """Nothing else can tell the model what was said earlier.
 
-        It answers what the saved turns do not: a wanted length, and a topic
-        that nobody mentioned.
+        It answers what quotes cannot: a wanted length or form.
 
         """
 
         for question in ("What did we decide about the configuration? "
                          "Answer in one sentence.",
-                         "Have we ever discussed foldons?"):
+                         "Have we ever discussed foldons in detail?"):
             with self.subTest(question=question):
                 result = self._run(question=question)
                 context = result.event["compact_context"]
@@ -518,7 +517,7 @@ class TestDirectCompactContext(unittest.TestCase):
             ({"policy": "recent"}, "no_eligible_turns"),
             ({"question": "Make it shorter."}, "output_only"),
             (
-                {"question": "Have we ever discussed foldons?",
+                {"question": "Have we ever discussed foldons in detail?",
                  "memory": True},
                 "historical_lookup",
             ),

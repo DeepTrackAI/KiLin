@@ -56,6 +56,8 @@ that was saved with the answer for the router.
   direct answers, `find_fact` and `batch_review`, if the message asks something.
 - **`unanswered`:** the answer was not completed. What the user only states ("We use
   the 532 nm laser.") is never open: it stands there without a result.
+- **`told`** marks a message that KíLín only took
+  [note](answering_pipeline.md#what-the-user-only-tells) of.
 
 The numbers are positions in the saved conversation, so a branch has the same
 numbers and identities for the turns that it shares. An example with two topics:
@@ -127,25 +129,48 @@ documents say. `ask()` answers them with the saved turns, before the routing:
   recognizes by a shortcut or cue.
 - **A topic:** the turns in which it came up are quoted, at most six, oldest first. The
   user's words come first and in full (from 600 characters on, their beginning and the
-  part about the topic), then the sentence that KíLín saved with its answer.
-  `choose_turns()` in `kilin/topic_turns.py` finds them by the words of the topic, by
-  the relations that the routing saved, and by values that the user went on with.
-- **"What have we discussed?"** lists the topics of the outline, **"What is still
-  open?"** the questions without an answer, and **"Summarize this conversation."** the
-  whole outline. An answer has at most 60 lines, the latest ones.
-- **"What have we decided?"** and **"What did I ask you to remember?"** list
-  [what KíLín always remembers](#what-is-remembered) there, in the user's words.
-  **"What do you remember about the laser?"** gives the entries about the laser, then the
-  quotes. A summary begins with the entries. If nothing is remembered yet, the answer to
-  "What did I ask you to remember?" says so and how to do it.
+  part about the topic), then KíLín's answer without its citations. Of an answer with
+  more than 600 characters, or with a table, a title, code or a quote, only the sentence
+  that was saved with it is shown, and below a statement of the user only what a file
+  says about it. `choose_turns()` in `kilin/topic_turns.py` finds the turns by the words
+  of the topic, also in another form ("heating" and "heat"), by the relations that the
+  routing saved, and by values that stand with the topic in an answer and that the user
+  went on with. The words of an incomplete answer and the numbers of citations do not
+  count.
+- **What the user told later** follows as a list if something that the user
+  [only told](answering_pipeline.md#what-the-user-only-tells) is quoted: "No, we take the
+  big one after all." changes it without naming the topic. These are all later statements
+  of the same chat, at most the last six.
+- **Several topics** in one question, divided by "and", "or", "as well as" or commas
+  ("the laser or the camera"), are looked for one by one, and the quotes stand in one
+  list. Words that stand in the chat as the question has them ("black and white paint")
+  are one topic.
+- **A topic that nobody has mentioned** is named: "“camera” did not come up in the chats
+  of this project." Nothing else is done about it: no model answers, and the documents
+  are not searched. If it stands only in what is not quoted, such as disliked turns and
+  incomplete answers, the answer says this.
+- **"What have we discussed?"** lists the topics of the outline by their questions, and
+  below them what the user
+  [only told](answering_pipeline.md#what-the-user-only-tells). **"What is still open?"**
+  lists the questions without an answer, and **"Summarize this conversation."** the whole
+  outline. Each list has at most 60 lines, the latest ones.
+- **"What did I ask you to remember?"** lists
+  [what KíLín always remembers](#what-is-remembered) there, in the user's words, or says
+  that there is nothing yet and how to do it. **"What do you remember about the laser?"**
+  gives the entries about the laser, then the quotes. A summary begins with the entries.
+- **"What have we decided?"** lists these entries, unless they are only wishes about the
+  answers, and then everything that the user
+  [only told](answering_pipeline.md#what-the-user-only-tells), oldest first, in a project
+  by chat. KíLín does not judge which of these messages are decisions. Without any, the
+  answer says that no decision is noted.
 - **Which chats:** "we" means the chat in which the question is asked. Other chats are
   used if the question names them or the project, if this chat does not mention the
   topic, or if it has no questions yet. The answer says which ones it shows. Chats that
   are kept out of the overview are only used in themselves.
-- **Answered like any other question** are those about a topic that nobody mentioned,
-  and those that want a length or form ("in two sentences"). So is "What have we decided?"
-  if KíLín remembers nothing there but wishes about its answers: a decision that was only
-  mentioned stands in the chat, and the model reads it there.
+- **Answered like any other question** are those that want a length or form ("in two
+  sentences"). So is "What have we decided?" in a project type without notes, such as
+  creative brainstorming, if nothing is remembered there: what was decided stands in the
+  chat, and the model reads it there.
 
 `ask(question, from_documents=True)` answers such a question from the documents
 instead, as a turn of its own. The quotes do not count as an earlier answer to it.
@@ -157,7 +182,7 @@ The turn is saved with the intent `about_the_chat`, which no project type has, a
 - `chat_references`: for each quote or list item, in order, the `conversation_id`,
   `turn_uuid` and `number` of its turn, and for a quote its `timestamp`. The text itself
   has no dates. What KíLín always remembers has `remembered`, and no chat and position if
-  its chat is deleted or kept out.
+  its chat is deleted or kept out. What else the user told has `told` in a list.
 
 Such a turn is neither listed in outlines nor quoted again nor kept in the conversation
 memory, and regenerating it would give the same answer. The next question sees it like

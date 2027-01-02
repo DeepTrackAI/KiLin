@@ -241,6 +241,7 @@ from kilin.answering import (
     side_reply,
     strip_thinking,
     summarize_answer,
+    takes_notes,
     turn_representation,
 )
 from kilin.chat import (
@@ -9278,8 +9279,8 @@ class RAGSession:
         -------
         ChatAnswer | None
             The answer. None for any other question, if an intent of the
-            project type has a shortcut or a cue for it, and if the saved
-            turns do not tell anything about it.
+            project type has a shortcut or a cue for it, and if it is left to
+            the model, such as one that wants a certain length.
 
         """
 
@@ -9289,6 +9290,7 @@ class RAGSession:
         told = answer_from_chats(
             asked, self.project.root, self.turns,
             conversation_id=self.conversation_id or "",
+            notes=takes_notes(config),
         )
         trace = self.trace
         trace.emit(

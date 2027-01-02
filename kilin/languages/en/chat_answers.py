@@ -29,12 +29,14 @@ __all__ = [
     "ALL_ANSWERED", "ALWAYS_REMEMBERED", "AND_MORE", "ASKED_TO_REMEMBER",
     "CHATS", "CHATS_NOT_LISTED", "CONTINUES", "FROM_OUTLINES",
     "FROM_THIS_OUTLINE", "LIST_BEGINS", "MORE_CHATS", "MORE_NOT_LISTED",
-    "MORE_QUESTIONS", "NOTED", "NOTHING_YET", "NOT_COMPLETE",
-    "NOT_REMEMBERED", "NOT_SEARCHED", "OUTCOMES", "PLACES", "QUESTION",
+    "MORE_QUESTIONS", "NEITHER_SEARCHED", "NEVER_CAME_UP", "NOTED",
+    "NOTHING_YET", "NOT_COMPLETE", "NOT_QUOTED", "NOT_REMEMBERED",
+    "NOT_SEARCHED", "NO_DECISION", "OUTCOMES", "PLACES", "QUESTION",
     "QUESTIONS", "QUOTED_FROM", "QUOTED_INSTEAD", "REMEMBERED_ABOUT",
     "REMEMBERED_FOR_CHAT", "REMEMBERED_FOR_PROJECT", "SAID_ABOUT",
-    "THIS_CHAT", "TITLES", "TOO_MANY", "TOPICS", "UNCLEAR", "WHOLE_PROJECT",
-    "WITHOUT_CHATS",
+    "SEVERAL_TOPICS", "THIS_CHAT", "TITLES", "TOLD_LATER", "TOO_MANY",
+    "TOPIC", "TOPICS", "UNCLEAR", "WHOLE_PROJECT", "WITHOUT_CHATS",
+    "YOUR_WORDS",
 ]
 
 # Which turns an answer is about: this chat, others, or the whole project.
@@ -43,13 +45,14 @@ PLACES: Final[dict[str, str]] = {
     "other_chats": "the other chats",
     "project": "this project",
 }
-# The title of an answer, by the kind of the question.
+# The title of an answer, by the kind of the question. The last one is for a
+# list of what the user told without asking for anything.
 TITLES: Final[dict[str, str]] = {
     "covered": "Topics in {place}",
     "open": "Not answered in {place}",
     "summary": "Outline of {place}",
-    "decided": "Always remembered in {place}",
     "remembered": "Always remembered in {place}",
+    "told": "What you told me in {place}",
 }
 # Two parts of an outline.
 ALWAYS_REMEMBERED: Final[str] = "Always remembered"
@@ -80,17 +83,37 @@ ALL_ANSWERED: Final[str] = "Every question in {place} was answered."
 # Behind the name of a branch, and as a sentence of its own.
 CONTINUES: Final[str] = "continues *{chat}* after question {number}"
 
-# "What did we say about the laser?": the titles, and where a quote is from.
-REMEMBERED_ABOUT: Final[str] = (
-    "Always remembered about \u201c{topic}\u201d")
-SAID_ABOUT: Final[str] = "What was said about \u201c{topic}\u201d"
+# "What did we say about the laser or the camera?": one topic, several topics,
+# the titles, and where a quote is from.
+TOPIC: Final[str] = "\u201c{topic}\u201d"
+SEVERAL_TOPICS: Final[str] = "{topics} and {last}"
+REMEMBERED_ABOUT: Final[str] = "Always remembered about {topics}"
+SAID_ABOUT: Final[str] = "What was said about {topics}"
+# A topic that nobody has mentioned, by the chats that the question means. The
+# other sentence is for one that stands only in turns that are not quoted.
+NEVER_CAME_UP: Final[dict[str, str]] = {
+    "project": "{topics} did not come up in the chats of this project.",
+    "other_chats": "{topics} did not come up in the other chats of this "
+    "project.",
+}
+NOT_QUOTED: Final[str] = (
+    "{topics} only came up in messages that are not quoted here, such as "
+    "those that you disliked.")
 QUESTION: Final[str] = "question {number}"
 THIS_CHAT: Final[str] = "This chat"
 NOT_COMPLETE: Final[str] = "No complete answer."
+# The title of a list below the quotes. It can change what was quoted.
+TOLD_LATER: Final[str] = "What you told me after that"
 
 # The last lines of an answer: what it comes from.
 NOT_SEARCHED: Final[str] = "The documents were not searched."
+NEITHER_SEARCHED: Final[str] = (
+    "Neither the documents nor {chats} that you keep out of the overview were "
+    "searched.")
 ASKED_TO_REMEMBER: Final[str] = "This is what you asked KíLín to remember."
+YOUR_WORDS: Final[str] = (
+    "These are your words, not remembered as decisions. If two of them "
+    "disagree, the later one counts.")
 QUOTED_FROM: Final[dict[str, str]] = {
     "chat": "These are quotes from this chat.",
     "project": "These are quotes from the chats of this project.",
@@ -110,6 +133,8 @@ FROM_OUTLINES: Final[dict[str, str]] = {
 }
 WITHOUT_CHATS: Final[str] = ", without {chats} that you keep out of it"
 
+# "What have we decided?" without anything.
+NO_DECISION: Final[str] = "I have not noted a decision in {place} yet."
 # "What did I ask you to remember?" without anything.
 NOTHING_YET: Final[str] = (
     "You have not asked me to remember anything in {place} yet.\n\n"

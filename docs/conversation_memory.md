@@ -419,9 +419,8 @@ resolve to different navigational origins, without changing model context.
 
 An explicit historical request such as *"Did we discuss optical tweezers?"* is
 answered with [quotes of the saved turns](about_the_chat.md#questions-about-the-chat),
-with or without this memory. Only if they do not answer it, because nobody mentioned
-the topic or the question wants a certain length or form, it
-uses a separate conservative path here. `recall_topic()` recognizes narrowly
+with or without this memory. Only if it wants a certain length or form, which quotes
+do not have, it uses a separate conservative path here. `recall_topic()` recognizes narrowly
 phrased first-person history questions; the system checks distinctive topic
 words against **eligible saved conversation messages in the synchronized
 memory index**. Matching is lexical and does not embed the query. The
