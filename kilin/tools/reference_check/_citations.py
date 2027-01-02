@@ -263,7 +263,7 @@ _FAMILY_NAME: Final[re.Pattern[str]] = re.compile(
     r"[^\W\d_][\w’'-]*[^\W\d_A-ZÀ-ÖØ-Þ]")
 # Initials alone are no name.
 _INITIALS: Final[re.Pattern[str]] = re.compile(r"(?:[A-ZÀ-ÖØ-Þ]-?){1,2}")
-# The volume behind the year of a journal: "Nature (2015) 12:5".
+# The volume behind the year of a journal: "Wind & Weather (2015) 12:5".
 _VOLUME: Final[re.Pattern[str]] = re.compile(r"\s*\d+\s*[:,(]\s*\d")
 # Fewest letters and digits of context that must agree between the PDF
 # and the text; a superscript at the start of a PDF line has none.
@@ -654,7 +654,7 @@ def find_citations(
     if entries:
         scan = _author_year(sentences, entries)
         if len(scan.citations) > max(brackets, parentheses):
-            return _author_year([*sentences, *others], entries)
+            return _author_year(sentences, entries, others)
     superscript_found = (
         _superscripts(sentences, superscripts, rules) if superscripts else []
     )
@@ -762,7 +762,8 @@ def find_citations(
 
 
 def _author_year(
-    sentences: Sequence[Sentence], entries: Sequence[tuple[int, str]]
+    sentences: Sequence[Sentence], entries: Sequence[tuple[int, str]],
+    others: Sequence[Sentence] = (),
 ) -> CitationScan:
     """Find the author-year citations of a paper with an unnumbered list.
 
@@ -772,6 +773,10 @@ def _author_year(
         The paper's body, in sentences.
     entries: Sequence[tuple[int, str]]
         The reference list's numbers and texts.
+    others: Sequence[Sentence], optional
+        The text behind the list. It can have another list, such as the other
+        papers of a series, so only what fits a reference counts. Defaults
+        to none.
 
     Returns
     -------
@@ -792,8 +797,10 @@ def _author_year(
     unresolved: dict[str, None] = {}
     unsure: dict[str, None] = {}
     organizations = organizations_in(text for _, text in entries)
-    for sentence in sentences:
+    for index, sentence in enumerate((*sentences, *others)):
         for marker in find_markers(sentence.text, organizations):
+            known_only = index >= len(sentences) or _VOLUME.match(
+                sentence.text, marker.end)
             numbers: list[int] = []
             alone: list[CitedWork] = []
             for work in marker.works:
@@ -805,6 +812,8 @@ def _author_year(
                     numbers.append(found[0])
                 elif found:
                     ambiguous.setdefault(work.cited_as, found)
+                elif known_only:
+                    continue
                 elif work.authors != 1:
                     unresolved[work.cited_as] = None
                 else:
@@ -816,7 +825,7 @@ def _author_year(
                     tuple(dict.fromkeys(numbers)), marker.text, sentence,
                     marker.start, marker.end,
                 ))
-            elif not _VOLUME.match(sentence.text, marker.end):
+            else:
                 for work in alone:
                     name = work.cited_as.rpartition(",")[0]
                     if _INITIALS.fullmatch(name) or _have(

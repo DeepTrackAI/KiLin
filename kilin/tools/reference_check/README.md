@@ -143,8 +143,9 @@ claims are provisional until the file has been checked.
 ## Finding the citations
 
 The text before the list is searched for these forms, and tells which of them
-the paper uses. The text behind the last list is searched for the same form
-(`_citations.py`):
+the paper uses. The text behind the last list is searched for the same form. By
+author and year, only what fits an entry counts there, because it can also have
+another list, such as the other papers of a series (`_citations.py`):
 
 - **Numbers in brackets** (`[3]`, `[2, 5–7]`, `[3, Theorem 1.2]`) or
   parentheses (`(6,7)`), if the paper uses parentheses more often. The number

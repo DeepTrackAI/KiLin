@@ -217,6 +217,23 @@ class TestBrackets(unittest.TestCase):
 
 class TestTextBehindTheList(unittest.TestCase):
 
+    def test_only_what_fits_a_reference_counts_behind_the_list(self) -> None:
+        """There can be another list, such as the other papers of a series."""
+
+        entries = ((1, "Abel, R., 2019. Kites."),
+                   (2, "Brook, M., 2020. Silk."),
+                   (3, "Cole, S., 2021. Sand."), (4, "Cole, S., 2021. Wind."))
+        text, other = "Kites fly (Abel, 2019; Dunn, 2018).", (
+            "Silk (Brook, 2020) and sand (Cole, 2021) in tests (Ek, 2017).\n"
+            "Ek and Falk (2016) Strings. Gran et al. (2015) Tails.\n")
+        scan = find_citations((chunk("a", text),), 4, None, RULES, entries,
+                              (chunk("b", other),))
+        self.assertEqual([c.numbers for c in scan.citations], [(1,), (2,)])
+        self.assertEqual(scan.unresolved, ("Dunn, 2018",))
+        self.assertEqual(scan.unsure, ())
+        self.assertEqual(scan.ambiguous, (("Cole, 2021", (3, 4)),))
+        self.assertEqual(scan.uncited, ())
+
     def test_citations_behind_the_list_in_the_same_style(self) -> None:
         entries = ((1, "Abel, R., 2019. Kites."),
                    (2, "Brook, M., 2020. Silk."),
@@ -350,6 +367,7 @@ class TestAuthorYear(unittest.TestCase):
              ("Net, 2018", "Two, 2020"), ("Ann Ek-Wu, 2020",)),
             ("See Nets (2017) 12:5, Nets (2016) 12, 5 or Nets (2015) 12(3).",
              (), ()),
+            ("See the Journal of Nets & Graphs (2017) 12, 5–9.", (), ()),
         ):
             with self.subTest(text=text):
                 passages = (chunk(
