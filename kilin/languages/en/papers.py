@@ -27,9 +27,9 @@ import re
 from typing import Final
 
 __all__ = [
-    "ADVERB_END", "AFTER_REFERENCES", "BEFORE_A_TABLE_NUMBER", "CAPTION",
-    "CAPTION_AFTER_REFERENCES", "CARD_QUERIES", "CITED_THINGS",
-    "CRITICAL_WORDS", "FIGURE_CAPTION", "NAMED_HEADING",
+    "ACCESSED", "ADVERB_END", "AFTER_REFERENCES", "BEFORE_A_TABLE_NUMBER",
+    "CAPTION", "CAPTION_AFTER_REFERENCES", "CARD_QUERIES", "CITED_THINGS",
+    "CRITICAL_WORDS", "EDITORS", "FIGURE_CAPTION", "JUNIOR", "NAMED_HEADING",
     "NOT_NAMES", "OF", "ORGANIZATION_LINKS", "ORGANIZATION_SMALL_WORDS",
     "ORGANIZATION_WORDS", "PAGE_NUMBER", "PLACEHOLDER_TITLE",
     "PLACES_IN_A_WORK", "REFERENCES_HEADING", "SPACED_WORDS", "TABLE_CAPTION",
@@ -133,7 +133,18 @@ CAPTION_AFTER_REFERENCES: Final[re.Pattern[str]] = re.compile(
 )
 
 # Instead of a year: "in press".
-UNDATED: Final[str] = r"n\.\s?d\.|in\s+press|forthcoming"
+UNDATED: Final[str] = (
+    r"n\.\s?d\.|in\s+press|forthcoming|submitted|in\s+preparation"
+)
+# Before the day on which a page on the web was read, which is not its date,
+# and before the day on which an article was first on the web.
+ACCESSED: Final[str] = (
+    r"accessed|retrieved|cited|viewed|last\s+access|epub"
+)
+# Behind the names of those who made a book: "Smith, J. (Ed.)".
+EDITORS: Final[str] = r"eds?|editors?"
+# Behind the name of a son: "King, M. L., Jr.".
+JUNIOR: Final[str] = r"Jr|Sr"
 # Where in a cited work: "p. 12", "Fig. 3".
 PLACES_IN_A_WORK: Final[str] = r"pp?\.|chap\.|ch\.|sec\.|§|fig\.|figs\.|table"
 # In and in front of the name of an organization: "The National Institutes of

@@ -8,7 +8,10 @@ unnumbered, alphabetical reference list. This module, shared by
 
 1. ``find_markers`` finds parenthetical and narrative markers in a text,
    each with the works it cites (authors as cited, year, suffix).
-2. ``entry_keys`` reads each entry's first and second author, number of
+2. ``read_head`` reads the authors with which a reference begins, in every
+   form that lists have ("Smith, J. A.", "Smith JA", "Smith, John A.",
+   "John A. Smith", an organization), and the date behind them.
+   ``entry_keys`` reads each entry's first and second author, number of
    authors and year, and gives entries of the same first author and year
    the suffixes "a", "b", ... in list order when none is printed.
 3. ``resolve`` returns the entries a cited work can be: one when it is
@@ -35,8 +38,10 @@ Key Features
 
 - **Entry keys**
 
-    First and second surname, author count and year from the common
-    entry styles (APA, Harvard, Nature, Vancouver, Chicago).
+    First and second surname, author count and year from the usual entry
+    styles (APA, Harvard, Chicago, MLA, Nature, Vancouver, natbib, ...).
+    Where the year stands at the end, the day on which a page was read does
+    not count.
 
 Module Structure
 ----------------
@@ -44,6 +49,11 @@ Module Structure
 - ``CitedWork`` and ``AuthorYearMarker``
 
     One work a marker cites, and one marker with its works.
+
+- ``EntryHead``, ``read_head`` and ``usual_form``
+
+    The authors at the beginning of an entry, the date behind them, and the
+    form that most entries of a list have.
 
 - ``EntryKey``, ``entry_key`` and ``entry_keys``
 
@@ -73,8 +83,8 @@ Examples
 
 from __future__ import annotations
 
-from collections import defaultdict
-from collections.abc import Sequence
+from collections import Counter, defaultdict
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, replace
 import re
 from typing import Final
@@ -85,12 +95,15 @@ from kilin.languages import DOCUMENTS
 __all__ = [
     "AuthorYearMarker",
     "CitedWork",
+    "EntryHead",
     "EntryKey",
     "entry_key",
     "entry_keys",
     "find_markers",
     "normalized_name",
+    "read_head",
     "resolve",
+    "usual_form",
 ]
 
 _WORDS: Final = DOCUMENTS.papers
@@ -100,14 +113,18 @@ _COMMON: Final = DOCUMENTS.common_words
 # that is not a lowercase ASCII or Latin-1 letter.
 _UPPER: Final[str] = r"[^\W\d_a-zß-ÿ]"
 _WORD: Final[str] = rf"{_UPPER}(?:[\w'’]|[¨´`ˆ˜¸]\s?(?=\w)|-\s*(?=\w))*"
+_PARTICLES: Final[str] = (
+    r"(?i:van|von|der|den|de|del|della|des|di|da|dos|du|la|le|ten|ter|"
+    r"al|el|bin|ibn|mac|st\.?)"
+)
 _PARTICLE: Final[str] = (
-    r"(?:(?i:van|von|der|den|de|del|della|des|di|da|dos|du|la|le|ten|ter|"
-    r"al|el|bin|ibn|mac|st\.?)\s+)"
+    rf"(?:{_PARTICLES}\s+|['’]t\s+|(?:dell|dall|[dl])['’])"
 )
 # One surname, possibly with particles; in parentheses also of two words
-# ("García López"), which in running text would take the word before.
+# ("García López", "Ponce de León"), which in running text would take the
+# word before.
 _NAME_ONE: Final[str] = rf"{_PARTICLE}*{_WORD}"
-_NAME_TWO: Final[str] = rf"{_PARTICLE}*{_WORD}(?:\s+{_WORD})?"
+_NAME_TWO: Final[str] = rf"{_NAME_ONE}(?:\s+{_NAME_ONE})?"
 _ET_AL: Final[str] = r"\s+et\s+al\.?"
 
 
@@ -179,36 +196,109 @@ _YEAR_ITEM: Final[re.Pattern[str]] = re.compile(
     r"(?P<suffix>[a-z])?$"
 )
 
-# Entries: the year (preferably in parentheses), and the author styles.
-_ENTRY_YEAR: Final[tuple[re.Pattern[str], ...]] = (
-    re.compile(r"\((?P<year>1[89]\d{2}|20\d{2})(?P<suffix>[a-z]?)[),;]"),
-    re.compile(
-        r"(?:^|[\s.,;])(?P<year>1[89]\d{2}|20\d{2})(?P<suffix>[a-z]?)"
-        r"(?=[.;:,)]|\s|$)"
-    ),
-    re.compile(rf"\((?P<year>{_WORDS.UNDATED})\)", re.I),
+# Entries: the authors, in the forms in which lists print them.
+_AND: Final[str] = rf"(?:&|(?i:{_COMMON.AND})\b)"
+# "J. A.", "J.-P.", "J-P.", "Yu. A."
+_INITIAL: Final[str] = rf"{_UPPER}[a-z]?(?:-{_UPPER})?\."
+_POINTED: Final[str] = rf"{_INITIAL}(?:\s*-?\s*{_INITIAL})*"
+# "JA", "J A", "J-P"
+_PLAIN: Final[str] = rf"{_UPPER}{{1,4}}(?:[ -]{_UPPER}{{1,2}}){{0,3}}"
+# One surname, as _NAME_ONE and _NAME_TWO; "JA" is none.
+_NO_INITIALS: Final[str] = r"(?![A-ZÀ-ÖØ-Þ]{1,3}(?![\w'’]))"
+_FAMILY: Final[str] = rf"{_NAME_ONE}(?:\s+{_NO_INITIALS}{_NAME_ONE})?"
+_JUNIOR: Final[str] = (
+    rf"(?:,?\s+(?:(?i:{_WORDS.JUNIOR})\b\.?|(?:II|III|IV)\b))"
 )
-_INITIALS: Final[str] = r"(?:[A-Z][a-z]?\.(?:\s*-?\s*[A-Z][a-z]?\.)*)"
-# "Smith, J. A., Lee, B., & Wu, C." (APA, Harvard, Nature).
+# What comes behind a name. Any other word behind it is one of a title, and a
+# full name right before a year can be a journal: "Sci Rep 2015".
+_NAME_STOP: Final[str] = (
+    rf"(?=\s*(?:[,;.:()\[“\"‘]|{_AND}|et\s+al\b|$))"
+)
+_INITIALS_STOP: Final[str] = rf"(?:{_NAME_STOP}|(?=\s+{_YEAR}))"
+# "Smith, J. A." (APA, Nature), also "Smith, JA".
 _COMMA_AUTHOR: Final[re.Pattern[str]] = re.compile(
-    rf"\s*(?:,\s*)?(?:(?:{_COMMON.AND}|&)\s+)?(?P<name>{_NAME_TWO}),"
-    rf"\s+{_INITIALS}"
+    rf"(?P<name>{_FAMILY}){_JUNIOR}?,\s*"
+    rf"(?:{_POINTED}|{_PLAIN}{_INITIALS_STOP}){_JUNIOR}?"
 )
-# "Smith JA, Lee B, Wu C." (Vancouver).
+# "Smith JA" (Vancouver), also "Smith J. A.". A PDF can lose the space behind
+# an accent: "RenéR".
 _SPACE_AUTHOR: Final[re.Pattern[str]] = re.compile(
-    rf"\s*(?:,\s*)?(?:(?:{_COMMON.AND}|&)\s+)?(?P<name>{_NAME_TWO})\s+"
-    r"[A-Z]{1,3}(?:-[A-Z]{1,2})?(?=[,.\s])"
+    rf"(?P<name>{_FAMILY}){_JUNIOR}?(?:\s+|(?<=[ß-ÿ]))"
+    rf"(?:{_POINTED}|{_PLAIN}){_JUNIOR}?{_INITIALS_STOP}"
 )
-# An organisation before the year: "The pandas development team. 2020.".
-_NAME_BEFORE_YEAR: Final[re.Pattern[str]] = re.compile(
-    r"(?P<name>[^.,()]{2,80}?)\.?\s+\(?(?:1[89]\d{2}|20\d{2})[a-z]?[).]"
+# "Smith, John A." (Chicago), also "Kolk, Jan van der".
+_GIVEN_AUTHOR: Final[re.Pattern[str]] = re.compile(
+    rf"(?P<name>{_FAMILY}){_JUNIOR}?,\s+(?!{_INITIAL}){_WORD}"
+    rf"(?:\s+(?:{_POINTED}|{_WORD})){{0,2}}(?:\s+{_PARTICLES}){{0,2}}"
+    rf"{_JUNIOR}?{_NAME_STOP}"
 )
-_ENTRY_ET_AL: Final[re.Pattern[str]] = re.compile(r"\bet\s+al\b", re.I)
-# Dates immediately following a parsed author list precede dates quoted
-# inside a title, regardless of the latter's parentheses.
-_ENTRY_DATE_AFTER_AUTHORS: Final[re.Pattern[str]] = re.compile(
-    r"\s*[.,]?\s*\(?(?P<year>1[89]\d{2}|20\d{2})"
-    r"(?P<suffix>[a-z]?)\)?(?=[.;,\s]|$)"
+# "J. A. Smith", "John A. Smith" (natbib); not "Smith JA".
+_SPOKEN_AUTHOR: Final[re.Pattern[str]] = re.compile(
+    rf"(?:{_POINTED}\s*|{_WORD}\s+){{1,4}}?"
+    rf"(?:(?<=\.)|(?<=\.\s)|{_NO_INITIALS})(?P<name>{_NAME_ONE})"
+    rf"{_JUNIOR}?{_NAME_STOP}"
+)
+# The form of the first author, and those that the others can have: "Smith,
+# J. A., and B. Lee", "Smith, John A., and Bo Lee".
+_FORMS: Final[
+    dict[str, tuple[re.Pattern[str], tuple[re.Pattern[str], ...]]]
+] = {
+    "comma": (
+        _COMMA_AUTHOR, (_COMMA_AUTHOR, _SPOKEN_AUTHOR, _GIVEN_AUTHOR)),
+    "space": (_SPACE_AUTHOR, (_SPACE_AUTHOR, _SPOKEN_AUTHOR)),
+    "given": (
+        _GIVEN_AUTHOR, (_SPOKEN_AUTHOR, _GIVEN_AUTHOR, _COMMA_AUTHOR)),
+    "spoken": (_SPOKEN_AUTHOR, (_SPOKEN_AUTHOR, _SPACE_AUTHOR)),
+}
+# Between two authors, also where some are left out: "Lee, B., . . . Wu, C.".
+_BETWEEN: Final[re.Pattern[str]] = re.compile(
+    r"\.?\s*(?:[,;]\s*(?:(?:…|\.\s?\.\s?\.)\s*,?\s*)?"
+    rf"(?:{_AND}\s*)?|{_AND}\s*)"
+)
+# An author in none of the forms, between others: "deBrook, A.,".
+_ODD_AUTHOR: Final[re.Pattern[str]] = re.compile(
+    r"(?P<name>[^\W\d_][^\s,;.()\d]*(?:\s+[^\s,;.()\d]+){0,2})\s?,\s*"
+    r"(?:\w\.(?:\s?\w\.)*,\s*)?"
+)
+_OTHERS: Final[re.Pattern[str]] = re.compile(rf"[,;]?{_ET_AL}")
+# More authors in a form that is not read, up to the date if there is one:
+# "Smith, J., and the Ice Study Group (2020)".
+_UNREAD: Final[re.Pattern[str]] = re.compile(
+    r"\s*[,;&]\s*[^\W\d_](?:[^()\d.]{2,120}?"
+    rf"(?P<date>\({_YEAR}[^()]{{0,20}}\)|(?<=,\s){_YEAR}(?=[.,:])))?"
+)
+_JUNIOR_END: Final[re.Pattern[str]] = re.compile(rf"{_JUNIOR}$")
+# A name that stands right before the date: "The pandas development team.
+# 2020.", "Ministry of Food, Farms and Forests (2020)", "van den Heuvel. 2020."
+_GROUP_WORD: Final[str] = rf"(?:(?:{_UPPER}\.)+|[^\W\d][\w'’-]*|&)"
+_BEFORE_DATE: Final[re.Pattern[str]] = re.compile(
+    rf"{_PARTICLE}*(?={_UPPER}){_GROUP_WORD}(?:,?\s+{_GROUP_WORD}){{0,9}}"
+    rf"(?=[.,:]?\s+(?:\({_YEAR}|{_YEAR}(?:[.,:]|\s+{_UPPER})))"
+)
+_SMALL_WORD: Final[re.Pattern[str]] = re.compile(
+    rf"{_WORDS.ORGANIZATION_SMALL_WORDS}|{_PARTICLES}")
+# A name up to the first stop: "World Bank. Water in cities. 2020."
+_BEFORE_STOP: Final[re.Pattern[str]] = re.compile(
+    rf"(?={_UPPER})[^.,:;()\d]{{2,100}}(?=[.,:;(]|$)"
+)
+# The date behind the authors, or behind "(Eds.)": "(2020, May)", "2020a.".
+_DATE: Final[re.Pattern[str]] = re.compile(
+    rf"(?:[.,]?\s*\(?(?i:{_WORDS.EDITORS})\b\.?\)?)?[.,:]?\s*"
+    rf"(?P<date>\({_YEAR}[^()]{{0,20}}\)|{_YEAR}(?![\w–/-]))"
+)
+_YEAR_AND_SUFFIX: Final[re.Pattern[str]] = re.compile(
+    rf"(?P<year>1[89]\d{{2}}|20\d{{2}}|{_WORDS.UNDATED})(?P<suffix>[a-z]?)",
+    re.I,
+)
+# Otherwise the last year in the entry. In a number, a range or an address it
+# is none, and the day on which a page was read is not its date.
+_ENTRY_YEAR: Final[re.Pattern[str]] = re.compile(
+    rf"(?:^|(?<=[\s.,;(]))(?:1[89]\d{{2}}|20\d{{2}})[a-z]?(?=[.;:,)\s]|$)"
+    rf"|\((?i:{_WORDS.UNDATED})\)"
+)
+_OTHER_DATES: Final[re.Pattern[str]] = re.compile(
+    rf"\b(?i:{_WORDS.ACCESSED})\b[^()\[\]]{{0,20}}?(?:19|20)\d\d\b"
+    r"|(?:https?://|\bdoi\b|\b10\.\d{4,9}/)\S+"
 )
 _AUTHORS_MANY: Final[int] = 3
 
@@ -297,6 +387,40 @@ class EntryKey:
     authors: int | None
     year: str
     suffix: str
+
+
+@dataclass(frozen=True, slots=True)
+class EntryHead:
+    """The authors with which a reference begins, and the date behind them.
+
+    Attributes
+    ----------
+    names: tuple[str, ...]
+        The surnames as printed, or the one name of an organization.
+    form: str
+        How the first one is printed: "Smith, J. A." (``"comma"``), "Smith
+        JA" (``"space"``), "Smith, John A." (``"given"``), "John A. Smith"
+        or "J. A. Smith" (``"spoken"``), or any other name right before the
+        date and organizations (``"group"``).
+    authors: int | None
+        1, 2, or 3 for three or more; None when not all are read, and for
+        an organization.
+    year: str
+        The year right behind them, "n.d." or the like; ``""`` when the
+        title or something else follows.
+    suffix: str
+        The letter after the year, or ``""``.
+    end: int
+        Where the authors and the date end in the text.
+
+    """
+
+    names: tuple[str, ...]
+    form: str
+    authors: int | None
+    year: str
+    suffix: str
+    end: int
 
 
 def normalized_name(name: str) -> str:
@@ -580,7 +704,202 @@ def _works(
     return tuple(works)
 
 
-def entry_key(number: int, entry: str) -> EntryKey | None:
+def read_head(text: str, form: str = "") -> EntryHead | None:
+    """Read the authors with which a reference begins, and the date.
+
+    Parameters
+    ----------
+    text: str
+        A reference as printed, or its beginning.
+    form: str, optional
+        The form that the authors have in the other references of the list
+        (``EntryHead.form``). It counts if the text can be read so: "Smith J.
+        Ice. Nature" begins with a surname and an initial or, in another
+        list, with the full name of J. Ice. Defaults to none.
+
+    Returns
+    -------
+    EntryHead | None
+        The authors, otherwise in the form that reads most of the text: of
+        "John A. Smith", "John A" is not a surname with an initial. None
+        when the text does not begin with a name that can be told from a
+        title.
+
+    """
+
+    fits = form in _FORMS and _FORMS[form][0].match(text)
+    names, end, read = [], 0, ""
+    for name in (form,) if fits else _FORMS:
+        found, stop = _read_authors(text, name)
+        # "Ana García, Bo Lee, and Carl Wu" are three persons, and "García
+        # López, María José" is one.
+        if stop > end or stop == end and len(found) > max(2, len(names)):
+            names, end, read = found, stop, name
+    form = read
+    if len(names) < 2 and form in ("", "spoken") and (
+            group := _group_author(text, bool(names))):
+        names, form, end = [group[0].strip(" .")], "group", group.end()
+    if not names:
+        return None
+    authors = min(len(names), _AUTHORS_MANY) if form != "group" else None
+    if more := _OTHERS.match(text, end):
+        authors, end = _AUTHORS_MANY, more.end()
+    date = _DATE.match(text, end)
+    if unread := date is None and _UNREAD.match(text, end):
+        date = unread if unread["date"] else None
+    if unread and authors != _AUTHORS_MANY:
+        authors = None
+    year, suffix = _year(date["date"]) if date else ("", "")
+    return EntryHead(
+        tuple(names), form, authors, year, suffix, date.end() if date else end
+    )
+
+
+def usual_form(heads: Iterable[EntryHead | None]) -> str:
+    """Return the form in which most references of a list name persons.
+
+    Parameters
+    ----------
+    heads: Iterable[EntryHead | None]
+        The beginnings of its references (``read_head``).
+
+    Returns
+    -------
+    str
+        The most frequent ``EntryHead.form`` other than that of
+        organizations; ``""`` without any.
+
+    """
+
+    forms = Counter(
+        head.form for head in heads if head and head.form != "group")
+    return max(forms, key=forms.__getitem__, default="")
+
+
+def _group_author(text: str, person: bool) -> re.Match[str] | None:
+    """Find an organization with which a reference begins.
+
+    Parameters
+    ----------
+    text: str
+        A reference as printed, or its beginning.
+    person: bool
+        Whether the text can begin with a full name as well: "World Bank".
+
+    Returns
+    -------
+    re.Match[str] | None
+        Any name right before the date, if it is no person's ("The pandas
+        development team. 2020."); otherwise a name with a word that only
+        organizations have, before the first stop. None for the words of a
+        title.
+
+    """
+
+    match = _BEFORE_DATE.match(text)
+    if match:
+        words = match[0].split()
+        plain = [
+            word.casefold() for word in words
+            if not word.isupper() and word != _WORDS.THE
+        ]
+        if plain and not _WORDS.NOT_NAMES.isdisjoint((plain[0], plain[-1])):
+            return None  # "October 2024": the head of a page.
+        if text[match.end()] not in ".:" and (
+            words[-1] not in _WORDS.ORGANIZATION_WORDS and any(
+                word[0].islower() and not _SMALL_WORD.fullmatch(word)
+                for word in words)
+        ):
+            return None  # "We fly them as Smith (2020)": a sentence.
+        return None if person and not _organization_name(match[0]) else match
+    match = _BEFORE_STOP.match(text)
+    return match if match and _WORDS.ORGANIZATION_WORDS.intersection(
+        match[0].casefold().split()) else None
+
+
+def _read_authors(text: str, form: str) -> tuple[list[str], int]:
+    """Read authors one after the other in one form.
+
+    Parameters
+    ----------
+    text: str
+        A reference as printed, or its beginning.
+    form: str
+        The form of the first author, which decides on that of the others.
+
+    Returns
+    -------
+    tuple[list[str], int]
+        Their surnames, and where the last one ends. An author that cannot
+        be read counts if another one follows.
+
+    """
+
+    first, others = _FORMS[form]
+    names, end = [], 0
+    match = first.match(text)
+    while match:
+        names.append(_JUNIOR_END.sub("", match["name"]))
+        end = match.end()
+        if (between := _BETWEEN.match(text, end)) is None:
+            break
+        if form == "given" and ";" in between[0]:
+            others = (_GIVEN_AUTHOR,)  # "Smith, John; García López, Ana"
+        match = _first_match(others, text, between.end())
+        if match is None and form != "spoken" and (
+                odd := _ODD_AUTHOR.match(text, between.end())):
+            match = _first_match(others, text, odd.end())
+            if match:
+                names.append(odd["name"])
+    return names, end
+
+
+def _first_match(
+    patterns: Sequence[re.Pattern[str]], text: str, start: int,
+) -> re.Match[str] | None:
+    """Return the match of the first pattern that fits at a place.
+
+    Parameters
+    ----------
+    patterns: Sequence[re.Pattern[str]]
+        The patterns, in the order in which they are tried.
+    text: str
+        The text.
+    start: int
+        The place.
+
+    Returns
+    -------
+    re.Match[str] | None
+        The match, or None.
+
+    """
+
+    return next(filter(None, (
+        pattern.match(text, start) for pattern in patterns)), None)
+
+
+def _year(date: str) -> tuple[str, str]:
+    """Return the year of a printed date and its letter.
+
+    Parameters
+    ----------
+    date: str
+        A text with a year: "(2020a)", "2020", "(n. d.)".
+
+    Returns
+    -------
+    tuple[str, str]
+        "2020" and "a", or "n.d." and "".
+
+    """
+
+    found = _YEAR_AND_SUFFIX.search(date)
+    year = " ".join(found["year"].split()).casefold()
+    return {"n. d.": "n.d."}.get(year, year), found["suffix"].casefold()
+
+
+def entry_key(number: int, entry: str, form: str = "") -> EntryKey | None:
     """Return what one reference-list entry is cited by.
 
     Parameters
@@ -589,69 +908,43 @@ def entry_key(number: int, entry: str) -> EntryKey | None:
         The entry's number.
     entry: str
         The entry as printed.
+    form: str, optional
+        The form of the authors in the rest of the list (``read_head``).
+        Defaults to none.
 
     Returns
     -------
     EntryKey | None
-        Its first and second surnames and number of authors (from
-        "Smith, J. A., Lee, B., & Wu, C.", "Smith JA, Lee B, Wu C." or, for
-        other styles, the name before the first comma), year and printed
-        suffix; an organization's complete normalized name ("The pandas
-        development team. 2020."); None without a year or a first author.
+        Its first and second surnames and number of authors
+        (``read_head``; for other styles, the name before the first comma),
+        year and printed suffix; an organization's complete normalized name
+        ("The pandas development team. 2020."). The year is the one behind
+        the authors, otherwise the last one of the entry. None without a
+        year or a first author.
 
     """
 
-    names: list[str] = []
-    position = 0
-    for pattern in (_COMMA_AUTHOR, _SPACE_AUTHOR):
-        position = 0
-        while match := pattern.match(entry, position):
-            names.append(match["name"])
-            position = match.end()
-        if names:
-            break
-    authors: int | None
-    before_year = None
-    if names:
-        many = len(names) >= _AUTHORS_MANY or bool(
-            _ENTRY_ET_AL.search(entry[:position + 12])
-        )
-        authors = _AUTHORS_MANY if many else len(names)
-    else:
-        before_year = _NAME_BEFORE_YEAR.match(entry)
-        head = (
-            before_year["name"] if before_year
-            else entry.split(",", 1)[0].split("(", 1)[0].strip()
-        )
-        if not head or (
-            len(head.split()) > 6 and not _organization_name(head)
-        ):
+    head = read_head(entry, form)
+    if head is None:
+        name = entry.split(",", 1)[0].split("(", 1)[0].strip()
+        if len(name.split()) > 6 and not _organization_name(name):
             return None
-        names, authors = [head], None
-    match = _ENTRY_DATE_AFTER_AUTHORS.match(
-        entry, position if authors is not None else (
-            before_year.end("name") if before_year else 0
-        )
-    )
-    if match is None:
-        for pattern in _ENTRY_YEAR:
-            match = pattern.search(entry)
-            if match:
-                break
-    if match is None:
-        return None
-    year = " ".join(match["year"].split()).casefold()
-    year = {"n. d.": "n.d."}.get(year, year)
-    suffix = match.groupdict().get("suffix") or ""
+        head = EntryHead((name,), "group", None, "", "", 0)
+    year, suffix = head.year, head.suffix
+    if not year:
+        dates = _ENTRY_YEAR.findall(_OTHER_DATES.sub(" ", entry))
+        if not dates:
+            return None
+        year, suffix = _year(dates[-1])
     first = (
-        _normalized_organization(names[0])
-        if before_year and _organization_name(names[0])
-        else normalized_name(names[0])
+        _normalized_organization(head.names[0])
+        if head.form == "group" and _organization_name(head.names[0])
+        else normalized_name(head.names[0])
     )
     if not first:
         return None
-    second = normalized_name(names[1]) if authors == 2 else ""
-    return EntryKey(number, first, second, authors, year, suffix)
+    second = normalized_name(head.names[1]) if head.authors == 2 else ""
+    return EntryKey(number, first, second, head.authors, year, suffix)
 
 
 def entry_keys(entries: Sequence[tuple[int, str]]) -> list[EntryKey]:
@@ -672,9 +965,10 @@ def entry_keys(entries: Sequence[tuple[int, str]]) -> list[EntryKey]:
 
     """
 
+    form = usual_form(read_head(text) for _, text in entries)
     keys = [
         key for number, text in entries
-        if (key := entry_key(number, text)) is not None
+        if (key := entry_key(number, text, form)) is not None
     ]
     groups: dict[tuple[str, int | None, str], list[int]] = defaultdict(list)
     for index, key in enumerate(keys):

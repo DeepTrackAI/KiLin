@@ -1,7 +1,8 @@
 """Unit tests for author-year citations and their reference entries.
 
-Check which markers are found and what they cite, how entries are keyed in
-the common styles, how suffixes are given, and how works resolve.
+Check which markers are found and what they cite, how the authors of entries
+are read in every style, how entries are keyed, how suffixes are given, and
+how works resolve.
 
 """
 
@@ -11,6 +12,7 @@ the common styles, how suffixes are given, and how works resolve.
 
 from __future__ import annotations
 
+import time
 import unittest
 
 from kilin.tools._shared.author_year import (
@@ -19,7 +21,9 @@ from kilin.tools._shared.author_year import (
     entry_keys,
     find_markers,
     normalized_name,
+    read_head,
     resolve,
+    usual_form,
 )
 
 
@@ -95,6 +99,8 @@ class TestMarkers(unittest.TestCase):
             ("Smith and Lee (2020a, 2021) argued", "Smith and Lee "
              "(2020a, 2021)", [("smith", "lee", 2, "2020", "a"),
                                ("smith", "lee", 2, "2021", "")]),
+            ("(Castro de la Peña, 2019)", "(Castro de la Peña, 2019)",
+             [("pena", "", 1, "2019", "")]),
             ("as in van den Heuvel et al. (2016).",
              "van den Heuvel et al. (2016)", [("heuvel", "", 3, "2016", "")]),
             ("However, Smith and Lee (2020) found", "Smith and Lee (2020)",
@@ -110,6 +116,10 @@ class TestMarkers(unittest.TestCase):
                 self.assertEqual(text[markers[0].start:markers[0].end],
                                  shown)
                 self.assertEqual(_cited(text), cited)
+
+    def test_name_with_a_particle_inside(self) -> None:
+        (marker,) = find_markers("as shown (Castro de la Peña, 2019)")
+        self.assertEqual(marker.works[0].cited_as, "Castro de la Peña, 2019")
 
     def test_not_citations(self) -> None:
         for text in ("(Phase 2020)", "(n = 2020)", "(Figure 2020)",
@@ -172,6 +182,212 @@ class TestMarkers(unittest.TestCase):
                 )
 
 
+class TestHeads(unittest.TestCase):
+    """Read the authors with which a reference begins, in every style."""
+
+    def _check(self, form: str, cases: tuple) -> None:
+        for text, names, authors, year, rest in cases:
+            with self.subTest(text=text):
+                head = read_head(text)
+                self.assertIsNotNone(head)
+                self.assertEqual(
+                    (head.form, head.names, head.authors,
+                     head.year + head.suffix),
+                    (form, names, authors, year),
+                )
+                self.assertEqual(text[head.end:head.end + len(rest)], rest)
+
+    def test_surname_and_initials_with_a_comma(self) -> None:
+        self._check("comma", (
+            ("Abel, R. T., Brook, M., & Cole, S. (2019a). Kites.",
+             ("Abel", "Brook", "Cole"), 3, "2019a", ". Kites."),
+            ("Abel, R.T. and Brook, M. (2019) ‘Kites’", ("Abel", "Brook"), 2,
+             "2019", " ‘Kites’"),
+            ("Abel,R.T. et al. (2019) Kites.", ("Abel",), 3, "2019",
+             " Kites."),
+            ("Abel, R. T., M. Brook, and S. Cole, 2019: Kites.",
+             ("Abel", "Brook", "Cole"), 3, "2019", ": Kites."),
+            ("ABEL, R., AND M. NG (2019): “Kites,”", ("ABEL", "NG"), 2,
+             "2019", ": “Kites,”"),
+            ("ABEL, R. AND NG, M. (2019): “Kites,”", ("ABEL", "NG"), 2,
+             "2019", ": “Kites,”"),
+            ("Abel, RT & Brook, M 2019, ‘Kites’", ("Abel", "Brook"), 2,
+             "2019", ", ‘Kites’"),
+            ("Abel, R., & Brook, M. (Eds.). (2019). Kites.",
+             ("Abel", "Brook"), 2, "2019", ". Kites."),
+            ("Abel, R., Brook, M., . . . Young, Z. (2019). Kites.",
+             ("Abel", "Brook", "Young"), 3, "2019", ". Kites."),
+            ("Abel, R., … & Young, Z. (2019). Kites.", ("Abel", "Young"), 2,
+             "2019", ". Kites."),
+            ("Abel, R. & Brook, M. Kites in spring. Wind 3, 4 (2019).",
+             ("Abel", "Brook"), 2, "", " Kites in spring."),
+            ("Abel, R., Jr., & Brook Jr., M. (2019). Kites.",
+             ("Abel", "Brook"), 2, "2019", ". Kites."),
+            ("Abel Jr, R., & Brook, M. Jr (2019). Kites.",
+             ("Abel", "Brook"), 2, "2019", ". Kites."),
+            ("de la Fuente, P., ’t Hart, J.-P., d’Orsay, J-P., 2019. Kites.",
+             ("de la Fuente", "’t Hart", "d’Orsay"), 3, "2019", ". Kites."),
+            ("Abel, R., deBrook, M., Cole, S., 2019. Kites.",
+             ("Abel", "deBrook", "Cole"), 3, "2019", ". Kites."),
+            ("Abel, R., Brook, Mary K., 2019. Kites.", ("Abel", "Brook"), 2,
+             "2019", ". Kites."),
+            ("Abel, R. (in press). Kites.", ("Abel",), 1, "in press",
+             ". Kites."),
+            ("Abel, R. (n. d.). Kites.", ("Abel",), 1, "n.d.", ". Kites."),
+            ("Abel, R. (2019, March 3). Kites.", ("Abel",), 1, "2019",
+             ". Kites."),
+        ))
+
+    def test_surname_and_initials_without_a_comma(self) -> None:
+        self._check("space", (
+            ("Abel RT, Brook M. Kites in spring. Wind. 2019;3:4.",
+             ("Abel", "Brook"), 2, "", ". Kites in"),
+            ("Abel RT, Brook M (2019) Kites.", ("Abel", "Brook"), 2, "2019",
+             " Kites."),
+            ("Abel RT, Brook M (submitted) Kites.", ("Abel", "Brook"), 2,
+             "submitted", " Kites."),
+            ("Abel RT & Brook M (2019). Kites.", ("Abel", "Brook"), 2, "2019",
+             ". Kites."),
+            ("Abel R T and Brook M 2019 Kites Wind 3 4", ("Abel", "Brook"), 2,
+             "2019", " Kites Wind"),
+            ("Abel R. T., Brook M., 2019, Wind, 3, 4", ("Abel", "Brook"), 2,
+             "2019", ", Wind"),
+            ("Abel RT Jr, van den Brook MP. Kites.", ("Abel", "van den Brook"),
+             2, "", ". Kites."),
+            ("Abel RT, Brook M, et al. Kites.", ("Abel", "Brook"), 3, "",
+             " Kites."),
+            ("Abel RT, Mary Brook, Cole S (2019) Kites.",
+             ("Abel", "Brook", "Cole"), 3, "2019", " Kites."),
+            # A PDF can lose the space behind an accent.
+            ("RenéR, Brook M (2019) Kites.", ("René", "Brook"), 2, "2019",
+             " Kites."),
+        ))
+
+    def test_surname_and_full_name(self) -> None:
+        self._check("given", (
+            ("Abel, Ruth T., and Mia Brook. 2019. “Kites.”",
+             ("Abel", "Brook"), 2, "2019", ". “Kites.”"),
+            ("Abel, Ruth, Mia Brook, and Sam Cole. “Kites.” Wind 3 (2019).",
+             ("Abel", "Brook", "Cole"), 3, "", ". “Kites.”"),
+            ("Abel, Ruth, Mia Brook, Sam Cole, and Ina Dunn. 2019. “Kites.”",
+             ("Abel", "Brook", "Cole", "Dunn"), 3, "2019", ". “Kites.”"),
+            ("Abel, Ruth, Brook, Mia K., Kolk, Jan van der, 2019. Kites.",
+             ("Abel", "Brook", "Kolk"), 3, "2019", ". Kites."),
+            ("Abel, Ruth TM., Brook, M., Cole, S., 2019. Kites.",
+             ("Abel", "Brook", "Cole"), 3, "2019", ". Kites."),
+            ("Abel, Ruth; et al. (2019): Kites.", ("Abel",), 3, "2019",
+             ": Kites."),
+            ("Abel, Ruth; Castro Pérez, Luis (2019): Kites.",
+             ("Abel", "Castro Pérez"), 2, "2019", ": Kites."),
+            ("Castro Pérez, Luis Juan. 2019. Kites.", ("Castro Pérez",), 1,
+             "2019", ". Kites."),
+            ("Abel, R John, Brook, Mia, 2019. Kites.", ("Abel", "Brook"), 2,
+             "2019", ". Kites."),
+        ))
+
+    def test_names_as_they_are_spoken(self) -> None:
+        self._check("spoken", (
+            ("Ruth T. Abel, Mia Brook, and Sam Cole. 2019. Kites.",
+             ("Abel", "Brook", "Cole"), 3, "2019", ". Kites."),
+            # The first two alone could be "Surname, Given Names".
+            ("Ruth Abel, Mia Brook, and Sam Cole. Kites in spring. 2019.",
+             ("Abel", "Brook", "Cole"), 3, "", ". Kites in"),
+            ("Ruth Abel, Brook M, Cole S (2019) Kites.",
+             ("Abel", "Brook", "Cole"), 3, "2019", " Kites."),
+            ("Ruth Abel and Mia de la Fuente. Kites in spring. 2019.",
+             ("Abel", "de la Fuente"), 2, "", ". Kites in"),
+            ("R. T. Abel and M. Ng. Kites in spring. Wind, 2019.",
+             ("Abel", "Ng"), 2, "", ". Kites in"),
+            ("R.T. Abel. Kites in spring. Wind, 2019.", ("Abel",), 1, "",
+             ". Kites in"),
+            ("Ruth O’Neill and Mia Brook Jr. 2019. Kites.",
+             ("O’Neill", "Brook"), 2, "2019", ". Kites."),
+        ))
+
+    def test_organizations(self) -> None:
+        self._check("group", (
+            ("World Kite Board. (2019). Kites.", ("World Kite Board",), None,
+             "2019", ". Kites."),
+            ("World Kite Board. Kites in spring. 2019.",
+             ("World Kite Board",), None, "", ". Kites in"),
+            ("World Kite Board 2019, Kites", ("World Kite Board",), None,
+             "2019", ", Kites"),
+            ("The kite development team. 2019. Kites.",
+             ("The kite development team",), None, "2019", ". Kites."),
+            ("Ministry of Wind, Water and Sand (2019). Kites.",
+             ("Ministry of Wind, Water and Sand",), None, "2019", ". Kites."),
+            ("U.S. Office of Kites. 2019. Kites.", ("U.S. Office of Kites",),
+             None, "2019", ". Kites."),
+            ("WHO (2019) Kites.", ("WHO",), None, "2019", " Kites."),
+            ("The kite development team (2019) Kites.",
+             ("The kite development team",), None, "2019", " Kites."),
+            ("Society of the Kites de la Fuente (2019) Kites.",
+             ("Society of the Kites de la Fuente",), None, "2019", " Kites."),
+            ("Map of the windy beaches. (2019). Sand.",
+             ("Map of the windy beaches",), None, "2019", ". Sand."),
+            ("van den Brook. 2019. Kites.", ("van den Brook",), None, "2019",
+             ". Kites."),
+        ))
+
+    def test_authors_that_are_not_read(self) -> None:
+        """Their number is not known then, but the date behind them is.
+
+        """
+
+        for text, names, year in (
+            ("Abel, R., and the Kite Study Group (2019). Kites.",
+             ("Abel",), "2019"),
+            ("Abel, R., for the Kite Study Group, 2019. Kites.", ("Abel",),
+             "2019"),
+            ("Abel RT, Brook M, for the Kite Study Group. Kites. 2019.",
+             ("Abel", "Brook"), ""),
+            # A title behind a comma has no authors.
+            ("R. T. Abel, Kites in spring, J. Wind, 3, 4 (2019).", ("Abel",),
+             ""),
+        ):
+            with self.subTest(text=text):
+                head = read_head(text)
+                self.assertEqual((head.names, head.authors, head.year),
+                                 (names, None, year))
+        # Three are known to be many.
+        head = read_head("Abel R, Brook M, Cole S, and the Kite Group. Wind.")
+        self.assertEqual(head.authors, 3)
+
+    def test_words_that_are_no_authors(self) -> None:
+        for text in (
+            "the kites of spring. 2019.", "12, 34–56.", "", "Kites",
+            "Kites in spring and how they fly over the dunes. Wind, 2019.",
+            "Sci Wind 2019;3:4–5.", "The song of kites: 1950 to 2000. Wind",
+            "March 2019, 11(10). Wind and sand",
+            "research on kites in spring. Wind, 2019.",
+            "We fly them on the beach, as Abel (2019) has shown.",
+            "Rules for kites on the beach, City of Skagen, 2019.",
+        ):
+            with self.subTest(text=text):
+                self.assertIsNone(read_head(text))
+
+    def test_the_form_of_the_list_decides(self) -> None:
+        text = "Abel R. Kites. Wind 3, 4, 2019."
+        self.assertEqual(read_head(text).names, ("Kites",))
+        self.assertEqual(read_head(text, "space").names, ("Abel",))
+        # It is no rule: one reference can have another form.
+        self.assertEqual(read_head("Abel, R. Kites.", "space").names,
+                         ("Abel",))
+
+    def test_usual_form(self) -> None:
+        texts = ("World Kite Board. 2019. Kites.", "WHO (2019) Kites.",
+                 "World Sand Board. 2019. Sand.", "Abel RT, Brook M. Kites.",
+                 "Cole S, Dunn I. Sand.", "Abel, R. Wind.", "the wind")
+        self.assertEqual(usual_form(map(read_head, texts)), "space")
+        self.assertEqual(usual_form([None, read_head(texts[0])]), "")
+
+    def test_many_authors_are_read_in_no_time(self) -> None:
+        names = ", ".join(f"Ruth T. Abel{'o' * (n % 7)}" for n in range(400))
+        start = time.perf_counter()
+        self.assertEqual(len(read_head(f"{names}, x 2019").names), 400)
+        self.assertLess(time.perf_counter() - start, 2)
+
+
 class TestEntries(unittest.TestCase):
 
     def test_styles(self) -> None:
@@ -185,7 +401,7 @@ class TestEntries(unittest.TestCase):
             ("Smith, J. & Lee, B. Title of the paper. Nature 1, 2 (2020).",
              ("smith", "lee", 2, "2020", "")),
             ("Smith, John A., and Bo Lee. 2020. “Title.” Journal 1: 2.",
-             ("smith", "", None, "2020", "")),
+             ("smith", "lee", 2, "2020", "")),
             ("van den Heuvel MP, Sporns O. Rich. J Neurosci. 2011;31:1.",
              ("heuvel", "sporns", 2, "2011", "")),
             ("Smith, J., et al. (2019). Title.", ("smith", "", 3, "2019", "")),
@@ -207,7 +423,7 @@ class TestEntries(unittest.TestCase):
             ("van den Heuvel. 2020. Rich clubs in brain networks.",
              ("heuvel", "", None, "2020", "")),
             ("García López. 2015. A study of brain systems.",
-             ("lopez", "", None, "2015", "")),
+             ("lopez", "", 1, "2015", "")),
             ("Smith JA. 2020. A comment on (2018) findings. J Biol.",
              ("smith", "", 1, "2020", "")),
             ("Smith, J. (2020). A comment on (2018) findings.",
@@ -223,6 +439,37 @@ class TestEntries(unittest.TestCase):
                 )
                 self.assertEqual(found.number, 7)
         self.assertIsNone(entry_key(1, "Smith, J. Title without a year."))
+
+    def test_year_behind_the_title(self) -> None:
+        """The last year counts that is no other date and no number.
+
+        """
+
+        for entry, year in (
+            ("Abel, R. Kites since 1950. Wind 3, 1999–2004 (2019).", "2019"),
+            ("Abel, Ruth. “Kites of (1901).” Wind, vol. 3, 2019, pp. 4–5.",
+             "2019"),
+            ("Abel RT. Kites. Wind. 2019;3:4. Epub 2018 Dec 3.", "2019"),
+            ("Abel RT. Kites [Internet]. 2019 [cited 2023 May 3].", "2019"),
+            ("Ruth Abel. Kites. Wind, 2019. Accessed May 3, 2023.", "2019"),
+            ("R. Abel. Kites. Wind, 2019. https://wind.example/2021/k",
+             "2019"),
+            ("Abel RT. 1950–2000, fifty years of kites. Wind, 2019.", "2019"),
+            ("R. Abel. Kites. Wind, 2019b. doi:10.1000/j.2020.1.2", "2019b"),
+        ):
+            with self.subTest(entry=entry):
+                key = entry_key(1, entry)
+                self.assertEqual((key.first, key.year + key.suffix),
+                                 ("abel", year))
+        self.assertIsNone(entry_key(1, "Abel, R. Kites. Wind 3, 1999–2004."))
+
+    def test_one_name_in_a_list_of_another_form(self) -> None:
+        keys = entry_keys([
+            (1, "Abel RT, Brook M. Kites in spring. Wind. 2019;3:4."),
+            (2, "Cole S. Sand. Wind. 2020;5:6."),
+            (3, "Dunn P, Ek L. Water and kites. Wind. 2021;7:8."),
+        ])
+        self.assertEqual([key.first for key in keys], ["abel", "cole", "dunn"])
 
     def test_short_organizational_entry_heads(self) -> None:
         """Keep full corporate names from common year-bearing headers.
@@ -312,7 +559,7 @@ class TestResolve(unittest.TestCase):
 
     def test_unknown_author_count_is_not_a_contradiction(self) -> None:
         keys = entry_keys([
-            (1, "Smith, John A., and Bo Lee. 2020. A study. J 1:2."),
+            (1, "Smith, J., and the Ice Study Group. 2020. A study. J 1:2."),
             (2, "Smith, J., & Wu, C. (2020). Another study."),
         ])
         self.assertEqual(
