@@ -160,6 +160,22 @@ __all__ = [
 _PAPERS: Final = DOCUMENTS.papers
 _LISTS: Final = MESSAGES.reports
 
+# What ends a list: a heading alone on a line, or with a text behind it
+# ("Acknowledgements This work ...", "Appendix A"), or the note of a publisher.
+# Some journals print headings as "S U P P O R T I N G I N F O R M AT I O N".
+_ENDS: Final[tuple[re.Pattern[str], ...]] = (
+    _PAPERS.CAPTION_AFTER_REFERENCES, _PAPERS.REFERENCES_HEADING, *(
+        re.compile(r"\s*#*\s*(?-i:(?=[A-Z]))(?:" + "|".join(
+            r"\s+".join(" ?".join(word) for word in heading.split())
+            for heading in headings) + behind, re.I)
+        for headings, behind in (
+            (_PAPERS.AFTER_REFERENCES,
+             r")\s*(?::|$|(?-i:\s+[A-Z\d](?:[a-z]|\b)))"),
+            (_PAPERS.NOTES_AFTER_REFERENCES, r")(?!-)"),
+        )
+    )
+)
+
 # Shared printed numbering grammar for discovery and splitting. Without a space
 # behind the number ("110.Smith", "1J. Smith"), a name or an initial follows,
 # which "3D printing" does not have.
@@ -1177,16 +1193,12 @@ def _ends_list(line: str) -> bool:
     -------
     bool
         True for a following heading ("Acknowledgements", "Supplementary
-        information"), a table or figure caption, or another reference
-        list's heading.
+        information"), the note of a publisher, a table or figure caption,
+        or another reference list's heading.
 
     """
 
-    return bool(
-        _PAPERS.AFTER_REFERENCES.match(line)
-        or _PAPERS.CAPTION_AFTER_REFERENCES.match(line)
-        or _PAPERS.REFERENCES_HEADING.match(line)
-    )
+    return any(pattern.match(line) for pattern in _ENDS)
 
 
 def reference_lists(

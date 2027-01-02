@@ -38,8 +38,8 @@ their own limits. They copy the entries of the paper and invent nothing.
 - **Beginning and end.** A list begins at its heading, such as "References and
   Notes", "8. References" or "Bibliography", also if a journal prints it with
   space between the letters. It ends at the next heading (acknowledgements,
-  supplementary information, another list), at the caption of a table or
-  figure, or where the numbers start again at 1.
+  supplementary information, another list), at the note of a publisher, at the
+  caption of a table or figure, or where the numbers start again at 1.
 - **Numbers.** In a numbered list, each entry begins with the next number:
   `[3]`, `3.`, `3)`, `(3)`, or `3` alone, also a raised one, with or without a
   space in front of a name ("110.Smith"). A number that does not follow the one

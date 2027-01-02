@@ -30,10 +30,11 @@ __all__ = [
     "ACCESSED", "ADVERB_END", "AFTER_REFERENCES", "BEFORE_A_TABLE_NUMBER",
     "CAPTION", "CAPTION_AFTER_REFERENCES", "CARD_QUERIES", "CITED_THINGS",
     "CRITICAL_WORDS", "EDITORS", "FIGURE_CAPTION", "JUNIOR", "NAMED_HEADING",
-    "NOT_NAMES", "OF", "ORGANIZATION_LINKS", "ORGANIZATION_SMALL_WORDS",
-    "ORGANIZATION_WORDS", "PAGE_NUMBER", "PLACEHOLDER_TITLE",
-    "PLACES_IN_A_WORK", "REFERENCES_HEADING", "SPACED_WORDS", "TABLE_CAPTION",
-    "TABLE_CAPTION_WITHOUT_TITLE", "THE", "UNDATED",
+    "NOTES_AFTER_REFERENCES", "NOT_NAMES", "OF", "ORGANIZATION_LINKS",
+    "ORGANIZATION_SMALL_WORDS", "ORGANIZATION_WORDS", "PAGE_NUMBER",
+    "PLACEHOLDER_TITLE", "PLACES_IN_A_WORK", "REFERENCES_HEADING",
+    "SPACED_WORDS", "TABLE_CAPTION", "TABLE_CAPTION_WITHOUT_TITLE", "THE",
+    "UNDATED",
 ]
 
 # Section names that stand alone on their line, optionally numbered.
@@ -112,16 +113,27 @@ REFERENCES_HEADING: Final[re.Pattern[str]] = re.compile(
     r"|bibliography|literature\s+cited|works\s+cited)[\s:*]*$",
     flags=re.I | re.M,
 )
-# Headings after the reference list, where it ends: alone on the line, or
-# followed by text ("Acknowledgements This work ..."). Not "Methods", which
-# starts journal names ("Nat\nMethods 18, ...").
-AFTER_REFERENCES: Final[re.Pattern[str]] = re.compile(
-    r"^\s*#*\s*(acknowledge?ments?|author contributions|funding|competing "
-    r"interests|additional information|supplementary information|data "
-    r"availability|code availability|appendix|"
-    r"(?:supplementary|supplemental)\s+"
-    r"(?:methods?|results?|discussion))\s*(?::|$|\s+[A-Z][a-z])",
-    flags=re.I,
+# Headings behind a reference list, where it ends. They can also begin a line
+# in the middle of a title. Not "Methods", which is a part of journal names
+# ("Nat.\nMethods 18, ...").
+AFTER_REFERENCES: Final[tuple[str, ...]] = (
+    "acknowledgements", "acknowledgments", "acknowledgement",
+    "acknowledgment", "appendix", "conflict of interest",
+    "conflicts of interest", "funding", "online methods", "star methods",
+    "star★methods",
+)
+# Such headings that no title has, and how the notes of a publisher begin.
+NOTES_AFTER_REFERENCES: Final[tuple[str, ...]] = (
+    "additional information", "address correspondence",
+    "author contributions", "code availability", "competing interests",
+    "correspondence and requests for materials", "data availability",
+    "declaration of competing interest", "declaration of interests",
+    "how to cite this article", "key resources table",
+    "open access this article", "pre-publication history",
+    "publisher's note", "publisher’s note", "supplemental discussion",
+    "supplemental method", "supplemental result", "supplementary discussion",
+    "supplementary information", "supplementary method",
+    "supplementary result", "supporting information",
 )
 # A table or figure caption after the list ("Table 1. ...", "Fig. 2 |",
 # "Supplementary Figure S3:"), where the list ends: its rows and legend

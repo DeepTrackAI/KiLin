@@ -775,6 +775,46 @@ class TestReferenceEntries(unittest.TestCase):
         self.assertEqual([e.number for e in entries], [46, 47, 48])
         self.assertIn("919– 927. https://doi.org", entries[1].text)
 
+    def test_headings_and_notes_behind_the_list(self) -> None:
+        works = ["Abel, R. Kites of the north. J. Wind 1, 2–3 (2019).",
+                 "Brook, M. The book of kites. J. Wind 4, 5–6 (2020)."]
+        for heading in (
+            "Acknowledgements", "ACKNOWLEDGMENTS", "Acknowledgment We thank",
+            "A C K N O W L E D G M E N T S", "AC KNOWLED GME NTS",
+            "Author Contributions", "Funding", "Funding The Sand Office",
+            "FUNDING:", "Appendix A", "Conflict of Interest: none",
+            "Conflict of Interest Statement: We have", "Competing interests",
+            "Declaration of interests", "Online Methods", "STAR★METHODS",
+            "KEY RESOURCES TABLE", "Supplementary information accompanies",
+            "SUPPORTING INFORMATION", "Supporting information is on the web.",
+            "S U P P O R T I N G I N F O R M AT I O N", "Publisher’s note The",
+            "Publisher's  Note  The  beach  office", "Data availability",
+            "Open Access This article is free.", "Supplementary Methods",
+            "Supplemental results", "How to cite this article: Dunn I",
+            "Address correspondence to:", "Pre-publication history",
+            "Correspondence and requests for materials should go to Mia.",
+            "Table 1. The kites of the office", "Fig. 2 | The beach",
+        ):
+            text = ("References\n" + "\n".join(works)
+                    + f"\n{heading}\nAll kites are in the office.\n")
+            with self.subTest(heading=heading):
+                self.assertEqual(
+                    reference_entries((chunk("a", text),), LAYOUT), works)
+
+    def test_words_of_a_heading_in_a_title(self) -> None:
+        for title in ("funding of kites", "Funding of kites", "appendix of",
+                      "Conflict of interest in the office of the beach",
+                      "open access this article has", "Methods", "Open Access",
+                      "supporting information of a kite",
+                      "Supplementary information-based kites"):
+            text = (f"Abel, R. All kites of the north, and their\n{title}\n"
+                    "J. Wind 1, 2–3 (2019).\n")
+            with self.subTest(title=title):
+                self.assertEqual(
+                    reference_entries(
+                        (chunk("a", f"References\n{text}"),), LAYOUT),
+                    [" ".join(text.split())])
+
     def test_captions_and_restarted_numbers_end_the_list(self) -> None:
         entries = "".join(
             f"{n}. Author{n} A. A study number {n} of cells. "
