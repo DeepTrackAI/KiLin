@@ -1346,8 +1346,9 @@ class TestStudyNamedByItsSubject(unittest.TestCase):
             "Who paid for the work on hard oaks?",
             "How long did the oak study last?",
             "What does the study on oak say about soft pines?",
-            # No title has it, but the document.
+            # No title has it, but the document: near its beginning, or later.
             "What are the limits of the study on boards?",
+            "What are the limits of the study on forests?",
         ):
             self.assert_last(question)
         # Only its name has it.
