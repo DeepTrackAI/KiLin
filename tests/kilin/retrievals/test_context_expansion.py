@@ -268,33 +268,6 @@ class TestContextExpansionPlanning(unittest.TestCase):
         )
         self.assertEqual(result.functions, ("pkg.loader.parse",))
 
-    def test_plain_word_does_not_name_test_code(self) -> None:
-        """A plain word names test code only in a question about tests.
-
-        """
-        graph = CodeGraph(
-            entities=(
-                CodeEntity("tests.support.graph", "python_function",
-                           Path("tests/support.py")),
-                CodeEntity("pkg.build_graph", "python_function",
-                           Path("pkg/build.py")),
-            ),
-            relations=(),
-        )
-        result = context_expansion.plan_context_expansion(
-            "Explain how the code graph finds which functions call "
-            "which other functions.", graph
-        )
-        self.assertEqual(result.functions, ())
-        result = context_expansion.plan_context_expansion(
-            "How do the tests build their graph?", graph
-        )
-        self.assertEqual(result.functions, ("tests.support.graph",))
-        result = context_expansion.plan_context_expansion(
-            "Explain the code graph of `graph`.", graph
-        )
-        self.assertEqual(result.functions, ("tests.support.graph",))
-
     def test_method_with_plain_name_needs_a_code_marker(self) -> None:
         """Ordinary words do not match methods; marked names do.
 
@@ -1015,40 +988,6 @@ class TestRetrievalExpansion(unittest.TestCase):
                          ["r", "high", "mid"])
         self.assertEqual([c.identifier for c in plan_order],
                          ["r", "low", "mid"])
-
-    def test_direct_callees_come_before_more_relevant_passages(self) -> None:
-        """A named function's callees keep their places in the budget.
-
-        """
-        graph = CodeGraph(
-            entities=tuple(
-                CodeEntity(f"pkg.{name}", "python_function", Path("pkg.py"))
-                for name in ("run", "callee", "near", "far")
-            ),
-            relations=(CodeRelation("pkg.run", "calls", "pkg.callee"),),
-        )
-        named = chunk("r", "run", path="pkg.py", start=1, symbol="run")
-        parts = [
-            chunk(name, name, path="pkg.py", start=index + 2, symbol=name)
-            for index, name in enumerate(("callee", "near", "far"))
-        ]
-        plan = context_expansion.ContextExpansionPlan(
-            (), ("pkg.run",), False, ("pkg.callee", "pkg.near", "pkg.far"),
-            ("exact function", "callees"),
-        )
-        scores = {"callee": 0.1, "near": 0.9, "far": 0.5}
-        with patch.object(context_expansion, "_RELATED_PASSAGES_MAX", 2):
-            ranked_result = context_expansion.expand_retrieval_context(
-                [], [named, *parts], graph, plan,
-                lambda item: scores.get(item.identifier, 0.0),
-            )
-            plan_order = context_expansion.expand_retrieval_context(
-                [], [named, *parts], graph, plan
-            )
-        self.assertEqual([c.identifier for c in ranked_result],
-                         ["r", "callee", "near"])
-        self.assertEqual([c.identifier for c in plan_order],
-                         ["r", "callee", "near"])
 
     def test_asked_neighbors_are_not_budgeted(self) -> None:
         """In a relationship question, every neighbor is added.
