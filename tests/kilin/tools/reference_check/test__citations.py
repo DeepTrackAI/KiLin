@@ -299,6 +299,14 @@ class TestAuthorYear(unittest.TestCase):
         # Entry 2 is never cited; 6 and 7 may be, by the ambiguous one.
         self.assertEqual(scan.uncited, (2, 5))
 
+    def test_organizations_that_the_list_has(self) -> None:
+        entries = (*self.ENTRIES, (8, "Net contributors. (2016). Nets."))
+        scan = find_citations((chunk(
+            "a", "Nets fly (Lee 2019a; Net contributors, 2016). Nets grow, as "
+            "Net contributors (2016) say."),), 8, None, RULES, entries)
+        self.assertEqual([c.numbers for c in scan.citations], [(2, 8), (8,)])
+        self.assertEqual(scan.unresolved, ())
+
     def test_one_author_alone_who_is_not_in_the_list(self) -> None:
         for text, unresolved, unsure in (
             ("Nets are old (Gray 2017).", ("Gray, 2017",), ()),

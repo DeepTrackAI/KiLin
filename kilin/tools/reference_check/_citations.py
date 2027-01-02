@@ -115,6 +115,7 @@ from kilin.tools._shared.author_year import (
     CitedWork,
     entry_keys,
     find_markers,
+    organizations_in,
     resolve,
 )
 from kilin.tools._shared.references import LABEL
@@ -786,8 +787,9 @@ def _author_year(
     ambiguous: dict[str, tuple[int, ...]] = {}
     unresolved: dict[str, None] = {}
     unsure: dict[str, None] = {}
+    organizations = organizations_in(text for _, text in entries)
     for sentence in sentences:
-        for marker in find_markers(sentence.text):
+        for marker in find_markers(sentence.text, organizations):
             numbers: list[int] = []
             alone: list[CitedWork] = []
             for work in marker.works:

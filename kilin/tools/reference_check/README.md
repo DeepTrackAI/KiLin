@@ -176,13 +176,14 @@ the authors in every usual form: "Smith, J. A.", "Smith JA", "Smith, John A.",
 month ("Mar. 2020"), or at the end of the entry; the day on which a page was
 read is not meant. The last word of a family name counts, without accents,
 hyphens and case, also if the end of a line divides it ("Heu-" / "vel"). Names
-of organizations count as a whole, also those with "of". Their short name fits
-too ("WHO 2020" for the "World Health Organization"): in capitals, the first
-letters of the words with more than three letters. A second author and the
-number of authors have to agree, as far as they are known. Entries with the
-same first author and year get "a", "b", ... in the order of the list, if these
-letters are not printed. A citation that fits several entries is listed as
-ambiguous, and these entries are not called uncited.
+of organizations count as a whole, also those with "of", and the text is
+searched for those that the list has ("Kite contributors, 2020"). Their short
+name fits too ("WHO 2020" for the "World Health Organization"): in capitals,
+the first letters of the words with more than three letters. A second author
+and the number of authors have to agree, as far as they are known. Entries with
+the same first author and year get "a", "b", ... in the order of the list, if
+these letters are not printed. A citation that fits several entries is listed
+as ambiguous, and these entries are not called uncited.
 
 A citation that fits none is listed as not in the list. What could also be
 something else, because its name is not one family name ("The Ice Office,

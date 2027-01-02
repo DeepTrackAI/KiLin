@@ -110,6 +110,7 @@ __all__ = [
     "find_markers",
     "normalized_name",
     "only_head",
+    "organizations_in",
     "read_head",
     "resolve",
     "usual_form",
@@ -317,6 +318,17 @@ _SMALL_WORD: Final[re.Pattern[str]] = re.compile(
 _BEFORE_STOP: Final[re.Pattern[str]] = re.compile(
     rf"(?={_UPPER})[^.,:;()\d]{{2,100}}(?=[.,:;(]|$)"
 )
+# A name in capitals up to a colon: "KITE: Report of 2020", "KO/SB: Winds".
+_BEFORE_COLON: Final[re.Pattern[str]] = re.compile(
+    rf"{_UPPER}{{2,}}(?:[/-]{_UPPER}{{2,}})*(?=:\s)")
+# The second name of an organization in brackets: "Kite Office (KO)", "KO (Kite
+# Office)".
+_SECOND_NAME: Final[re.Pattern[str]] = re.compile(
+    rf"(?:{_UPPER}{{2,}}(?=\s*\({_UPPER}[^()\d]{{3,80}}\))"
+    rf"|{_UPPER}[^(),.;:\d]{{3,80}}?(?=\s*\({_UPPER}{{2,}}\)))"
+    r"(?P<second>\s*\([^()]*\))")
+# A name that is no organization: "van den Heuvel", "P. van Emde Boas".
+_PERSON: Final[re.Pattern[str]] = re.compile(rf"{_INITIAL}|{_NAME_ONE}$")
 # What a list can print in front of an entry: "[Smith et al., 2020]".
 _ENTRY_LABEL: Final[re.Pattern[str]] = re.compile(r"\[[^\[\]]+\]")
 # The date behind the authors, or behind "(Eds.)": "(2020, May)", "2020a.",
@@ -581,13 +593,19 @@ def _organization_author(name: str) -> str:
     return candidate if _organization_name(candidate) else ""
 
 
-def find_markers(text: str) -> list[AuthorYearMarker]:
+def find_markers(
+    text: str, organizations: Sequence[str] = (),
+) -> list[AuthorYearMarker]:
     """Return the author-year markers in a text.
 
     Parameters
     ----------
     text: str
         A sentence or passage.
+    organizations: Sequence[str], optional
+        Names of several words that the list has (``organizations_in``), such
+        as "Kite contributors", which nothing else tells from other words.
+        Defaults to none.
 
     Returns
     -------
@@ -622,7 +640,18 @@ def find_markers(text: str) -> list[AuthorYearMarker]:
         return any(marker.start < match.end() and match.start() < marker.end
                    for marker in found)
 
+    known = r"(?<!\w)(?P<authors>(?i:" + "|".join(
+        r"\s+".join(map(re.escape, name.split()))
+        for name in sorted(organizations, key=len, reverse=True)
+    ) + "))" if organizations else r"(?!)"
+    for match in re.finditer(
+            rf"{known}(?:['’]s)?\s+[(\[](?P<years>{_YEARS})[)\]]", text):
+        found.append(AuthorYearMarker(
+            match.start(), match.end(), match[0],
+            _works(match["authors"], match["years"], organization=True)))
     for match in _ORGANIZATION_NARRATIVE.finditer(text):
+        if taken(match):
+            continue
         authors = _organization_author(match["authors"])
         if not authors:
             continue
@@ -654,7 +683,7 @@ def find_markers(text: str) -> list[AuthorYearMarker]:
         for match in brackets.finditer(text):
             if taken(match):
                 continue
-            works = _parenthetical(match["inner"])
+            works = _parenthetical(match["inner"], known)
             if works:
                 found.append(AuthorYearMarker(
                     match.start(), match.end(), match.group(), works
@@ -662,13 +691,37 @@ def find_markers(text: str) -> list[AuthorYearMarker]:
     return sorted(found, key=lambda marker: marker.start)
 
 
-def _parenthetical(inner: str) -> tuple[CitedWork, ...]:
+def organizations_in(entries: Iterable[str]) -> list[str]:
+    """Return the names of organizations that stand in front of references.
+
+    Parameters
+    ----------
+    entries: Iterable[str]
+        The entries of a list.
+
+    Returns
+    -------
+    list[str]
+        Names of several words right before the date or with a word that only
+        organizations have: "Kite contributors", "Museum of Strings".
+
+    """
+
+    heads = filter(None, map(read_head, entries))
+    return list(dict.fromkeys(
+        head.names[0] for head in heads
+        if head.form == "group" and " " in head.names[0]))
+
+
+def _parenthetical(inner: str, known: str) -> tuple[CitedWork, ...]:
     """Return the works cited inside one pair of brackets.
 
     Parameters
     ----------
     inner: str
         The text between the brackets.
+    known: str
+        The pattern of the names of organizations that the list has.
 
     Returns
     -------
@@ -686,9 +739,13 @@ def _parenthetical(inner: str) -> tuple[CitedWork, ...]:
     for group in _SHORT_NAME.sub("", inner).split(";"):
         matches: list[tuple[int, int, tuple[CitedWork, ...]]] = []
         organizations: list[tuple[int, int]] = []
-        for match in _ORGANIZATION.finditer(group):
-            authors = _organization_author(match["authors"])
-            if not authors:
+        for match in (*re.finditer(
+                rf"{known},?\s+(?P<years>{_YEARS})", group,
+        ), *_ORGANIZATION.finditer(group)):
+            authors = match["authors"] if match.re is not _ORGANIZATION else (
+                _organization_author(match["authors"]))
+            if not authors or any(start < match.end() and match.start() < end
+                                  for start, end in organizations):
                 continue
             organizations.append(match.span())
             matches.append((
@@ -812,6 +869,11 @@ def read_head(text: str, form: str = "") -> EntryHead | None:
 
     """
 
+    if two := _SECOND_NAME.match(text):
+        short = len(two["second"])
+        head = read_head(text[:two.start("second")] + text[two.end():], form)
+        return head and replace(
+            head, names_end=head.names_end + short, end=head.end + short)
     fits = form in _FORMS and _FORMS[form][0].match(text)
     names, end, read = [], 0, ""
     for name in (form,) if fits else _FORMS:
@@ -963,9 +1025,16 @@ def _group_author(text: str, person: bool) -> re.Match[str] | None:
         ):
             return None  # "We fly them as Smith (2020)": a sentence.
         return None if person and not _organization_name(match[0]) else match
+    match = _BEFORE_COLON.match(text)
+    if match and match[0].casefold() not in _WORDS.NOT_NAMES:
+        return match
     match = _BEFORE_STOP.match(text)
-    return match if match and _WORDS.ORGANIZATION_WORDS.intersection(
-        match[0].casefold().split()) else None
+    words = match[0].split() if match else []
+    # Not "The office counts all kites".
+    return match if any(
+        word.casefold() in _WORDS.ORGANIZATION_WORDS
+        and (word[0].isupper() or place == len(words))
+        for place, word in enumerate(words, 1)) else None
 
 
 def _read_authors(text: str, form: str) -> tuple[list[str], int]:
@@ -1096,7 +1165,9 @@ def entry_key(number: int, entry: str, form: str = "") -> EntryKey | None:
         year, suffix = _year(dates[-1])
     first = (
         _normalized_organization(head.names[0])
-        if head.form == "group" and _organization_name(head.names[0])
+        if head.form == "group" and (
+            _organization_name(head.names[0])
+            or not _PERSON.match(head.names[0]))
         else normalized_name(head.names[0])
     )
     if not first:

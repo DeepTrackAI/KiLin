@@ -22,6 +22,7 @@ from kilin.tools._shared.author_year import (
     find_markers,
     normalized_name,
     only_head,
+    organizations_in,
     read_head,
     resolve,
     usual_form,
@@ -177,6 +178,40 @@ class TestMarkers(unittest.TestCase):
     def test_name_with_a_particle_inside(self) -> None:
         (marker,) = find_markers("as shown (Castro de la Peña, 2019)")
         self.assertEqual(marker.works[0].cited_as, "Castro de la Peña, 2019")
+
+    def test_names_of_organizations_that_the_list_has(self) -> None:
+        """Nothing else tells "Kite contributors" from other words."""
+
+        names = organizations_in((
+            "Kite contributors. (2019). Kites. https://kites.example",
+            "Museum of Strings. 2018. Silk. Skagen.", "KO (2017) Winds.",
+            "Abel, R. (2016). Kites.", "a line of its own",
+        ))
+        self.assertEqual(names, ["Kite contributors", "Museum of Strings"])
+        for text, shown, cited in (
+            ("They fly (Kite contributors, 2019).",
+             ["(Kite contributors, 2019)"],
+             [("kite contributors", "", 1, "2019", "")]),
+            ("They fly (Museum of Strings, 2018).",
+             ["(Museum of Strings, 2018)"],
+             [("museum of strings", "", 1, "2018", "")]),
+            ("They fly (see Abel 2016; kite\ncontributors 2019).",
+             ["(see Abel 2016; kite\ncontributors 2019)"],
+             [("abel", "", 1, "2016", ""),
+              ("kite contributors", "", 1, "2019", "")]),
+            ("Kite contributors (2019) and the Museum of Strings (2018) say",
+             ["Kite contributors (2019)", "Museum of Strings (2018)"],
+             [("kite contributors", "", 1, "2019", ""),
+              ("museum of strings", "", 1, "2018", "")]),
+        ):
+            with self.subTest(text=text):
+                found = find_markers(text, names)
+                self.assertEqual([marker.text for marker in found], shown)
+                self.assertEqual([
+                    (work.first, work.second, work.authors, work.year,
+                     work.suffix) for marker in found for work in marker.works
+                ], cited)
+        self.assertEqual(find_markers("Kite contributors (2019) say"), [])
 
     def test_not_citations(self) -> None:
         for text in ("(Phase 2020)", "(n = 2020)", "(Figure 2020)",
@@ -397,6 +432,15 @@ class TestHeads(unittest.TestCase):
              ("Map of the windy beaches",), None, "2019", ". Sand."),
             ("van den Brook. 2019. Kites.", ("van den Brook",), None, "2019",
              ". Kites."),
+            # Their short name, and both.
+            ("KITE: Report on strings. Sand, 2019.", ("KITE",), None, "",
+             ": Report"),
+            ("KO/SB: Winds of the north. Skagen, 2019.", ("KO", "SB"), 2, "",
+             ": Winds"),
+            ("Kite Office (KO). (2019). Kites.", ("Kite Office",), None,
+             "2019", ". Kites."),
+            ("KO (Kite Office of Skagen), 2019. Kites.", ("KO",), None,
+             "2019", ". Kites."),
         ))
 
     def test_names_without_first_names(self) -> None:
@@ -460,6 +504,8 @@ class TestHeads(unittest.TestCase):
             "We fly them on the beach, as Abel (2019) has shown.",
             "Rules for kites on the beach, City of Skagen, 2019.",
             "In Abel, R., Kites of the north (pp. 3–4). Sand Press.",
+            "The office counts all kites, see https://kites.example/all",
+            "NOTE: all kites fly.",
         ):
             with self.subTest(text=text):
                 self.assertIsNone(read_head(text))
@@ -520,6 +566,8 @@ class TestEntries(unittest.TestCase):
              ("world health organization", "", None, "2020", "")),
             ("van den Heuvel. 2020. Rich clubs in brain networks.",
              ("heuvel", "", None, "2020", "")),
+            ("Kite contributors. 2020. Kites. Zenodo.",
+             ("kite contributors", "", None, "2020", "")),
             ("García López. 2015. A study of brain systems.",
              ("lopez", "", 1, "2015", "")),
             ("Smith JA. 2020. A comment on (2018) findings. J Biol.",
