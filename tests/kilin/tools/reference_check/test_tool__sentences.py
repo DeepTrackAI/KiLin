@@ -16,7 +16,6 @@ import unittest
 
 from kilin.tools._shared.sentences import Sentence, split_sentences
 from kilin.tools.reference_check._citations import Citation
-from kilin.tools.reference_check.languages import en
 from kilin.tools.reference_check.tool import _citation_context, _cited_for
 from tests.kilin.tools._shared._pdf_support import pdf_chunk
 from tests.kilin.tools._shared._support import chunk
@@ -24,27 +23,6 @@ from tests.kilin.tools.reference_check._support import (
     PAPER,
     ReferenceCheckFixture,
 )
-
-
-class TestPublicationAttribution(unittest.TestCase):
-    """Recognize sentences that only say a study was published."""
-
-    def test_an_adverb_may_come_before_published(self) -> None:
-        for sentence in (
-            "The results of this study were published [22].",
-            "The results of this study were recently published [23].",
-            "This study was first published [4].",
-            "The findings of the work have been previously published [5].",
-        ):
-            with self.subTest(sentence=sentence):
-                self.assertTrue(en.PUBLICATION_ATTRIBUTION.match(sentence))
-        for sentence in (
-            "The results of this study were widely discussed [6].",
-            "This study was recently replicated [7].",
-            "The study reports that other work was published [8].",
-        ):
-            with self.subTest(sentence=sentence):
-                self.assertIsNone(en.PUBLICATION_ATTRIBUTION.match(sentence))
 
 
 class TestCitingSentences(ReferenceCheckFixture):

@@ -115,15 +115,14 @@ ANAPHORA: Final[re.Pattern[str]] = re.compile(
     flags=re.I,
 )
 # A sentence that only says where the study of the sentence before was
-# published: "The results of this study were (recently) published [22]".
+# published: "The results of this study were published [22]".
 PUBLICATION_ATTRIBUTION: Final[re.Pattern[str]] = re.compile(
     r"^(?:the\s+)?(?:"
     r"(?:results|findings)\s+of\s+(?:this|the)\s+"
     r"(?:study|analysis|work)\s+(?:were|was|have been|has been)|"
     r"(?:this|the)\s+(?:study|analysis|work)\s+"
     r"(?:was|were|has been|have been)"
-    r")(?:\s+(?:recently|first|later|previously|subsequently|originally"
-    r"|also|already))?\s+published\b",
+    r")\s+published\b",
     flags=re.I,
 )
 
