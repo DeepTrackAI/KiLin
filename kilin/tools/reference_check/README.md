@@ -41,11 +41,11 @@ their own limits. They copy the entries of the paper and invent nothing.
   supplementary information, another list), at the caption of a table or
   figure, or where the numbers start again at 1.
 - **Numbers.** In a numbered list, each entry begins with the next number:
-  `[3]`, `3.`, `3)`, `(3)`, or `3` alone, also a raised one. A number that does
-  not follow the one before, such as the second half of a range of pages
-  ("…919–\n927."), stays inside its entry. Where Word or Markdown numbers the
-  list, the text has only a mark for each entry; its number is then its place
-  in the list.
+  `[3]`, `3.`, `3)`, `(3)`, or `3` alone, also a raised one, with or without a
+  space in front of a name ("110.Smith"). A number that does not follow the one
+  before, such as the second half of a range of pages ("…919–\n927."), stays
+  inside its entry. Where Word or Markdown numbers the list, the text has only
+  a mark for each entry; its number is then its place in the list.
 - **Labels.** Some lists print a label in place of a number: "[LDS+02] J.
   Liphardt, …" in mathematics, "[Liphardt et al., 2002] Jan Liphardt, …" in
   computer science, "[S3]" in a supplement. The entries are then numbered in

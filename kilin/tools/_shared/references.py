@@ -160,20 +160,21 @@ __all__ = [
 _PAPERS: Final = DOCUMENTS.papers
 _LISTS: Final = MESSAGES.reports
 
-# Shared printed numbering grammar for discovery and splitting.
+# Shared printed numbering grammar for discovery and splitting. Without a space
+# behind the number ("110.Smith", "1J. Smith"), a name or an initial follows,
+# which "3D printing" does not have.
 _NUMBER_MARKER: Final[str] = r"(?:\[(\d{1,3})\]|(\d{1,3})[.)])"
+_NAME_BEHIND: Final[str] = r"(?=[^\W\d_a-z](?:[^\W\d_]|[.'’]))"
 _ENTRY_START: Final[re.Pattern[str]] = re.compile(
-    rf"^\s*{_NUMBER_MARKER}\s+(\S.*)$"
+    rf"^\s*{_NUMBER_MARKER}(?:\s+|{_NAME_BEHIND})(\S.*)$"
 )
 # Numbers as other journals print them: "(1) Smith, J." (American Chemical
 # Society), "1 J. Smith" (Royal Society of Chemistry) and, raised, "1J. Smith"
-# (American Institute of Physics). Without a space in between, a name or an
-# initial follows, which "3D printing" does not have.
+# (American Institute of Physics).
 _OTHER_NUMBERS: Final[tuple[re.Pattern[str], ...]] = (
     re.compile(r"\s*[\[(](\d{1,3})[\])]\s*(?=\S)"),
     re.compile(
-        r"\s*(\d{1,3})[.)]?(?:\s+(?=[^\W\d_])|\s*$"
-        r"|(?=[^\W\d_a-z](?:[^\W\d_]|[.'’])))"
+        rf"\s*(\d{{1,3}})[.)]?(?:\s+(?=[^\W\d_])|\s*$|{_NAME_BEHIND})"
     ),
 )
 # The mark of an item in a list that Word or Markdown numbers itself.
@@ -331,7 +332,7 @@ _CONTINUATION: Final[re.Pattern[str]] = re.compile(
 # citations at a line start ("[35,38] and its saturation") form no run.
 _NUMBERED_MARKER: Final[re.Pattern[str]] = re.compile(
     rf"(?:^|(?<=\f))[ \t]*(?:[{_MARK_SIGNS}]+[ \t]*)?{_NUMBER_MARKER}"
-    r"(?=[ \t]+\S|[ \t]*$)",
+    rf"(?:(?=[ \t]+\S|[ \t]*$)|{_NAME_BEHIND})",
     re.M,
 )
 # A recognizable author or a strong publication identifier is needed.

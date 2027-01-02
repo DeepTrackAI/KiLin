@@ -221,6 +221,26 @@ class TestReferenceEntries(unittest.TestCase):
         self.assertEqual([(e.number, e.text[:6]) for e in found.entries],
                          [(1, "van de"), (2, "de la ")])
 
+    def test_numbers_without_a_space(self) -> None:
+        # Where the numbers are narrow, one with three digits touches the
+        # name. What begins with a small letter or a digit is no name.
+        for first, form in ((98, "{}. "), (98, "[{}] "), (1, "{}. ")):
+            narrow = form.strip()
+            works = [f"{name}, R. Kites, strings, and the height of\n"
+                     f"{first + 1}.5 or {first + 1}.m of sand. J. Wind "
+                     f"{number}, 4–5 (201{number})."
+                     for number, name in enumerate(
+                         ("Abel", "Brook", "C. Cole", "D’Ahl", "Ek"))]
+            text = "References\n" + "".join(
+                f"{(form if number < 2 else narrow).format(first + number)}"
+                f"{work}\n" for number, work in enumerate(works))
+            with self.subTest(form=form, first=first):
+                (found,) = reference_lists((chunk("a", text),), LAYOUT)
+                self.assertEqual(
+                    [(entry.number, entry.text) for entry in found.entries],
+                    [(first + number, " ".join(work.split()))
+                     for number, work in enumerate(works)])
+
     def test_only_one_kind_of_number_begins_an_entry(self) -> None:
         text = (
             "References\n1. Lee, B. A study of stairs over one or\n"
