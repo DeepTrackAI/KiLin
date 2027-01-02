@@ -40,9 +40,9 @@ class ChatAnswers {
     body.classList.add("chat-answer");
     if (about.kind === "topic") {
       // What KíLín always remembers about the topic stands above the quotes.
-      this.lines(body, references.filter((item) => item.remembered), about.kind);
+      this.lines(body, references.filter((item) => item.remembered));
       this.quotes(body, references.filter((item) => !item.remembered), turn.answer);
-    } else this.lines(body, references, about.kind);
+    } else this.lines(body, references);
     const button = document.createElement("button");
     button.type = "button";
     button.className = "chat-answer-documents";
@@ -127,11 +127,9 @@ class ChatAnswers {
    *
    * @param body Rendered answer.
    * @param references One reference for each item. Something to remember has
-   *   none to go to if its chat is no longer there.
-   * @param kind Kind of the question; a summary has further questions below
-   *   the first one of each topic.
+   *   no number to go to if its chat is no longer there.
    */
-  lines(body, references, kind) {
+  lines(body, references) {
     // The name of a chat, or another heading, above its list.
     [...body.children].forEach((part, index, all) => {
       if (index && all[index + 1]?.nodeName === "UL") {
@@ -140,18 +138,14 @@ class ChatAnswers {
     });
     [...body.querySelectorAll("li")].forEach((line, index) => {
       const reference = references[index];
+      // The further questions of a topic stand in a list below its first one,
+      // outside of its link.
+      const further = [...line.childNodes].filter((part) => part.nodeName === "UL");
       // The renderer puts an empty text before an emphasis.
       const parts = [...line.childNodes].filter(
         (part) => part.nodeName !== "#text" || part.textContent);
-      if (reference?.remembered) {
-        // The user's own words have no outcome.
-        if (reference.number) this.link(line, parts, reference);
-        return;
-      }
-      if (kind === "summary" && parts[0]?.nodeName !== "STRONG") {
-        line.classList.add("chat-answer-further");
-      }
-      const place = parts.findIndex((part) =>
+      // The user's own words have no outcome.
+      const place = reference?.remembered ? -1 : parts.findIndex((part) =>
         part.nodeName === "#text" && part.textContent.includes(ANSWER_ARROW));
       if (place >= 0) {
         const [question, ...outcome] = parts[place].textContent.split(ANSWER_ARROW);
@@ -160,7 +154,9 @@ class ChatAnswers {
         below.append(outcome.join(ANSWER_ARROW), ...parts.slice(place + 1));
         parts.splice(place, parts.length, ...(question ? [question] : []), below);
       }
-      if (reference) this.link(line, parts, reference);
+      if (reference?.number) this.link(line, parts, reference);
+      else line.replaceChildren(...parts);
+      line.append(...further);
     });
   }
 }

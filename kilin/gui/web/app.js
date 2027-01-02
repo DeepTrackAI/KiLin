@@ -5694,30 +5694,41 @@ function appendMemoryProvenance(row, turn) {
 }
 
 // Markdown blocks the renderer recognizes at the start of a line.
-const MARKDOWN_FENCE = /^\s*```/;
-const MARKDOWN_HEADING = /^\s{0,3}(#{1,6})\s+(.*?)\s*#*\s*$/;
+const MARKDOWN_FENCE = /^\s*(`{3,})[^`]*$/;
+// The end of a block of code: backticks without the name of a language.
+const MARKDOWN_FENCE_END = /^\s*(`{3,})(?![\w{`])\s*/;
+const MARKDOWN_HEADING = /^\s{0,3}(#{1,6})\s+(.*)$/;
 const MARKDOWN_RULE = /^\s{0,3}([-*_])(\s*\1){2,}\s*$/;
 const MARKDOWN_QUOTE = /^\s{0,3}>\s?/;
 const MARKDOWN_BULLET = /^\s{0,3}[-*+]\s+/;
 const MARKDOWN_NUMBER = /^\s{0,3}\d{1,3}[.)]\s+/;
 // Display maths: a line starting with $$ or \[, up to the closing $$ or \].
-const MARKDOWN_MATH = /^\s*(\$\$|\\\[)/;
+// If text follows in the same line, all of it is text. \[1\] is a citation.
+const MARKDOWN_MATH = /^\s*(?:\$\$(?!\$|.*\$\$\s*[^\s.,;:])|\\\[(?![\d\s,]+\\\]|.*\\\]\s*[^\s.,;:]))/;
 // The line under a table's header: dashes per column, colons for alignment.
 const MARKDOWN_TABLE_DIVIDER = /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/;
+// Lists and quotes deeper than this stay text, so that a reply that only
+// repeats a mark cannot stop the page.
+const MARKDOWN_DEPTH = 20;
 
 /**
  * Split one Markdown table row into its cell texts.
  *
- * Outer pipes are optional; an escaped pipe (\|) stays inside its cell.
+ * Outer pipes are optional; an escaped pipe (\|) stays inside its cell. So
+ * does one in code or maths, unless the row has too few cells then.
  *
  * @param line Table row source line.
+ * @param columns Number of columns of the table.
  * @returns Trimmed cell texts, left to right.
  */
-function markdownTableCells(line) {
+function markdownTableCells(line, columns) {
   let row = line.trim();
   if (row.startsWith("|")) row = row.slice(1);
   if (row.endsWith("|") && !row.endsWith("\\|")) row = row.slice(0, -1);
-  return row.split(/(?<!\\)\|/).map((cell) => cell.trim().replace(/\\\|/g, "|"));
+  const split = (source) => source.split(/(?<!\\)\|/).map((cell) => cell.trim().replace(/\\\|/g, "|"));
+  const cells = split(row);
+  const whole = split(row.replace(/`[^`]+`|\$[^$]+\$|\\\(.+?\\\)/g, (part) => part.replace(/(?<!\\)\|/g, "\\|")));
+  return whole.length < columns ? cells : whole;
 }
 
 /**
@@ -5732,7 +5743,8 @@ function isMarkdownTableStart(lines, index) {
   const header = lines[index];
   const divider = lines[index + 1];
   if (!header?.includes("|") || !divider?.includes("|") || !MARKDOWN_TABLE_DIVIDER.test(divider)) return false;
-  return markdownTableCells(header).length === markdownTableCells(divider).length;
+  const columns = markdownTableCells(divider, Infinity).length;
+  return markdownTableCells(header, columns).length === columns;
 }
 
 /**
@@ -5747,11 +5759,207 @@ function isMarkdownBlockStart(line) {
 }
 
 /**
+ * Find the end of a block of code: a line with at least as many backticks.
+ *
+ * A file with code in it, such as a README, can have blocks inside: each
+ * names its language, and has an end of its own.
+ *
+ * @param lines All source lines.
+ * @param index Index of its first line.
+ * @returns Index of its last line, or the number of lines if it has no end.
+ */
+function markdownFenceEnd(lines, index) {
+  const marks = (line, pattern) => line.match(pattern)?.[1].length ?? 0;
+  const own = marks(lines[index], MARKDOWN_FENCE);
+  let inside = 0, first = lines.length;
+  for (let end = index + 1; end < lines.length; end += 1) {
+    if (marks(lines[end], MARKDOWN_FENCE_END) >= own) {
+      if (!inside) return end;
+      inside -= 1;
+      first = Math.min(first, end);
+    } else if (marks(lines[end], MARKDOWN_FENCE) >= own) inside += 1;
+  }
+  // The blocks do not add up, so the first end counts.
+  return first;
+}
+
+/**
+ * Read display maths, $$ … $$ or \[ … \], from its first line on.
+ *
+ * @param lines All source lines.
+ * @param index Index of its first line.
+ * @returns Its LaTeX as tex, its source, the index of its last line as end and
+ *   the text behind it there; or null if it is none, or has no end.
+ */
+function displayMaths(lines, index) {
+  const open = lines[index].trim().slice(0, 2);
+  const close = open === "$$" ? /(?<!\\)\$\$/ : /\\\]/;
+  const inside = [];
+  for (let end = index; end < lines.length; end += 1) {
+    const line = end > index ? lines[end].trim() : lines[end].trim().slice(2);
+    const at = line.search(close);
+    inside.push(at < 0 ? line : line.slice(0, at));
+    if (at < 0) continue;
+    const tex = inside.join("\n");
+    // Nothing, or paragraphs of text, between two marks is no formula.
+    if (!tex.trim() || (/\n\n/.test(tex) && MATHS_WORDS.test(tex))) return null;
+    const behind = line.slice(at + 2).trim();
+    const stop = /^[.,;:]$/.test(behind) ? behind : "";
+    return { tex: tex + stop, source: open + tex + line.slice(at, at + 2) + stop, end, behind: stop ? "" : behind };
+  }
+  return null;
+}
+
+/**
+ * Find the end of a text: an empty line, or the beginning of another block.
+ *
+ * A formula can begin at the end of a line, as in "We get: $$". The line is
+ * divided there.
+ *
+ * @param lines All source lines.
+ * @param index Index of its first line.
+ * @returns Index of the first line behind it.
+ */
+function markdownTextEnd(lines, index) {
+  let end = index;
+  while (end < lines.length && lines[end].trim() && !isMarkdownTableStart(lines, end)
+    && (end === index || !isMarkdownBlockStart(lines[end]))) {
+    const [, text, open] = lines[end].match(/^(.*[^\s$])\s*(\$\$|\\\[)\s*$/) ?? [];
+    // In "the sum $$ a + b $$", the last mark is an end.
+    const maths = open && text.split("$$").length % 2 ? displayMaths([open, ...lines.slice(end + 1)], 0) : null;
+    // It has no empty lines, and the line in which it ends begins with $$.
+    if (maths && /^(?:\n.+)+\n$/.test(maths.tex) && !MATHS_WORDS.test(maths.tex)) lines.splice(end, 1, text, open);
+    end += 1;
+  }
+  return end;
+}
+
+/**
+ * Measure how far a line is indented; a tab counts as four spaces.
+ *
+ * @param line Source line.
+ * @returns Number of spaces before its text.
+ */
+function indentation(line) {
+  return line.match(/^\s*/)[0].replace(/\t/g, "    ").length;
+}
+
+/**
+ * Move lines to the left. Tabs further in stay, because a Makefile needs them.
+ *
+ * @param lines Source lines.
+ * @param width Number of spaces to take away before their text, if they are
+ *   there.
+ * @returns New lines.
+ */
+function outdent(lines, width) {
+  return lines.map((line) => {
+    let at = 0, left = width;
+    while (left > 0 && /\s/.test(line[at] ?? "")) left -= line[at++] === "\t" ? 4 : 1;
+    return " ".repeat(Math.max(0, -left)) + line.slice(at);
+  });
+}
+
+/**
+ * Find the end of a list item.
+ *
+ * What is indented belongs to it, also behind empty lines: more text, lists,
+ * code, tables and maths. So does text below a line that ends with two
+ * spaces, because these only break the line.
+ *
+ * @param lines All source lines, the first one without its mark.
+ * @param index Index of the first line of the item.
+ * @param width Number of spaces that the other lines have at least.
+ * @returns Index of the first line behind the item.
+ */
+function markdownItemEnd(lines, index, width) {
+  let end = index + 1;
+  for (let next = index; next < lines.length; next += 1) {
+    if (!lines[next].trim()) continue;
+    if (next > index && indentation(lines[next]) < width && !(/\S {2,}$/.test(lines[next - 1])
+      && !isMarkdownBlockStart(lines[next]) && !isMarkdownTableStart(lines, next))) break;
+    // Code and maths are whole, also if their other lines are less indented.
+    if (MARKDOWN_FENCE.test(lines[next])) {
+      const last = markdownFenceEnd(lines, next);
+      if (last < lines.length) next = last;
+    } else if (MARKDOWN_MATH.test(lines[next])) next = displayMaths(lines, next)?.end ?? next;
+    end = next + 1;
+  }
+  return end;
+}
+
+/**
+ * Build what stands in a list item: its text, and then anything below it.
+ *
+ * @param item Element of the item.
+ * @param lines Its lines, without the mark and its indentation.
+ * @param linkCitation As for renderMarkdown().
+ * @param depth How many lists and quotes are around it.
+ */
+function fillMarkdownItem(item, lines, linkCitation, depth) {
+  const [box, done] = lines[0].match(/^\[([ xX])\]\s+/) ?? [""];
+  if (box) {
+    item.className = "task";
+    lines[0] = (done === " " ? "\u2610 " : "\u2611 ") + lines[0].slice(box.length);
+  }
+  // An item can begin with code, maths or a heading. "# x" is a comment of
+  // code there, and "> 5" a comparison.
+  const isBlock = [MARKDOWN_FENCE, MARKDOWN_MATH, /^#{2,6}\s/].some((pattern) => pattern.test(lines[0]));
+  const end = isBlock ? 0 : markdownTextEnd(lines, 0);
+  appendInlineMarkdown(item, lines.slice(0, end).join("\n"), linkCitation);
+  renderMarkdown(item, lines.slice(end).join("\n"), linkCitation, depth);
+}
+
+/**
+ * Build a list, with everything that belongs to its items.
+ *
+ * The written numbers count. With "1." each time, the list counts on; a
+ * number that goes back begins another list.
+ *
+ * @param host Element that receives the list.
+ * @param lines All source lines.
+ * @param index Index of its first line.
+ * @param linkCitation As for renderMarkdown().
+ * @param depth How many lists and quotes are around its items.
+ * @returns Index of the first line behind the list.
+ */
+function appendMarkdownList(host, lines, index, linkCitation, depth) {
+  const pattern = MARKDOWN_NUMBER.test(lines[index]) ? MARKDOWN_NUMBER : MARKDOWN_BULLET;
+  const list = document.createElement(pattern === MARKDOWN_NUMBER ? "ol" : "ul");
+  const goesOn = (at) => at < lines.length && pattern.test(lines[at]) && !MARKDOWN_RULE.test(lines[at]);
+  // Bullets have no number, and nothing that is compared with NaN is true.
+  let written = parseInt(lines[index], 10), shown = written - 1;
+  if (shown) list.start = written;
+  while (goesOn(index)) {
+    const [mark] = lines[index].match(pattern);
+    const item = document.createElement("li");
+    const number = parseInt(mark, 10);
+    if (number < written) break;
+    if (number > shown + 1) item.value = number;
+    shown = Math.max(number, shown + 1);
+    written = number;
+    lines[index] = lines[index].slice(mark.length);
+    const end = markdownItemEnd(lines, index, indentation(mark) + 2);
+    const more = lines.slice(index + 1, end);
+    const width = indentation(more.find((line) => /^\s+\S/.test(line)) ?? "");
+    fillMarkdownItem(item, [lines[index], ...outdent(more, width)], linkCitation, depth);
+    list.append(item);
+    // Items with empty lines between them are one list.
+    index = end;
+    while (index < lines.length && !lines[index].trim()) index += 1;
+    if (index > end && goesOn(index)) list.className = "spaced";
+  }
+  host.append(list);
+  return index;
+}
+
+/**
  * Build LaTeX maths as MathML, which Qt WebEngine draws natively.
  *
  * KaTeX (``katex/katex.min.js``) writes the markup itself and runs
  * without ``trust``, so commands such as \href are refused. LaTeX it
- * cannot read, or a missing KaTeX, shows the original text instead.
+ * cannot read, or a missing KaTeX, shows the original text instead. The
+ * label of an equation in a manuscript is not shown.
  *
  * @param tex LaTeX between the delimiters.
  * @param source The original text, delimiters included.
@@ -5762,7 +5970,8 @@ function mathNode(tex, source, display) {
   const node = document.createElement(display ? "div" : "span");
   node.className = display ? "answer-math display" : "answer-math";
   try {
-    katex.render(tex, node, { displayMode: display, output: "mathml", throwOnError: true });
+    katex.render(tex, node, { displayMode: display, output: "mathml", throwOnError: true,
+      macros: { "\\label": "\\@secondoftwo{#1}{}" } });
   } catch {
     node.textContent = source;
   }
@@ -5772,83 +5981,76 @@ function mathNode(tex, source, display) {
 /**
  * Render model text as Markdown using DOM nodes only, never HTML parsing.
  *
- * Supports headings, paragraphs, bullet and numbered lists, block quotes,
- * fenced code, rules, tables, and inline bold, italics, code and explicit
- * line breaks. Plain text simply becomes paragraphs.
+ * Supports headings, paragraphs, lists with any of these in their items, block
+ * quotes, fenced code, rules, tables and display maths;
+ * appendInlineMarkdown() shows what stands inside a line. Plain text simply
+ * becomes paragraphs.
  *
  * @param host Element that receives the blocks.
  * @param text Model output without thinking text.
  * @param linkCitation Turns a "[1, 2]" marker into a node, or null to keep
  *   it as text; omit while streaming.
+ * @param depth How many lists and quotes are around the text.
  */
-function renderMarkdown(host, text, linkCitation = null) {
+function renderMarkdown(host, text, linkCitation = null, depth = 0) {
   const lines = String(text || "").replace(/\r\n?/g, "\n").split("\n");
   let index = 0;
+  // Go on behind a block. Text in its last line is a paragraph of its own.
+  const goOn = (end, behind) => {
+    if (behind) lines[end] = behind;
+    index = behind ? end : end + 1;
+  };
   while (index < lines.length) {
     const line = lines[index];
     if (!line.trim()) { index += 1; continue; }
     if (MARKDOWN_FENCE.test(line)) {
-      const code = [];
-      index += 1;
-      while (index < lines.length && !MARKDOWN_FENCE.test(lines[index])) code.push(lines[index++]);
-      index += 1;
+      const end = markdownFenceEnd(lines, index);
       const pre = document.createElement("pre");
-      if (/^\s*```[ \t]*latex[ \t]*$/i.test(line)) {
+      if (/^\s*`+[ \t]*latex[ \t]*$/i.test(line)) {
         pre.className = "answer-latex-source";
       }
       const element = document.createElement("code");
-      element.textContent = code.join("\n");
+      element.textContent = outdent(lines.slice(index + 1, end), indentation(line)).join("\n");
       pre.append(element);
       host.append(pre);
+      goOn(end, lines[end]?.replace(MARKDOWN_FENCE_END, ""));
       continue;
     }
     if (MARKDOWN_MATH.test(line)) {
-      // Everything up to the matching $$ or \] is one display formula; it
-      // may also fit on one line, as in "$$ x^2 $$".
-      const first = line.trim();
-      const close = first.startsWith("$$") ? "$$" : "\\]";
-      let end = first.length > 2 && first.endsWith(close) ? index : -1;
-      for (let next = index + 1; end < 0 && next < lines.length; next += 1) {
-        if (lines[next].trim().endsWith(close)) end = next;
-      }
-      if (end < 0) {
-        // Never closed (or still streaming): keep the line as text.
-        const element = document.createElement("p");
-        element.textContent = line;
-        host.append(element);
-        index += 1;
+      const maths = displayMaths(lines, index);
+      // Never closed (or still streaming): it is text, as below.
+      if (maths) {
+        host.append(mathNode(maths.tex.trim(), maths.source, true));
+        goOn(maths.end, maths.behind);
         continue;
       }
-      const source = lines.slice(index, end + 1).map((part) => part.trim()).join("\n");
-      host.append(mathNode(source.slice(2, -2).trim(), source, true));
-      index = end + 1;
-      continue;
     }
     if (isMarkdownTableStart(lines, index)) {
-      const header = markdownTableCells(line);
       // Alignment per column comes from the colons in the divider row.
-      const align = markdownTableCells(lines[index + 1]).map((cell) => (
+      const align = markdownTableCells(lines[index + 1], Infinity).map((cell) => (
         cell.startsWith(":") && cell.endsWith(":") ? "center"
           : cell.endsWith(":") ? "right" : cell.startsWith(":") ? "left" : ""));
       index += 2;
       const table = document.createElement("table");
-      const row = (cells, tag) => {
+      const row = (source, tag) => {
+        const cells = markdownTableCells(source, align.length);
+        // Short rows get empty cells; the last cell takes what is too much.
+        cells.push(cells.splice(align.length - 1).join(" | "));
         const element = document.createElement("tr");
-        header.forEach((_, column) => {
-          // Short rows get empty cells; extra cells are dropped.
+        align.forEach((side, column) => {
           const cell = document.createElement(tag);
-          if (align[column]) cell.style.textAlign = align[column];
+          if (side) cell.style.textAlign = side;
           appendInlineMarkdown(cell, cells[column] || "", linkCitation);
           element.append(cell);
         });
         return element;
       };
       const head = document.createElement("thead");
-      head.append(row(header, "th"));
+      head.append(row(line, "th"));
       const body = document.createElement("tbody");
       while (index < lines.length && lines[index].trim() && lines[index].includes("|")
         && !isMarkdownBlockStart(lines[index])) {
-        body.append(row(markdownTableCells(lines[index++]), "td"));
+        body.append(row(lines[index++], "td"));
       }
       table.append(head, body);
       // A wide table scrolls sideways instead of widening the chat.
@@ -5862,7 +6064,8 @@ function renderMarkdown(host, text, linkCitation = null) {
     if (heading) {
       // Chat answers sit inside a page, so # starts at a small heading.
       const element = document.createElement(`h${Math.min(6, heading[1].length + 2)}`);
-      appendInlineMarkdown(element, heading[2], linkCitation);
+      // "## Title ##" may end with its mark, but "## C#" is a title.
+      appendInlineMarkdown(element, heading[2].trimEnd().replace(/(?<!\s)\s+#+$/, ""), linkCitation);
       host.append(element);
       index += 1;
       continue;
@@ -5872,115 +6075,254 @@ function renderMarkdown(host, text, linkCitation = null) {
       index += 1;
       continue;
     }
-    if (MARKDOWN_QUOTE.test(line)) {
+    if (depth < MARKDOWN_DEPTH && MARKDOWN_QUOTE.test(line)) {
       const quoted = [];
       while (index < lines.length && MARKDOWN_QUOTE.test(lines[index])) {
         quoted.push(lines[index++].replace(MARKDOWN_QUOTE, ""));
       }
       const quote = document.createElement("blockquote");
-      renderMarkdown(quote, quoted.join("\n"), linkCitation);
+      renderMarkdown(quote, quoted.join("\n"), linkCitation, depth + 1);
       host.append(quote);
       continue;
     }
-    const pattern = MARKDOWN_NUMBER.test(line) ? MARKDOWN_NUMBER
-      : MARKDOWN_BULLET.test(line) ? MARKDOWN_BULLET : null;
-    if (pattern) {
-      const list = document.createElement(pattern === MARKDOWN_NUMBER ? "ol" : "ul");
-      const start = line.match(/\d+/);
-      if (pattern === MARKDOWN_NUMBER && start && start[0] !== "1") list.start = Number(start[0]);
-      while (index < lines.length && pattern.test(lines[index])) {
-        let content = lines[index++].replace(pattern, "");
-        // Indented lines continue the item.
-        while (index < lines.length && /^\s{2,}\S/.test(lines[index]) && !isMarkdownBlockStart(lines[index])) {
-          content += `\n${lines[index++].trim()}`;
-        }
-        const item = document.createElement("li");
-        appendInlineMarkdown(item, content, linkCitation);
-        list.append(item);
-      }
-      host.append(list);
+    if (depth < MARKDOWN_DEPTH && (MARKDOWN_NUMBER.test(line) || MARKDOWN_BULLET.test(line))) {
+      index = appendMarkdownList(host, lines, index, linkCitation, depth + 1);
       continue;
     }
-    const paragraph = [];
-    while (index < lines.length && lines[index].trim() && !isMarkdownBlockStart(lines[index])
-      && !isMarkdownTableStart(lines, index)) {
-      paragraph.push(lines[index++]);
-    }
+    const end = markdownTextEnd(lines, index);
     const element = document.createElement("p");
-    appendInlineMarkdown(element, paragraph.join("\n"), linkCitation);
+    appendInlineMarkdown(element, lines.slice(index, end).join("\n"), linkCitation);
     host.append(element);
+    index = end;
   }
 }
 
-// Inline code, bold, italics (not inside words such as snake_case),
-// external https links such as [text](https://…), citation markers such as
-// [1] or [2, 3], and maths: $$…$$, \(…\), or $…$ with no space just inside,
-// so prices such as "$5 and $10" stay text. Groups: 1 code, 2 bold,
-// 3 italics, 4 link, 5 citation, 6 maths, 7 explicit line break.
-const MARKDOWN_INLINE = /(`[^`\n]+`)|(\*\*[^*\n]+\*\*|__[^_\n]+__)|((?<![\w*])\*[^*\s][^*\n]*\*(?![\w*])|(?<![\w_])_[^_\s][^_\n]*_(?![\w_]))|(\[[^\]\n]{1,100}\]\(https:\/\/[^\s)\n]+\))|(\[\d+(?:\s*,\s*\d+)*\])|(\$\$[^$]+?\$\$|\\\(.+?\\\)|(?<![\\\w$])\$(?![\s$])[^$\n]*?[^\s\\$]\$(?![\w$])|(?<![\\\w$])\$[^\s$\\]\$(?![\w$]))|((?<!\\)<[bB][rR][ \t]*\/?>)/g;
+// What stands inside a line, each with its pattern. Where several fit, the
+// first one counts. isCode(), isMaths() and markdownMark() look at it again.
+const MARKDOWN_INLINE = {
+  // `x`, or with more backticks around code that has some itself.
+  code: /(?<![\\`])(?<ticks>`+)(?!`)(?<inside>[^]+?)(?<!`)\k<ticks>(?!`)/,
+  // $x$, $$x$$, \(x\) and \[x\], but \[1\] is a citation.
+  maths: /(?<![\\$])(?:\$\$(?:[^$\\]|\\[^])+\$\$|\$(?:[^$\n\\]|\\[^()[\]\n])+\$)(?!\$)|\\\((?:(?!\\[()])[^])+\\\)|\\\[(?![\d\s,]+\\\])(?:(?!\\[[\]])[^])+\\\]/,
+  // [text](https://…), also with a title, or for an image, which is not loaded.
+  link: /!?\[(?:[^[\]]|\[[^[\]]*\])+\]\(https:\/\/(?:[^\s()]|\([^\s()]*\))+(?:\s+(?:"[^"]*"|'[^']*'))?\s*\)/,
+  // Citations such as [1] or [2, 3].
+  citation: /\[\d+(?:\s*,\s*\d+)*\]/,
+  // The only HTML that is read: a break of the line, lowered and raised text.
+  lineBreak: /(?<!\\)<[bB][rR][ \t]*\/?>/,
+  script: /<sub>[^<\n]+<\/sub>|<sup>[^<\n]+<\/sup>/,
+  // These stay as they are: an address, names of code such as __init__ and
+  // _a_b_, and a mark behind a backslash.
+  plain: /https?:\/\/[^\s<>*`[\]]+|__(?:[a-z]\w*|[A-Z][A-Z\d_]*)__|(?<!\w)_[A-Za-z\d]+_\w*_|(?<!\\)\\[*_~]/,
+  // Marks of bold, italic and struck text.
+  mark: /\*+|_+|(?<!~)~~(?!~)/,
+};
+const MARKDOWN_INLINE_PARTS = new RegExp(Object.entries(MARKDOWN_INLINE)
+  .map(([name, pattern]) => `(?<${name}>${pattern.source})`).join("|"), "g");
 
 /**
- * Render escaped inline Markdown and optionally link evidence citations.
+ * Tell code from backticks that mean something else.
+ *
+ * In LaTeX, ``x'' are quotation marks. Code between two backticks has a space
+ * at its ends only to keep them apart from its own. And a backtick behind a
+ * word, with a space or a full stop behind it, is an end: that of code whose
+ * beginning is cut off.
+ *
+ * @param inside What stands between the backticks.
+ * @param ticks The backticks before it.
+ * @param before Sign before them, if any.
+ * @returns Whether it is code.
+ */
+function isCode(inside, ticks, before = "") {
+  if (ticks === "``") return !inside.includes("''") && (inside === inside.trim() || inside.includes("`"));
+  return !(/[\p{Ll}\p{Lu}\p{N})\]}]/u.test(before) && /^[\s,.;:!?)]/.test(inside));
+}
+
+// Two words side by side. Maths would lose the space between them, so it has
+// them only in braces, as in \text{dry flour}.
+const MATHS_WORDS = /(?<![\\\p{L}])\p{L}{2,}[,;:]?\s+\p{L}{2,}(?![^{}]{0,99}\})/u;
+
+/**
+ * Tell maths from prices and other text with dollar signs.
+ *
+ * @param inside What stands between the marks.
+ * @param sign The mark before it: $, $$, \( or \[.
+ * @param before Text before the marks.
+ * @param after Text behind them.
+ * @returns Whether it is maths.
+ */
+function isMaths(inside, sign, before, after) {
+  if (!inside.trim() || MATHS_WORDS.test(inside)) return false;
+  // A command is maths whatever stands beside it: 128$\times$128, 20 $ \pm $ 5.
+  if (sign !== "$" || /\\[a-z]/i.test(inside)) return true;
+  const spaced = /^\s/.test(inside);
+  // In ${A}/${B} and $_A/$_B, the second sign begins a name.
+  if (spaced !== /\s$/.test(inside) || /^(?:\{|_[a-z])/i.test(after)) return false;
+  // A number with a word is a price: "$ 40 covers $ x $ days". What begins with
+  // ")", "/" or a quotation mark stands between two other signs: "price
+  // ($)/cost ($)", or '$' and '$'.
+  if (/^\s*(?:[\d.,]+\s+\p{L}{3,}|[)/'\p{Pi}\p{Pf}])|"/u.test(inside)) return false;
+  // A raised or lowered sign is maths whatever stands beside it, too: CO$_2$.
+  if (/^\s*[_^]/.test(inside)) return true;
+  if (/[a-z\d]/i.test(before.at(-1) ?? "")) return false;
+  // "$ 5 and $ 10" are prices, and so are "5 $ and 10 $".
+  if (spaced) return !/^[a-z]/i.test(after) && !/\d/.test([before.trimEnd().at(-1), after.trimStart()[0]].join());
+  // The $n$th loaf, but not $5 and $10, nor $A$1.
+  return !(/^[a-z]$/i.test(inside) ? /^\d/ : /^[a-z\d]/i).test(after);
+}
+
+/**
+ * Read stars, underscores or tildes: can marked text begin or end here?
+ *
+ * It begins and ends with something visible. Other signs are no marks: in
+ * a*b, (a+b)*(c-d), 2**3, file_name, ∑_{i}, *.py, or a comment of C.
+ *
+ * @param marks One or more of the same sign.
+ * @param before Text before them, of up to five signs.
+ * @param after Text behind them.
+ * @returns The sign, how many as length, and whether they open and close.
+ */
+function markdownMark(marks, before, after) {
+  const sign = marks[0], beside = before.slice(-1) + after.slice(0, 1);
+  let opens = /^[^\s)\]}]/.test(after), closes = /[^\s([{]$/.test(before);
+  // The sign itself is meant in "*", a/**/b and -*-.
+  if (/""|''|“”|‘’|„“|””|«»|\/\/|--/.test(beside)) opens = closes = false;
+  else if (sign === "_") {
+    opens &&= !/[\p{L}\p{N}]$/u.test(before);
+    closes &&= !/^[\p{L}\p{N}{]/u.test(after);
+  } else if (marks === "*") {
+    // Letters with capitals: in Chinese, no space stands before a mark. A slash
+    // is no path in *m*/*z* and and/*or*. The *n*th has a single letter.
+    opens &&= !/(?:[\p{Ll}\p{Lu}\p{N}.^)\]}]'?|(?<![^\s*/]\**)\/)$/u.test(before) && !/^(?:[/,]|\.[\w*])/.test(after);
+    closes &&= !/\/$/.test(before) && (!/^[\p{Ll}\p{Lu}\d]/u.test(after)
+      || /(?:\p{Lo}|(?<![\p{L}\p{N}])\*\p{L})$/u.test(before));
+  } else opens &&= !/^[\p{Ll}\p{Lu}\d)\]}]\d$/u.test(beside);
+  return { sign, length: marks.length, opens, closes };
+}
+
+/**
+ * Put what stands between two marks into bold, italic or struck text.
+ *
+ * @param parts Texts, elements and marks of a line in their order.
+ * @returns Texts and elements. A mark without a partner is text.
+ */
+function pairMarkdownMarks(parts) {
+  // Each mark that is still open, with what follows it. The first entry has
+  // no mark: it is the line.
+  const open = [{ parts: [] }];
+  const add = (...added) => open.at(-1).parts.push(...added);
+  const written = (mark) => mark.sign.repeat(mark.length);
+  const giveUp = (from) => open.splice(from).forEach((lost) => add(written(lost.mark), ...lost.parts));
+  for (const part of parts) {
+    if (!part.sign) { add(part); continue; }
+    for (let at = open.length - 1; at > 0 && part.closes && part.length; at -= 1) {
+      const { mark } = open[at];
+      // A single mark and a double one are no pair.
+      if (mark.sign !== part.sign || mark.length + part.length === 3) continue;
+      giveUp(at + 1);
+      const width = Math.min(mark.length, part.length, 2);
+      const element = document.createElement(part.sign === "~" ? "del" : width === 2 ? "strong" : "em");
+      element.append(...open[at].parts);
+      mark.length -= width;
+      part.length -= width;
+      open[at].parts = [];
+      if (!mark.length) open.pop();
+      add(element);
+      // What is left of the mark can have another partner.
+      if (mark.length) at += 1;
+    }
+    if (part.opens && part.length) open.push({ mark: part, parts: [] });
+    else add(written(part));
+  }
+  giveUp(1);
+  return open[0].parts;
+}
+
+/**
+ * Show what stands inside a line, and optionally link evidence citations.
  *
  * @param element DOM element receiving the parsed content.
  * @param text Inline Markdown text to render.
  * @param linkCitation Callback constructing a citation link when valid.
  */
 function appendInlineMarkdown(element, text, linkCitation) {
+  const parts = [];
+  const pattern = new RegExp(MARKDOWN_INLINE_PARTS);
   let last = 0;
-  for (const match of text.matchAll(MARKDOWN_INLINE)) {
+  for (let match = pattern.exec(text); match; match = pattern.exec(text)) {
+    const [source] = match;
+    const { code, ticks, inside, maths, link, citation, lineBreak, script, mark } = match.groups;
+    const after = text.slice(pattern.lastIndex);
     let before = text.slice(last, match.index);
-    last = match.index + match[0].length;
-    if (match[1]) {
-      element.append(before);
-      const code = document.createElement("code");
-      code.textContent = match[1].slice(1, -1);
-      element.append(code);
-    } else if (match[6]) {
-      element.append(before);
-      const source = match[6];
-      const wrap = source.startsWith("$$") ? 2 : source.startsWith("\\(") ? 2 : 1;
-      element.append(mathNode(source.slice(wrap, -wrap).trim(), source, false));
-    } else if (match[2] || match[3]) {
-      element.append(before);
-      const node = document.createElement(match[2] ? "strong" : "em");
-      appendInlineMarkdown(node, match[0].slice(match[2] ? 2 : 1, match[2] ? -2 : -1), linkCitation);
-      element.append(node);
-    } else if (match[4]) {
-      element.append(before);
-      const parts = match[4].match(/^\[([^\]]+)\]\((https:\/\/[^)]+)\)$/);
+    // "\*" means a star. "\_" stays as it is, because LaTeX needs it.
+    let part = source === "\\*" ? "*" : source;
+    if (code) {
+      if (!isCode(inside, ticks, text[match.index - 1])) {
+        pattern.lastIndex = match.index + 1;
+        continue;
+      }
+      part = document.createElement("code");
+      part.textContent = inside.replace(/^\s(.+)\s$/, "$1");
+    } else if (maths) {
+      const sign = /^\$(?!\$)/.test(maths) ? "$" : maths.slice(0, 2);
+      const tex = maths.slice(sign.length, -sign.length);
+      if (!isMaths(tex, sign, text.slice(0, match.index), after)) {
+        pattern.lastIndex = match.index + 1;
+        continue;
+      }
+      part = mathNode(tex.trim(), maths, false);
+      // No line ends between a formula and a letter beside it, as in 5 $\mu$m,
+      // the $n$th and CO$_2$. The other letters hold on to this one.
+      const [front] = before.match(/[\p{L}\p{N}-]?$/u), [behind] = after.match(/^[\p{L}\p{N}-]?/u);
+      part.prepend(front);
+      part.append(behind);
+      before = before.slice(0, before.length - front.length);
+      pattern.lastIndex += behind.length;
+    } else if (link) {
+      const [, label, address] = link.match(/^!?\[(.+)\]\((https:\/\/\S+?)(?:\s.*)?\)$/s);
       let url = null;
-      try { url = parts ? new URL(parts[2]) : null; }
+      try { url = new URL(address); }
       catch (_) { /* Invalid external links stay plain text. */ }
       if (url && url.protocol === "https:" && url.hostname &&
           !url.username && !url.password) {
         // No href: WebEngine cannot speculatively fetch a link it only
         // displays. A deliberate click delegates opening to the browser.
-        const link = document.createElement("button");
-        link.type = "button";
-        link.className = "external-link";
-        link.textContent = parts[1];
-        link.title = url.href;
-        link.addEventListener("click", (event) => {
+        // A button would be a box, in which no line of the text can end.
+        part = document.createElement("a");
+        part.setAttribute("role", "link");
+        part.tabIndex = 0;
+        part.className = "external-link";
+        // An image in the name of a link, such as a badge, is its text.
+        appendInlineMarkdown(part, label.replace(/!\[([^[\]]*)\]\([^()]*\)/g, "$1"), null);
+        part.title = url.href;
+        const open = (event) => {
+          // Another key, or a click that selects the name to copy it.
+          if (event.key ? event.key !== "Enter" : window.getSelection()?.isCollapsed === false) return;
           event.preventDefault();
           event.stopPropagation();
           bridge?.openExternalLink(url.href);
-        });
-        element.append(link);
-      } else {
-        element.append(match[4]);
+        };
+        part.addEventListener("click", open);
+        part.addEventListener("keydown", open);
       }
-    } else if (match[7]) {
-      // Recognize only the attribute-free break tag, never arbitrary HTML.
-      element.append(before, document.createElement("br"));
-    } else {
-      const link = linkCitation ? linkCitation(match[5]) : null;
+    } else if (citation) {
+      part = linkCitation?.(citation) ?? citation;
       // A linked citation sits right after its claim.
-      if (link) before = before.replace(/[ \t]+$/, "");
-      element.append(before, link || match[5]);
+      if (part !== citation) before = before.replace(/[ \t]+$/, "");
+    } else if (lineBreak) {
+      // Recognize only the attribute-free break tag, never arbitrary HTML.
+      part = document.createElement("br");
+    } else if (script) {
+      part = document.createElement(script.slice(1, 4));
+      appendInlineMarkdown(part, script.slice(5, -6), linkCitation);
+    } else if (mark) {
+      part = markdownMark(mark, text.slice(Math.max(0, match.index - 5), match.index), after);
     }
+    parts.push(before, part);
+    last = pattern.lastIndex;
   }
-  element.append(text.slice(last));
+  parts.push(text.slice(last));
+  for (const part of pairMarkdownMarks(parts)) element.append(part);
 }
 
 const MESSAGE_MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];

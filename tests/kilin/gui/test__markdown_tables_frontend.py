@@ -3,8 +3,9 @@
 Run the production Markdown renderer in Node with a minimal stub DOM: a
 header row followed by a divider row becomes a table, with column
 alignment, inline formatting and citations in cells. Text that only looks
-like a table stays a paragraph. Rendering is covered only by the
-Qt/WebEngine smoke test and manual checks.
+like a table stays a paragraph. A bar in code or maths does not divide a
+cell. Rendering is covered only by the Qt/WebEngine smoke test and manual
+checks.
 
 """
 
@@ -12,30 +13,20 @@ Qt/WebEngine smoke test and manual checks.
 # pylint: disable=C0116:missing-function-docstring
 # pylint: disable=C0103:invalid-name
 
-from pathlib import Path
 import shutil
 import unittest
 
-from tests.kilin.gui._frontend_support import (
-    extract_function as _function,
-    run_node,
+from tests.kilin.gui._frontend_support import run_node
+from tests.kilin.gui._markdown_support import (
+    MarkdownFixture,
+    markdown_renderer,
 )
-
-_APP = Path(__file__).resolve().parents[3] / "kilin/gui/web/app.js"
-
-
-def _constant(source: str, name: str) -> str:
-    """Return one top-level constant's source line."""
-
-    start = source.index(f"const {name} =")
-    return source[start : source.index("\n", start) + 1]
 
 
 def _renderer_script() -> str:
     """Build the shared Node harness from the production renderer."""
 
-    source = _APP.read_text(encoding="utf-8")
-    script = r"""
+    return r"""
 const assert = require("node:assert/strict");
 // A minimal DOM: elements with tag names, children and text.
 function element(tag) {
@@ -52,28 +43,7 @@ function element(tag) {
 const document = { createElement: element };
 const find = (node, tag) => node.children.filter(
   (child) => typeof child !== "string" && child.tag === tag);
-"""
-    for name in (
-        "MARKDOWN_FENCE",
-        "MARKDOWN_MATH",
-        "MARKDOWN_HEADING",
-        "MARKDOWN_RULE",
-        "MARKDOWN_QUOTE",
-        "MARKDOWN_BULLET",
-        "MARKDOWN_NUMBER",
-        "MARKDOWN_TABLE_DIVIDER",
-        "MARKDOWN_INLINE",
-    ):
-        script += _constant(source, name)
-    for name in (
-        "markdownTableCells",
-        "isMarkdownTableStart",
-        "isMarkdownBlockStart",
-        "renderMarkdown",
-        "appendInlineMarkdown",
-    ):
-        script += _function(source, name)
-    return script
+""" + markdown_renderer()
 
 
 class TestMarkdownTablesFrontend(unittest.TestCase):
@@ -228,6 +198,41 @@ console.log("markdown line breaks passed");
         result = run_node(script)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("markdown line breaks passed", result.stdout)
+
+
+class TestCellsOfARow(MarkdownFixture):
+
+    def test_row_has_as_many_cells_as_the_table(self) -> None:
+        rows = {
+            "| `x | y` | 1 |": ("<code>x | y</code>", "1"),
+            "| $|x|$ | \\(P(A|B)\\) |":
+                ("<math>|x|</math>", "<math>P(A|B)</math>"),
+            "| `x | y` | 1 | 2 |": ("<code>x | y</code>", "1 | 2"),
+            "| `x \\| y` | `a | b` |":
+                ("<code>x | y</code>", "<code>a | b</code>"),
+            "1 | 2 | **3** |": ("1", "2 | <strong>3</strong>"),
+            "| 1 |": ("1", ""),
+            # These signs belong to nothing.
+            "| 5` | 6` |": ("5`", "6`"),
+            "| $5 | $6 |": ("$5", "$6"),
+            "| 5` | 6 | 7` |": ("5`", "6 | 7`"),
+        }
+        self.check_shown({
+            f"| a | b |\n| - | - |\n{row}":
+                "<table><tr><th>a</th><th>b</th></tr>"
+                f"<tr><td>{first}</td><td>{last}</td></tr></table>"
+            for row, (first, last) in rows.items()})
+
+    def test_divider_tells_the_number_of_columns(self) -> None:
+        self.check_shown({
+            "| `x | y` | b |\n| - | - |":
+                "<table><tr><th><code>x | y</code></th><th>b</th></tr>"
+                "</table>",
+            "| Price ($) | Cost ($) |\n| - | -: |":
+                "<table><tr><th>Price ($)</th>"
+                "<th align=right>Cost ($)</th></tr></table>",
+            "| a | b | c |\n| - | - |": "| a | b | c |\n| - | - |",
+        })
 
 
 if __name__ == "__main__":

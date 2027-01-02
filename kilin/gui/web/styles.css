@@ -629,8 +629,10 @@ button:disabled { opacity: .62; cursor: default; }
 /* Fonts with maths tables (macOS, Windows), so big operators and fractions
    draw at full size; "math" is the system fallback. */
 .answer-math math { font-family: "STIX Two Math", "Cambria Math", math; font-size: 1.08em; }
-.answer-math.display { overflow-x: auto; margin: 12px 0; padding: 2px 0; text-align: center; }
+.answer-math.display { overflow: auto hidden; margin: 12px 0; padding: 2px 0; text-align: center; }
 .answer-math.display math { display: block math; }
+/* No line ends between a formula and the letters or the comma beside it. */
+span.answer-math:has(math) { white-space: nowrap; }
 .answer-citation { margin-left: 1px; vertical-align: super; font-size: .75em; line-height: 0; }
 .answer-citation button { min-height: 0; padding: 0 1px; border: 0; border-radius: 0; color: var(--citation); background: none; font: inherit; line-height: normal; font-weight: 650; text-decoration: underline; }
 .answer-citation button:hover, .answer-citation button:focus-visible { color: var(--citation-hover); }
@@ -888,11 +890,21 @@ details.answer-duration summary { width: fit-content; cursor: pointer; }
 .answer-body h5, .answer-body h6 { font-size: 1em; }
 .answer-body ul, .answer-body ol { margin: 0 0 0.75em; padding-left: 1.4em; }
 /* Publication links are buttons: the embedded page has no remote href. */
-.answer-body .external-link { display: inline; min-height: 0; padding: 0; border: 0; border-radius: 0; background: none; color: var(--citation); font: inherit; text-decoration: underline; cursor: pointer; text-align: left; }
+.answer-body .external-link { color: var(--citation); text-decoration: underline; cursor: pointer; }
 .answer-body .external-link:hover, .answer-body .external-link:focus-visible { color: var(--citation-hover); }
 /* Room for two- and three-digit numbers ("18.", "120."). */
 .answer-body ol { padding-left: 2.4em; }
 .answer-body li { margin: 0.2em 0; white-space: pre-wrap; }
+/* A raised sign does not move its line, nor is it raised twice. */
+.answer-body sub, .answer-body sup { line-height: 0; }
+.answer-body sup .answer-citation { vertical-align: baseline; font-size: 1em; }
+/* What stands below the text of an item. */
+.answer-body li > ul, .answer-body li > ol { margin: 0.2em 0 0; }
+.answer-body li > p { margin: 0.4em 0 0; }
+.answer-body li > pre, .answer-body li > blockquote, .answer-body li > .answer-table { margin: 0.4em 0; }
+.answer-body .spaced > li { margin-bottom: 0.75em; }
+/* The box to tick stands instead of a bullet. */
+.answer-body ul > .task { list-style: none; }
 .answer-body code { padding: 0.1em 0.3em; border-radius: 4px; background: var(--surface-soft); font-size: 0.92em; }
 .answer-body pre { margin: 0 0 0.75em; padding: 10px 12px; overflow-x: auto; border-radius: 8px; background: var(--surface-soft); white-space: pre; }
 /* Preserve LaTeX source formatting while wrapping long formula lines. */
@@ -910,7 +922,6 @@ details.answer-duration summary { width: fit-content; cursor: pointer; }
 .chat-answer blockquote { margin-bottom: 0.35em; color: var(--text); white-space: pre-wrap; overflow-wrap: anywhere; }
 .chat-answer .chat-answer-said { margin-left: 14px; color: var(--muted); font-size: 0.86em; }
 .chat-answer-outcome { display: block; color: var(--muted); font-size: 0.86em; font-weight: 400; }
-.chat-answer li.chat-answer-further { margin-left: 1.2em; }
 .chat-answer > p:last-child { margin-top: 1.1em; color: var(--muted); font-size: 0.86em; }
 .chat-answer-documents { min-height: 30px; margin: 6px 0 10px; padding: 0 12px; border: 1px solid var(--line); color: var(--text); background: transparent; font-size: 12px; font-weight: 500; }
 .chat-answer-documents:hover:not(:disabled), .chat-answer-documents:focus-visible { background: var(--highlight); }

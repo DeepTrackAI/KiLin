@@ -436,17 +436,32 @@ workspace tree there. If an attached source still needs a role, KíLín opens th
 source organization editor and keeps the question and imported paths in the
 message box. Review the roles, close the editor, and send the draft.
 
-Answers are rendered as Markdown (headings, lists, quotes, code, tables, bold,
-italics, LaTeX maths) by building DOM nodes, never by parsing HTML, so model
-output cannot inject markup. Attribute-free `<br>`, `<br/>` and `<br />` tags
-create line breaks in inline Markdown, including in table headers and cells.
-They remain literal in code spans and fenced code blocks; other raw HTML is not
-interpreted. LaTeX maths (`$…$`, `\(…\)`, `$$…$$`, `\[…\]`) is drawn by the
-bundled KaTeX (`web/katex/`, MIT) as MathML, without fonts or network access;
-LaTeX it cannot read stays as text. Fenced `latex` blocks display source text
-with long lines wrapped, while preserving explicit line breaks and
-indentation; other code blocks scroll horizontally. The page itself cannot load
-remote URLs, which does not prevent the engine from downloading models.
+Answers are rendered as Markdown (headings, lists, quotes, code, tables, links,
+bold, italic and struck text, LaTeX maths) by building DOM nodes, never by
+parsing HTML, so model output cannot inject markup. Signs that only look like
+marks stay, as in `file_name`, `__init__`, `2*3`, `x**2` and `*.py`. Only links
+to `https` addresses can be opened; an image is not loaded, but shown as a link.
+Attribute-free `<br>`, `<br/>` and `<br />` tags create line breaks in inline
+Markdown, including in table headers and cells, and `<sub>` and `<sup>` lower
+and raise text. They remain literal in code spans and fenced code blocks; other
+raw HTML is not interpreted.
+
+What is indented below an item of a list belongs to it: another list, a
+paragraph, a quote, code, a table or maths. So does text below a line that ends
+with two spaces. A numbered list shows the numbers that are written, and counts
+on where each of them is the same. Items that begin with `[ ]` or `[x]` have a
+box, which cannot be ticked. In a table, a bar inside code or maths does not
+divide a cell.
+
+LaTeX maths (`$…$`, `\(…\)`, `$$…$$`, `\[…\]`) is drawn by the bundled KaTeX
+(`web/katex/`, MIT) as MathML, without fonts or network access; LaTeX it cannot
+read stays as text, and the `\label` of an equation is left out. Spaces inside
+its signs do not matter, as in `$ x $`. Prices, as in "between $ 5 and $ 10",
+and other dollar signs are no maths. Fenced `latex` blocks display source text
+with long lines wrapped, while preserving explicit line breaks and indentation;
+other code blocks scroll horizontally. A code block can have others inside, as
+the text of a README has. The page itself cannot load remote URLs, which does
+not prevent the engine from downloading models.
 
 ### While an answer is written
 

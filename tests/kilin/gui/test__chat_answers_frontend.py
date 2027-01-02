@@ -12,7 +12,6 @@ documents instead. The layout is covered only by manual checks.
 # pylint: disable=C0103:invalid-name
 
 from pathlib import Path
-import re
 import shutil
 import unittest
 
@@ -21,6 +20,7 @@ from tests.kilin.gui._frontend_support import (
     extract_function,
     run_node,
 )
+from tests.kilin.gui._markdown_support import markdown_renderer
 from tests.kilin.gui._page_support import PageFixture
 
 _WEB = Path(__file__).resolve().parents[3] / "kilin/gui/web"
@@ -87,11 +87,7 @@ class TestAnswersFromTheChat(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
         cls.source = (_WEB / "app.js").read_text(encoding="utf-8")
-        patterns = re.findall(r"(?m)^const MARKDOWN_\w+ = .+;$", cls.source)
-        cls.markdown = "\n".join(patterns) + "".join(
-            extract_function(cls.source, name) for name in (
-                "isMarkdownTableStart", "isMarkdownBlockStart",
-                "renderMarkdown", "appendInlineMarkdown"))
+        cls.markdown = markdown_renderer()
         cls.module = (_WEB / "chat_answers.js").read_text(encoding="utf-8")
 
     def _run(self, script: str) -> None:
@@ -129,24 +125,29 @@ const list = ["**Outline of this chat**", [
   "- At which temperature?", "*The documents were not searched.*",
 ].join("\n\n");
 const { body } = show(list, "summary", [1, 4, 5, 3]);
-const lines = body.querySelectorAll("li");
-assert.deepEqual(lines.map((line) => line.querySelectorAll(
+// Each link is the first thing in its line, and has nothing of the list with
+// the further questions below it.
+const lines = body.querySelectorAll("li"), links = lines.map(
+  (line) => line.children[0]);
+assert.ok(links.every((link) => link.className === "chat-answer-link"));
+assert.deepEqual(links.map((link) => link.querySelectorAll(
   ".chat-answer-outcome").map(text)),
   [["The 532 nm laser."], ["It fits \u2192 best."], [], []]);
-assert.deepEqual(lines.map((line) => text(line).replace(
-  text(line.querySelector(".chat-answer-outcome") ?? new Node("#text")), "")),
+assert.deepEqual(links.map((link) => text(link).replace(
+  text(link.querySelector(".chat-answer-outcome") ?? new Node("#text")), "")),
   ["Which laser?", "Why this one?", "We use it.", "At which temperature?"]);
-// Below the first question of their topic.
-assert.deepEqual(lines.map((line) => line.classList.contains(
-  "chat-answer-further")), [false, true, false, true]);
-lines.forEach((line) => line.querySelector(".chat-answer-link").click());
+assert.deepEqual(lines.map((line) => line.querySelectorAll("li")),
+  [[lines[1]], [], [], []]);
+links.forEach((link) => link.click());
 assert.deepEqual(opened, [1, 4, 5, 3]);
 // The heading of the answer is none of a list.
 assert.deepEqual(body.querySelectorAll(".chat-answer-heading").map(text),
   ["Not found in the documents"]);
-// A list of open questions has no topics.
-const open = show("- Why? \u2192 No complete answer", "open", [8]).body;
-assert.ok(!open.querySelector(".chat-answer-further"));
+// A question whose chat is gone has no link, but all of its words.
+const gone = show(list, "summary", []).body.querySelectorAll("li")[0];
+assert.ok(!gone.querySelector(".chat-answer-link"));
+assert.deepEqual(gone.children.map(text), ["Which laser?",
+  "The 532 nm laser.", "Why this one?It fits \u2192 best."]);
 """)
 
     def test_what_is_remembered_is_linked_as_it_was_said(self) -> None:
@@ -161,7 +162,6 @@ const { body } = show(list, "summary", [said(2), said(0), 1]);
 const lines = body.querySelectorAll("li");
 assert.deepEqual(lines.map(text), ["Steps: A \u2192 B.",
   "Use metres. (whole project)", "Which laser?532 nm."]);
-assert.ok(!body.querySelector(".chat-answer-further"));
 // Its chat is no longer there, so it is no link.
 assert.deepEqual(lines.map((x) => Boolean(x.querySelector(
   ".chat-answer-link"))), [true, false, true]);
