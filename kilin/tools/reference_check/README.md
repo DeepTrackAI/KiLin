@@ -41,7 +41,9 @@ their own limits. They copy the entries of the paper and invent nothing.
   others. A heading in the table of contents begins no list. It ends at the
   next heading (acknowledgements, supplementary information, another list), at
   the note of a publisher, at the caption of a table or figure, or where the
-  numbers start again at 1.
+  numbers start again at 1. If the last entry of a page is longer than any
+  reference, it ends where a reference can end: an appendix or the lives of the
+  authors can follow without a known heading.
 - **Numbers.** In a numbered list, each entry begins with the next number:
   `[3]`, `3.`, `3)`, `(3)`, or `3` alone, also a raised one, with or without a
   space in front of a name ("110.Smith"). A number that does not follow the one

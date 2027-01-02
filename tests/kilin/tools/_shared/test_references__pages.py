@@ -1,6 +1,7 @@
-"""Test the heads and feet of the pages that a reference list stands on.
+"""Test what the pages of a reference list have besides its references.
 
-They repeat on each page, and they can look like a reference.
+Their heads and feet repeat on each page, and can look like a reference. Behind
+the last one, the page can go on with other text.
 
 """
 
@@ -10,8 +11,10 @@ They repeat on each page, and they can look like a reference.
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from dataclasses import replace
+import re
+import time
 import unittest
 
 from kilin.sources._extraction import PdfPageExtraction
@@ -69,6 +72,110 @@ def _lines(lines: Iterable[str]) -> str:
     """
 
     return "\n".join(lines)
+
+
+class TestEndOfTheList(unittest.TestCase):
+    """Text without a known heading behind the last reference."""
+
+    LIVES = [f"Ruth Abel has flown kites on beach {number} of Skagen since"
+             for number in range(12)]
+    NUMBERED = [f"{number}. {name}, R. Kites of the north and\ntheir strings. "
+                f"J. Wind {number}, {number}0–{number}9 (2019)."
+                for number, name in enumerate(NAMES[:6], start=1)]
+
+    def _texts(self, works: Sequence[str]) -> list[str]:
+        """Return references without their numbers, each on one line.
+
+        Parameters
+        ----------
+        works: Sequence[str]
+            The references as printed.
+
+        Returns
+        -------
+        list[str]
+            Their texts.
+
+        """
+
+        return [re.sub(r"^\d+\. ", "", " ".join(work.split()))
+                for work in works]
+
+    def test_lives_of_the_authors(self) -> None:
+        for works, doi in (
+            (self.NUMBERED, ""),
+            (self.NUMBERED, "https://doi.org/10.1000/kites.6"),
+            ([*self.NUMBERED[:5], "6. Falk, R. (2019). The book of kites and\n"
+              "their strings. Sand Press."], ""),
+            ([*WORKS[:7], "Holm, R. (2018). Kites of the north and their\n"
+              "strings. J. Wind, 8, 80–89."], ""),
+            ([*WORKS[:7], "Holm, R. (2018). The book of\nkites. Sand Press."],
+             ""),
+            ([*WORKS[:7], "Holm, R. (2018). The book of\nkites. Sand Press."],
+             "https://doi.org/10.1000/kites.8"),
+            ([*WORKS[:7], "Holm, R. (2018). Kites of the north. J. Wind, 8, "
+              "80–89.\nPMID: 21280088"], ""),
+            # Its first line ends with a full stop by chance.
+            ([*WORKS[:7], "Holm, R. (2018). The kites of the north, and of "
+              "the south.\nSand Press."], ""),
+            # Its title ends with a short line, and the journal follows.
+            ([*WORKS[:7], "Holm, R. (2018). Kites of the north, and how\n"
+              "they fly.\nJ. Wind 8, 80–89."], ""),
+        ):
+            entries = self._texts(works)
+            entries[-1] = f"{entries[-1]} {doi}".strip()
+            page = _lines(filter(None, (
+                TEXT, "References", *works, doi, *self.LIVES)))
+            with self.subTest(works=works[-1], doi=doi):
+                (found,) = _read(page)
+                self.assertEqual(
+                    [entry.text for entry in found.entries], entries)
+
+    def test_text_in_which_some_lines_end_with_a_number(self) -> None:
+        text = [f"{line} May {number}." if number % 12 == 0 else line
+                for number, line in enumerate(self.LIVES * 7, start=10)]
+        self.assertGreater(sum(line.endswith(".") for line in text), 5)
+        work = "Falk, R. (2019). Kites of the north."
+        (found,) = _read(_lines((TEXT, "References", *self.NUMBERED[:5],
+                                 f"6. {work}", *text)))
+        self.assertEqual(found.entries[-1].text, work)
+
+    def test_references_whose_numbers_are_missing(self) -> None:
+        """The last number stands in front of all of them."""
+
+        works = [f"{number}. {work}"
+                 for number, work in enumerate(WORKS[:5], start=1)]
+        (found,) = _read(_lines((TEXT, "References", *works, *WORKS)))
+        self.assertEqual(len(found.entries), 5)
+        self.assertTrue(found.entries[-1].text.endswith(WORKS[-1]))
+
+    def test_date_some_lines_behind_a_short_title(self) -> None:
+        works = [f"{number}. {name}, R. Kites of the north. Sand Press."
+                 for number, name in enumerate(NAMES[:5], start=1)]
+        last = ("Falk, R. Kites of silk.\nIn a book about the kites of the "
+                "north and the south,\nwith maps of all beaches on which they "
+                "fly, and with\nmany tables. Skagen 2018, Sand Press.")
+        (found,) = _read(_lines((
+            TEXT, "References", *works, f"6. {last}", *self.LIVES)))
+        self.assertEqual(found.entries[-1].text, " ".join(last.split()))
+
+    def test_text_that_has_no_end(self) -> None:
+        (found,) = _read(_lines((
+            TEXT, "References", *self.NUMBERED, "7. Gran, R. Silk, and how it",
+            *self.LIVES)))
+        self.assertEqual(len(found.entries), 7)
+        self.assertTrue(found.entries[-1].text.endswith(self.LIVES[-1]))
+
+    def test_thousands_of_names_are_read_in_no_time(self) -> None:
+        names = [f"R. Abel{number}, M. Brook{number + 1}, S. Cole{number},"
+                 for number in range(6000)]
+        start = time.perf_counter()
+        (found,) = _read(_lines((
+            TEXT, "References", *self.NUMBERED, "7. Gran, R. Silk, by", *names
+        )))
+        self.assertLess(time.perf_counter() - start, 5)
+        self.assertEqual([entry.text for entry in found.entries][:6],
+                         self._texts(self.NUMBERED))
 
 
 class TestHeadsAndFeet(unittest.TestCase):

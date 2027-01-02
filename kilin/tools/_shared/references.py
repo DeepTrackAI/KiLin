@@ -360,6 +360,13 @@ _NUMBERED_MARKER: Final[re.Pattern[str]] = re.compile(
 _UNTITLED_ENTRIES_MIN: Final[int] = 5
 _UNTITLED_REFERENCE_SHARE: Final[float] = 0.6
 _UNTITLED_ENTRY_CHARACTERS: Final[int] = 600
+# Most lines behind a list that end as references do, by chance: these, or this
+# share of them.
+_ENDS_BEHIND: Final[int] = 5
+_ENDS_SHARE: Final[float] = 0.1
+# A line that is shorter than this share of the longest one ends a paragraph.
+_SHORT_LINE: Final[float] = 0.75
+_PAGE_END: Final[re.Pattern[str]] = re.compile(r"\d\.\s*$")
 # Longest text between two references that does not divide their list, and most
 # references with such a text behind them or without a clear end, as a share of
 # those beyond the fewest of a list.
@@ -599,7 +606,59 @@ def _headed_stop(
                 text[last_offset:stop]
             ):
                 return stop
+    rest = text[start:limit]
+    run = next(iter(_numbered_runs(rest)), [])
+    if run and not rest[:run[0].start()].strip() and all(
+            rest[before.end():after.start()].strip()
+            for before, after in zip(run, run[1:])):
+        lines = rest[run[-1].start():].splitlines(keepends=True)
+        return limit - len("".join(lines[_last_lines(lines):]))
     return limit
+
+
+def _last_lines(lines: Sequence[str]) -> int:
+    """Return how many lines the last reference of a list has.
+
+    An appendix, the lives of the authors or other text without a known
+    heading can follow on a list.
+
+    Parameters
+    ----------
+    lines: Sequence[str]
+        The lines from the beginning of the last reference to the end of the
+        list, as far as it is known.
+
+    Returns
+    -------
+    int
+        All of them, unless they are too long for one reference and do not
+        have the ends of others, whose numbers are missing. Then those up to
+        the first one that ends as references do or with a number, behind the
+        date, or the first one that ends in the middle of the line, unless
+        such an end follows on the next two.
+
+    """
+
+    whole = " ".join(" ".join(lines).split())
+    if len(whole) <= _UNTITLED_ENTRY_CHARACTERS or sum(
+        _ends_entry(line) or bool(_PAGE_END.search(line)) for line in lines
+    ) > max(_ENDS_BEHIND, _ENDS_SHARE * len(lines)):
+        return len(lines)
+    width = max(len(line.strip()) for line in lines)
+    short = 0
+    for index, line in enumerate(lines, start=1):
+        entry = " ".join(" ".join(lines[:index]).split())
+        if len(entry) > _UNTITLED_ENTRY_CHARACTERS or 0 < short < index - 2:
+            break
+        if _LINE_END.search(line) and has_date(entry) and not (
+                only_head(_NUMBERED_MARKER.sub("", entry, count=1))
+                or any(map(_CONTINUATION.match, lines[index:index + 1]))):
+            if _ends_entry(entry) or _PAGE_END.search(line):
+                return index
+            # The title can end here, and the journal follow on two lines.
+            if not short and len(line.strip()) < _SHORT_LINE * width:
+                short = index
+    return short or len(lines)
 
 
 def _numbered_runs(text: str, begin: int = 1) -> list[list[re.Match[str]]]:
@@ -1751,18 +1810,22 @@ def _parse_entries(
                 match = None  # A number inside the entry.
         text = (match.group(3) if match else line).strip()
         entries = [item for item in sequence if isinstance(item, tuple)]
+        # What follows on the last reference can be long, such as the names of
+        # a thousand authors.
+        before = entries[-1][1] if entries else []
+        before = [*before[:_HEAD_LINES], *before[_HEAD_LINES:][-_HEAD_LINES:]]
         comment = False
         if not entries or match:
             begins = True
         elif SAME_AUTHORS.match(text) and not by_number:
             begins = True
         elif apart[index]:
-            begins = _paragraph_begins(text, head, entries[-1][1])
+            begins = _paragraph_begins(text, head, before)
             if begins is None:
                 left_out.append(text)
                 continue
         elif by_name:
-            begins = _begins(text, head, entries[-1][1], name, style)
+            begins = _begins(text, head, before, name, style)
         elif by_number:
             begins = False
         else:
@@ -1770,7 +1833,7 @@ def _parse_entries(
             comment = ready and not _can_begin(plain[index:], heads[index:])
             begins = ready and not comment or bool(
                 _dated_authors(plain[index])
-                and _ENTRY_HAS_YEAR.search(" ".join(entries[-1][1]))
+                and _ENTRY_HAS_YEAR.search(" ".join(before))
             )
         if begins:
             number = int(match.group(1) or match.group(2)) if match else None
@@ -1783,7 +1846,11 @@ def _parse_entries(
         else:
             entries[-1][1].append(text)
         complete = comment or _ends_entry(" ".join(
-            [text] if begins else entries[-1][1]))
+            [text] if begins else [*before, text]))
+
+    if paged and sequence and isinstance(sequence[-1], tuple):
+        last = sequence[-1][1]
+        del last[_last_lines(last):]
 
     # Short fragments are dropped before lone numbers are paired, so they
     # cannot take a number. On a page, they are parts of its print.
@@ -2416,12 +2483,13 @@ def _lines_joined(lines: Sequence[str]) -> str:
 
     """
 
-    text = ""
+    joined: list[str] = []
     for line in lines:
-        if text and not _BROKEN_URL.search(text):
-            text += " "
-        text += line.strip()
-    return text
+        # An address can have a space in it: "doi. org/10.1101/".
+        if joined and not _BROKEN_URL.search("".join(joined[-3:])):
+            joined.append(" ")
+        joined.append(line.strip())
+    return "".join(joined)
 
 
 def _accents_joined(line: str) -> str:
