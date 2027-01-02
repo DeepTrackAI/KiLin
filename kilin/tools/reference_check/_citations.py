@@ -199,10 +199,11 @@ _SPLIT: Final[re.Pattern[str]] = re.compile(
 # The first part of a broken marker, matched where it starts.
 _HEAD: Final[re.Pattern[str]] = re.compile(r"(?P<n>\d{1,3}(?:[,–-]\d{1,3})*)")
 # A word of letters right before a superscript printed first on its PDF
-# line ("accumulation 45,46" with the line break before "45"), or a unit that
-# ends with a raised number of its own ("20 mg ml⁻¹").
+# line ("accumulation 45,46" with the line break before "45"), a name that ends
+# with a number ("CD14"), or a unit with a raised number of its own ("20 mg
+# ml⁻¹").
 _WORD_END: Final[re.Pattern[str]] = re.compile(
-    r"(?:[^\W\d_]{3,}|[^\W\d_]⁻?[¹²³])[.,;:]?\s*$"
+    r"(?:[^\W\d_]{3,}|[^\W\d_]{2,}\d+|[^\W\d_]⁻?[¹²³])[.,;:]?\s*$"
 )
 # A citation written out: "with Ref. 50", "see refs. 12,13", "Refs. 4–6",
 # or Nature's "refs 8,19,20" without a full stop. Unambiguous in any style,

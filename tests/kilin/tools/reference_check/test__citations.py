@@ -544,6 +544,13 @@ class TestSuperscripts(unittest.TestCase):
              {"4546": ("^inplants",)}, [(45, 46)]),
             ("A cube of 20 mm\n45,46 in plants.\n",
              {"4546": ("^inplants",)}, []),
+            # Behind a name that ends with a number, but not behind a number.
+            ("We measured the protein AtGRP7\n45,46 in plants.\n",
+             {"4546": ("^inplants",)}, [(45, 46)]),
+            ("We measured group B7\n45,46 in plants.\n",
+             {"4546": ("^inplants",)}, []),
+            ("We measured all of the 1,200\n45,46 in plants.\n",
+             {"4546": ("^inplants",)}, []),
         ):
             with self.subTest(text=text, superscripts=superscripts):
                 scan = find_citations(
